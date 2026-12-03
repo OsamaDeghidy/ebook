@@ -367,7 +367,7 @@ ${params.content.substring(0, 10000)}
       responseSchema,
       temperature: 0.2
     }
-  }, ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite-preview", "gemini-3-flash-preview", "gemini-3.5-flash"]);
+  }, ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-3-flash-preview"]);
 
   const rawJson = JSON.parse(response.text || "{}");
 

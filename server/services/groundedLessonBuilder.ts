@@ -15,8 +15,10 @@ export function buildGroundedBatchPrompt(params: {
   language?: string;
   academic_system?: string;
   pedagogicalGuardrails?: string;
+  coveredTopicsOutline?: string[];
+  nextLessonTitle?: string;
 }): string {
-  const { lessons, persona, bookTitle, grade_level, category, semester, language, academic_system, pedagogicalGuardrails } = params;
+  const { lessons, persona, bookTitle, grade_level, category, semester, language, academic_system, pedagogicalGuardrails, coveredTopicsOutline, nextLessonTitle } = params;
 
   // Auto-detect language
   const isExplicitArabic = language === 'ar' || academic_system === 'general_arabic' || academic_system === 'technical';
@@ -53,6 +55,7 @@ ${lessonsContext}
 
 🚨 CRITICAL MANDATORY RULES (P0):
 ${pedagogicalGuardrails ? `${pedagogicalGuardrails}\n` : ''}
+${coveredTopicsOutline && coveredTopicsOutline.length > 0 ? `🚫 ANTI-REPETITION EXCLUSION LIST (مواضيع تم شرحها مسبقاً — يُمنع تماماً إعادة شرحها أو تكرار مقدماتها):\n- ${coveredTopicsOutline.join('\n- ')}\n` : ''}${nextLessonTitle ? `🚧 LESSON BOUNDARY GUARD: Stop strictly before the next lesson ("${nextLessonTitle}") and do NOT bleed into its topics.\n` : ''}
 1. 🌐 LANGUAGE MANDATE:
    ${langMandate}
 

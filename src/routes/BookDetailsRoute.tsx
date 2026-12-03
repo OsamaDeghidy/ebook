@@ -777,7 +777,9 @@ export default function BookDetailsRoute({
       }
       const data = await res.json();
       if (data.newChapters && data.newChapters.length > 0) {
-        const updatedChapters = [...(book.chapters || []), ...data.newChapters];
+        const updatedChapters = Array.isArray(data.book?.chapters) && data.book.chapters.length > 0
+          ? data.book.chapters
+          : [...(book.chapters || []), ...data.newChapters];
         const updatedBlueprint = data.book?.blueprint || (book as any).blueprint;
         const updatedBookObj = { ...book, ...data.book, chapters: updatedChapters, blueprint: updatedBlueprint };
         if (setEbooks) {

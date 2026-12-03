@@ -522,10 +522,14 @@ export function separateStudyAndExerciseText(text: string): { studyText: string;
     const splitIndex = match.index;
     const studyPart = text.substring(0, splitIndex).trim();
     const exercisePart = text.substring(splitIndex).trim();
-    return {
-      studyText: studyPart,
-      exerciseText: exercisePart
-    };
+    // Avoid truncating mid-lesson when a short inline activity appears early in a long lecture
+    const isTerminalOrFullPage = splitIndex === 0 || splitIndex > text.length * 0.45 || studyPart.length < 250;
+    if (isTerminalOrFullPage) {
+      return {
+        studyText: studyPart,
+        exerciseText: exercisePart
+      };
+    }
   }
 
   // Fallback: check if text starts with or contains a question block (e.g. "السؤال الأول:" or "س1:")

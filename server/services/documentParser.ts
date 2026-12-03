@@ -210,11 +210,9 @@ export async function parseDocumentBuffer(
       try {
         const uint8Data = toSafeUint8Array(buffer);
         pdfParser = new PDFParse(uint8Data as any);
-        // ⚡ Memory shield for large PDF files (> 10MB):
-        // Parse the essential front-matter pages (first 35 pages) needed for TOC & syllabus
-        // to prevent V8 heap explosion and server OOM crashes!
-        const isLargeFile = buffer.length > 10 * 1024 * 1024;
-        const parsed = await pdfParser.getText(isLargeFile ? { first: 35 } : {});
+        // Parse full text for PDFs up to 50MB; only cap at 120 pages for extreme files to preserve TOC & late lessons
+        const isExtremeFile = buffer.length > 50 * 1024 * 1024;
+        const parsed = await pdfParser.getText(isExtremeFile ? { first: 120 } : {});
         const rawPdfText = parsed.text || "";
         const pageMatch = rawPdfText.match(/--\s*\d+\s*of\s*(\d+)\s*--/i);
         pageCount =
@@ -508,8 +506,8 @@ export async function extractVisualSyllabusFromToc(
     const uint8Data = toSafeUint8Array(buffer);
     pdfParser = new PDFParse(uint8Data as any);
 
-    // Render TOC candidate pages (2 to 8)
-    const tocPages = [2, 3, 4, 5, 6, 7];
+    // Render TOC candidate pages (1 to 12)
+    const tocPages = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
     const shotResult = await withSilencedPdfWarnings(() =>
       pdfParser!.getScreenshot({
         partial: tocPages,
@@ -704,6 +702,10 @@ export function classifyPageType(pageText: string, pageHeading?: string): 'exerc
     /ماذا\s*يحدث\s*(لو|عندما)/i,
     /عرف\s*كل\s*من/i,
     /ما\s*المقصود\s*بكل\s*من/i,
+    /زن\s*المعادلات/i,
+    /اكتب\s*المعادلات/i,
+    /احسب\s*(?:قيمة|ما\s*يلي|كتلة|حجم|نسبة)?/i,
+    /أوجد\s*(?:قيمة|ناتج|معادلة)?/i,
     /السؤال\s*(الأول|الثاني|الثالث|الرابع|الخامس|\d+)/i,
     /(^|\n)\s*(س\d+|س\s*\d+)[\s:\-]/i,
   ];

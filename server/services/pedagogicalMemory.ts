@@ -6,7 +6,7 @@ import dotenv from "dotenv";
 dotenv.config();
 
 const SUPABASE_URL = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || "";
-const SUPABASE_KEY = process.env.SUPABASE_ANON_KEY || process.env.VITE_SUPABASE_ANON_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY || "";
+const SUPABASE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SERVICE_ROLE_KEY || process.env.SUPABASE_ANON_KEY || process.env.VITE_SUPABASE_ANON_KEY || process.env.VITE_SUPABASE_PUBLISHABLE_KEY || "";
 
 const supabase = (SUPABASE_URL && SUPABASE_KEY)
   ? createClient(SUPABASE_URL, SUPABASE_KEY)
@@ -134,16 +134,18 @@ export async function recordPedagogicalInsight(params: {
   // 2. Persist to Supabase if available
   if (supabase) {
     try {
-      await supabase.from("ai_pedagogical_memory").insert({
+      const { error: dbErr } = await supabase.from("ai_pedagogical_memory").insert({
         subject: newRule.subject,
-        grade_level: newRule.grade_level,
+        grade_level: newRule.grade_level || "عام",
         mistake_pattern: newRule.mistake_pattern,
         correction_rule: newRule.correction_rule,
-        failure_rate: newRule.failure_rate,
-        context_type: newRule.context_type,
-        active: true
+        source_context: newRule.context_type || "general"
       });
-      console.log(`[Pedagogical Memory] Synced new rule for "${newRule.subject}" to Supabase.`);
+      if (dbErr) {
+        console.warn("[Pedagogical Memory] Supabase insert error:", dbErr.message);
+      } else {
+        console.log(`[Pedagogical Memory] Synced new rule for "${newRule.subject}" to Supabase.`);
+      }
     } catch (dbErr) {
       console.warn("[Pedagogical Memory] Supabase sync fallback to local cache:", dbErr);
     }
@@ -167,12 +169,12 @@ export async function fetchPedagogicalGuardrails(options?: {
   // Try fetching from Supabase first
   if (supabase) {
     try {
-      let query = supabase.from("ai_pedagogical_memory").select("*").eq("active", true);
+      let query = supabase.from("ai_pedagogical_memory").select("*");
       if (options?.subject) {
         query = query.ilike("subject", `%${options.subject}%`);
       }
       if (options?.context_type && options.context_type !== "general") {
-        query = query.eq("context_type", options.context_type);
+        query = query.eq("source_context", options.context_type);
       }
       const { data, error } = await query.order("created_at", { ascending: false }).limit(limit);
       if (!error && Array.isArray(data) && data.length > 0) {

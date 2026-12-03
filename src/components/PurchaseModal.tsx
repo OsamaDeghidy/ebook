@@ -122,7 +122,7 @@ export const PurchaseModal: React.FC<PurchaseModalProps> = ({
     setStatusNotice(null);
 
     try {
-      const res = await fetch('/api/wallet/purchase', {
+      const res = await fetch('/api/payment/wallet/pay', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({

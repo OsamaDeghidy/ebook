@@ -596,13 +596,30 @@ const getAiInstance = (keyOverride?: string) => getGenAIClient(keyOverride);
  * Dynamic Working Gemini Models Chain
  * Prioritizes high-speed, 1M context, active models: gemini-3-flash-preview, gemini-flash-lite-latest, gemini-flash-latest
  */
-const DEFAULT_GEMINI_MODELS = [
-  "gemini-3.5-flash-lite",         // Ultra-low latency ~1.5s, highest quota (200 OK)
-  "gemini-3.1-flash-lite-preview", // Active lite preview (200 OK)
-  "gemini-3-flash-preview",        // 1M context active (200 OK)
-  "gemini-3.5-flash",              // High-speed fallback (200 OK)
-  "gemini-3.7-flash"
+const LITE_MODELS = [
+  "gemini-3.5-flash-lite",
+  "gemini-3.1-flash-lite",
+  "gemini-3-flash-preview"
 ];
+
+const REASONING_STRUCTURED_MODELS = [
+  "gemini-3.8-flash",
+  "gemini-4-hydrogen",
+  "gemini-3-flash-preview",
+  "gemini-3.5-flash-lite"
+];
+
+const IMAGE_MODELS = [
+  "gemini-3.1-flash-image",
+  "gemini-2.5-flash-image"
+];
+
+const TTS_MODELS = [
+  "gemini-3.8-flash-tts",
+  "gemini-3-flash-preview"
+];
+
+const DEFAULT_GEMINI_MODELS = LITE_MODELS;
 
 // Track temporarily disabled keys (e.g. 402 depleted credits)
 const disabledKeysMap = new Map<string, number>();
@@ -643,8 +660,24 @@ const generateContentWithRetry = async (
       console.log(`[Gemini API] Dispatching to ${model} (Key #${keyIdx + 1}/${totalKeys})`);
 
       try {
+        const nextParams = { ...params };
+        const isGen4 = model.startsWith("gemini-4-");
+        const isReasoningModel = model === "gemini-3.8-flash" || model === "gemini-4-hydrogen" || model === "gemini-3-flash-preview";
+        if (isReasoningModel || isGen4) {
+          const cfg = { ...(nextParams.config || {}) };
+          if (isGen4 && cfg.thinkingConfig && "thinkingBudget" in cfg.thinkingConfig) {
+            const { thinkingBudget: _tb, ...restThinking } = cfg.thinkingConfig;
+            cfg.thinkingConfig = restThinking;
+          }
+          if (!cfg.thinkingConfig) {
+            cfg.thinkingConfig = { thinkingLevel: "LOW" };
+          } else if (isGen4 && cfg.thinkingConfig.thinkingLevel === "MINIMAL") {
+            cfg.thinkingConfig = { ...cfg.thinkingConfig, thinkingLevel: "LOW" };
+          }
+          nextParams.config = cfg;
+        }
         const response = await client.models.generateContent({
-          ...params,
+          ...nextParams,
           model,
         });
         // Success! Advance pointer for smooth round-robin load balancing
@@ -2220,6 +2253,8 @@ ${chapterRawText.substring(0, 16000)}
       "id": "scene1",
       "heading": "سؤال أو عنوان تعليمي واضح ومحدد من الدرس",
       "layoutType": "doodle_story",
+      "doodleId": "lightbulb_idea",
+      "stickmanPose": "explain_left",
       "heroNumber": "",
       "heroUnit": "",
       "arrowLabel": "يشبه في الواقع",
@@ -2293,6 +2328,8 @@ ${chapterRawText.substring(0, 15000)}
       "id": "scene1",
       "heading": "عنوان المفهوم الأول بالدرس",
       "layoutType": "concept_hero",
+      "doodleId": "triangle_math",
+      "stickmanPose": "explain_left",
       "mathFormula": "\\mathbb{R} = \\mathbb{Q} \\cup \\mathbb{Q}'",
       "icon": "calculator",
       "narration": "نص الشرح الصوتي المفصل للفقرة بالفصحى المشكولة (شرح تعليمي يبدأ فوراً بتعريف المفهوم دون أي أسماء وبدون أي تكرار).",
@@ -2310,9 +2347,10 @@ ${chapterRawText.substring(0, 15000)}
       config: {
         responseMimeType: "application/json",
         maxOutputTokens: 8192,
-        temperature: 0.2
+        temperature: 0.2,
+        thinkingConfig: { thinkingLevel: "LOW" }
       }
-    });
+    }, REASONING_STRUCTURED_MODELS);
 
     // Robust text sanitizer for Explainroo script.md narration
     // Explainroo strictly treats {...} as pronunciation overrides {shown|spoken}.
@@ -2719,31 +2757,51 @@ ${chapterRawText.substring(0, 15000)}
         }
 
       } else if (layoutType === 'doodle_story' || layoutType === 'concept_analogy') {
-        // --- 4. RESPONSIVE DOODLE STORY LAYOUT (Never Clipped, Dynamic Arrow, Instant 0.2s start) ---
+        // --- 4. SPLIT-FRAME DOODLE STORY + STICKMAN RIG (Visual Illustration + Concise Concept) ---
         scenesJs += emitFormulaCode(isVertical ? 340 : 210, isVertical ? 54 : 58, 0.1);
+
+        const iconToDoodle: Record<string, string> = {
+          atom: 'atom_orbit',
+          scale: 'balance_scale',
+          lightbulb: 'lightbulb_idea',
+          cpu: 'cpu_chip',
+          dna: 'dna_helix',
+          'alert-circle': 'exam_trap_warning',
+          'book-open': 'book_open',
+          zap: 'circuit_bulb',
+          globe: 'earth_globe',
+          calculator: 'triangle_math',
+          'bar-chart': 'graph_up'
+        };
+        const chosenDoodle = esc(sc.doodleId || iconToDoodle[String(sc.icon || '')] || 'lightbulb_idea');
+        const chosenPose = esc(sc.stickmanPose || 'explain_left');
 
         const b0 = boxes[0] || { label: 'المفهوم العلمي', icon: 'cpu', color: 'teal' };
         const b1 = boxes[1] || { label: 'التشبيه الواقعي الملموس', icon: 'lightbulb', color: 'orange' };
         const id0 = `doodle_${sc.id}_0`;
         const id1 = `doodle_${sc.id}_1`;
+        const stickId = `stick_${sc.id}`;
+        const doodleElemId = `illus_${sc.id}`;
         const arrowText = esc(sc.arrowLabel || 'يشبه في الواقع');
 
         if (isVertical) {
-          scenesJs += `    s.box('${esc(b0.label)}', { id: '${id0}', x: ${centerX}, y: 600, w: 900, size: 32, iconSize: 38, icon: '${esc(b0.icon || "check")}', color: '${esc(b0.color || "teal")}', at: 0.2 });\n`;
-          scenesJs += `    s.focus('${id0}', { at: 0.2 });\n`;
-          scenesJs += `    s.box('${esc(b1.label)}', { id: '${id1}', x: ${centerX}, y: 1100, w: 900, size: 32, iconSize: 38, icon: '${esc(b1.icon || "lightbulb")}', color: '${esc(b1.color || "orange")}', at: '#m2' });\n`;
-          scenesJs += `    s.focus('${id1}', { at: '#m2' });\n`;
+          scenesJs += `    s.stickman('${chosenPose}', { id: '${stickId}', x: ${centerX - 220}, y: 560, size: 220, boil: 6, at: 0.2 });\n`;
+          scenesJs += `    s.doodle('${chosenDoodle}', { id: '${doodleElemId}', x: ${centerX + 200}, y: 560, size: 240, boil: 5, at: 0.2 });\n`;
+          scenesJs += `    s.box('${esc(b0.label)}', { id: '${id0}', x: ${centerX}, y: 940, w: 900, size: 32, iconSize: 38, icon: '${esc(b0.icon || "check")}', color: '${esc(b0.color || "teal")}', at: '#m2' });\n`;
+          scenesJs += `    s.focus('${id0}', { at: '#m2' });\n`;
+          scenesJs += `    s.box('${esc(b1.label)}', { id: '${id1}', x: ${centerX}, y: 1320, w: 900, size: 32, iconSize: 38, icon: '${esc(b1.icon || "lightbulb")}', color: '${esc(b1.color || "orange")}', at: '#m3' });\n`;
+          scenesJs += `    s.arrow('${id0}', '${id1}', { color: 'orange', label: '${arrowText}', at: '#m3' });\n`;
+          scenesJs += `    s.annotate('${doodleElemId}', { type: 'circle', color: 'teal', padding: 18, at: '#m4' });\n`;
+        } else {
+          // Landscape 16:9 Split-Frame: Visual Rig + Doodle on Left, Concept Flow on Right
+          const compY = hasValidMath ? 580 : 520;
+          scenesJs += `    s.stickman('${chosenPose}', { id: '${stickId}', x: ${centerX - 540}, y: ${compY}, size: 260, boil: 6, at: 0.2 });\n`;
+          scenesJs += `    s.doodle('${chosenDoodle}', { id: '${doodleElemId}', x: ${centerX - 220}, y: ${compY - 20}, size: 280, boil: 5, at: 0.2 });\n`;
+          scenesJs += `    s.focus('${doodleElemId}', { at: 0.2 });\n`;
+          scenesJs += `    s.box('${esc(b0.label)}', { id: '${id0}', x: ${centerX + 390}, y: ${compY - 120}, w: 680, size: 32, iconSize: 36, icon: '${esc(b0.icon || "cpu")}', color: '${esc(b0.color || "teal")}', at: '#m2' });\n`;
+          scenesJs += `    s.box('${esc(b1.label)}', { id: '${id1}', x: ${centerX + 390}, y: ${compY + 140}, w: 680, size: 32, iconSize: 36, icon: '${esc(b1.icon || "lightbulb")}', color: '${esc(b1.color || "orange")}', at: '#m3' });\n`;
           scenesJs += `    s.arrow('${id0}', '${id1}', { color: 'orange', label: '${arrowText}', at: '#m3' });\n`;
           scenesJs += `    s.annotate('${id1}', { type: 'circle', color: 'teal', padding: 20, at: '#m4' });\n`;
-        } else {
-          // Landscape 16:9: Safe width 650px (leaves 210px margin on each side, eliminating card edge clipping!)
-          const compY = hasValidMath ? 580 : 530;
-          scenesJs += `    s.box('${esc(b0.label)}', { id: '${id0}', x: ${centerX - 420}, y: ${compY}, w: 650, size: 32, iconSize: 38, icon: '${esc(b0.icon || "cpu")}', color: '${esc(b0.color || "teal")}', at: 0.2 });\n`;
-          scenesJs += `    s.focus('${id0}', { at: 0.2 });\n`;
-          scenesJs += `    s.box('${esc(b1.label)}', { id: '${id1}', x: ${centerX + 420}, y: ${compY}, w: 650, size: 32, iconSize: 38, icon: '${esc(b1.icon || "lightbulb")}', color: '${esc(b1.color || "orange")}', at: '#m2' });\n`;
-          scenesJs += `    s.focus('${id1}', { at: '#m2' });\n`;
-          scenesJs += `    s.arrow('${id0}', '${id1}', { color: 'orange', label: '${arrowText}', at: '#m3' });\n`;
-          scenesJs += `    s.annotate('${id1}', { type: 'circle', color: 'teal', padding: 22, at: '#m4' });\n`;
         }
 
         if (boxes.length >= 3) {
@@ -3547,7 +3605,10 @@ async function persistPageImagesToDisk(bookId: string, chapterId: string, pages:
                 chapter_id: chapterId,
                 page_number: pageNum,
                 image_url: finalUrl,
-                page_label: page.pageLabel || `صفحة ${pageNum}`
+                page_label: page.pageLabel || `صفحة ${pageNum}`,
+                page_type: page.pageType || 'study',
+                heading: page.heading || null,
+                physical_page_number: page.physicalPageNumber || null
               }, { onConflict: 'book_id,chapter_id,page_number' });
             } catch (cpErr: any) {
               console.warn(`[chapter_pages sync notice] p${pageNum}:`, cpErr?.message || cpErr);
@@ -3574,7 +3635,7 @@ async function persistPageImagesToDisk(bookId: string, chapterId: string, pages:
  * Resolves a page object (which may contain a base64 dataUrl or a disk path /api/page-cache/...)
  * into a clean { mimeType, data } object suitable for Gemini inlineData.
  */
-function resolvePageBase64(page: any): { mimeType: string; data: string } | null {
+async function resolvePageBase64(page: any): Promise<{ mimeType: string; data: string } | null> {
   if (!page || !page.dataUrl || typeof page.dataUrl !== 'string') return null;
   const url = page.dataUrl.trim();
 
@@ -3601,6 +3662,39 @@ function resolvePageBase64(page: any): { mimeType: string; data: string } | null
       } catch (e) {
         console.warn('[resolvePageBase64] Failed reading disk file:', diskPath, e);
       }
+    }
+  }
+
+  if (url.startsWith('http://') || url.startsWith('https://')) {
+    // Try local PAGE_CACHE_DIR mirror first if path contains book-pages/<bookId>/<chapterId>/<file>
+    try {
+      const parsedUrl = new URL(url);
+      const parts = parsedUrl.pathname.split('/book-pages/');
+      if (parts.length === 2) {
+        const localMirror = path.join(PAGE_CACHE_DIR, ...parts[1].split('/'));
+        if (fs.existsSync(localMirror)) {
+          const buf = fs.readFileSync(localMirror);
+          const ext = path.extname(localMirror).toLowerCase();
+          const mimeType = ext === '.jpg' || ext === '.jpeg' ? 'image/jpeg' : 'image/png';
+          return { mimeType, data: buf.toString('base64') };
+        }
+      }
+    } catch { }
+
+    // Fetch directly from Supabase Storage / Cloud URL
+    try {
+      const resp = await fetch(url);
+      if (resp.ok) {
+        const arrBuf = await resp.arrayBuffer();
+        const buf = Buffer.from(arrBuf);
+        if (buf.length > 100) {
+          const ct = resp.headers.get('content-type') || '';
+          const mimeType = ct.startsWith('image/') ? ct.split(';')[0] : (url.toLowerCase().endsWith('.jpg') || url.toLowerCase().endsWith('.jpeg') ? 'image/jpeg' : 'image/png');
+          return { mimeType, data: buf.toString('base64') };
+        }
+      }
+    } catch (fetchErr) {
+      console.warn('[resolvePageBase64] Remote image fetch failed:', url, fetchErr);
     }
   }
 
@@ -3928,7 +4022,7 @@ app.post("/api/ai/suggest-book-metadata", async (req, res) => {
             buffer,
             1,
             3,
-            async (params) => generateContentWithRetry(aiClient, params, ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite-preview", "gemini-3-flash-preview"])
+            async (params) => generateContentWithRetry(aiClient, params, LITE_MODELS)
           );
           if (sample && sample.length > 50) {
             pdfSampleText = sample.slice(0, 3000);
@@ -4088,7 +4182,7 @@ Return ONLY a valid JSON object matching this schema without any markdown wrappi
               responseMimeType: "application/json"
             }
           },
-          ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite-preview", "gemini-3-flash-preview"]
+          LITE_MODELS
         );
 
         const rawText = geminiRes?.text || geminiRes?.candidates?.[0]?.content?.parts?.[0]?.text;
@@ -4206,7 +4300,7 @@ ${sourceSnippetBlock}
       config: {
         temperature: 0.1
       }
-    }, ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite-preview", "gemini-3-flash-preview", "gemini-3.5-flash"]);
+    }, LITE_MODELS);
 
     const generated = response.text || "";
     return sanitizeServerContent(generated) || sanitizeServerContent(extractedText);
@@ -4337,7 +4431,7 @@ ${(rawText || chapterContent || "").substring(0, 4000)}
           responseMimeType: "application/json",
           temperature: 0.1
         }
-      }, ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite-preview", "gemini-3-flash-preview"]);
+      }, LITE_MODELS);
 
       exerciseBank = JSON.parse(res.text || "[]");
     } catch (e) {
@@ -4567,7 +4661,7 @@ async function runBackgroundEbookConversion(
             job.progressPercent = 32;
             const visionRes = await extractPdfTextViaVisionPages(
               buffer,
-              async (params) => generateContentWithRetry(ai, params, ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite-preview", "gemini-3-flash-preview"]),
+              async (params) => generateContentWithRetry(ai, params, LITE_MODELS),
               { startPage: 1, maxPagesToScan: 14, includeTocEndPages: true }
             );
             if (visionRes.text && visionRes.text.length > 200) {
@@ -4632,7 +4726,7 @@ async function runBackgroundEbookConversion(
         job.progressPercent = 32;
         const visionRes = await extractPdfTextViaVisionPages(
           buffer,
-          async (params) => generateContentWithRetry(ai, params, ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite-preview", "gemini-3-flash-preview"]),
+          async (params) => generateContentWithRetry(ai, params, LITE_MODELS),
           { startPage: 1, maxPagesToScan: 14, includeTocEndPages: true }
         );
         if (visionRes.text && visionRes.text.length > 200) {
@@ -4702,7 +4796,7 @@ async function runBackgroundEbookConversion(
           fileUri: isGoogleCloudFile ? fileUrl : undefined,
           fileMimeType: fileType || "application/pdf"
         },
-        async (params) => generateContentWithRetry(ai, params, ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite-preview", "gemini-3-flash-preview", "gemini-3.5-flash"])
+        async (params) => generateContentWithRetry(ai, params, LITE_MODELS)
       );
       if (syllabusBlueprint) {
         if (totalPdfPageCount > 0) {
@@ -4729,7 +4823,7 @@ async function runBackgroundEbookConversion(
               console.log(`[Job Worker] Text blueprint found only 1 lesson. Activating Visual TOC Extractor...`);
               const visualToc = await extractVisualSyllabusFromToc(
                 rawBuf,
-                async (params) => generateContentWithRetry(ai, params, ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite-preview", "gemini-3-flash-preview"])
+                async (params) => generateContentWithRetry(ai, params, LITE_MODELS)
               );
               if (visualToc && Array.isArray(visualToc.lessons) && visualToc.lessons.length > 1) {
                 syllabusBlueprint.detected_units = visualToc.detected_units || syllabusBlueprint.detected_units;
@@ -4770,7 +4864,7 @@ async function runBackgroundEbookConversion(
             buffer,
             lesson1.lesson_title,
             lesson1.start_page || 1,
-            ai ? async (params) => generateContentWithRetry(ai, params, ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite-preview", "gemini-3-flash-preview"]) : undefined
+            ai ? async (params) => generateContentWithRetry(ai, params, LITE_MODELS) : undefined
           );
           console.log(`[Job Worker] Calibrated book global page offset: ${detectedGlobalOffset}`);
         }
@@ -4800,7 +4894,7 @@ async function runBackgroundEbookConversion(
                   buffer,
                   physStart,
                   physEnd,
-                  async (params) => generateContentWithRetry(ai, params, ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite-preview", "gemini-3-flash-preview"])
+                  async (params) => generateContentWithRetry(ai, params, LITE_MODELS)
                 );
                 if (pageText && pageText.length > 80) {
                   l.raw_text_snippet = pageText;
@@ -4844,7 +4938,7 @@ async function runBackgroundEbookConversion(
           },
           temperature: 0.15,
         },
-      }, ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite-preview", "gemini-3-flash-preview", "gemini-3.5-flash"]);
+      }, LITE_MODELS);
 
       parsedEbook = JSON.parse(response.text || "{}");
       if (!parsedEbook.title) parsedEbook.title = syllabusBlueprint.book_title;
@@ -5383,7 +5477,7 @@ app.post("/api/ebooks/:id/attach-source-file", gcpUploader.single("file"), async
       const ai = getAiInstance();
       const visualToc = await extractVisualSyllabusFromToc(
         buffer,
-        async (params) => generateContentWithRetry(ai, params, ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite-preview", "gemini-3-flash-preview"])
+        async (params) => generateContentWithRetry(ai, params, LITE_MODELS)
       );
 
       if (visualToc && Array.isArray(visualToc.lessons) && visualToc.lessons.length > 0) {
@@ -5527,14 +5621,16 @@ app.post("/api/ebooks", async (req, res) => {
             // Deduct from wallet
             const newBal = Math.max(0, quota.walletBalance - quota.costPerBook);
             await supabase.from("profiles").update({ wallet_balance: newBal }).eq("id", userId);
-            await supabase.from("wallet_transactions").insert({
+            const { error: wtErr } = await supabase.from("wallet_transactions").insert({
               user_id: userId,
-              type: "ai_generation_fee",
+              transaction_type: "ai_generation_fee",
               amount: -quota.costPerBook,
+              balance_after: newBal,
+              book_id: finalizedEbook.id,
               description: `رسوم توليد مذكرة تفاعلية بالذكاء الاصطناعي (${finalizedEbook.title || fileName || "مقرر تفاعلي"})`,
-              status: "completed",
               created_at: new Date().toISOString()
             });
+            if (wtErr) console.warn("[Billing] wallet_transactions insert error:", wtErr.message);
             console.log(`[Billing] Deducted ${quota.costPerBook} EGP from instructor ${userId}. New balance: ${newBal}`);
           }
 
@@ -5714,7 +5810,7 @@ app.post("/api/ebooks/:id/narrate", async (req, res) => {
           }
         }
       }
-    }, ["gemini-1.5-flash", "gemini-flash-latest", "gemini-1.5-flash-8b", "gemini-1.5-flash"]);
+    }, TTS_MODELS);
 
     const inlinePart = response.candidates?.[0]?.content?.parts?.[0]?.inlineData;
     const base64Audio = inlinePart?.data;
@@ -5783,7 +5879,7 @@ app.post("/api/narrate-text", async (req, res) => {
           }
         }
       }
-    }, ["gemini-1.5-flash", "gemini-flash-latest", "gemini-1.5-flash-8b", "gemini-1.5-flash"]);
+    }, TTS_MODELS);
 
     const inlinePart = response.candidates?.[0]?.content?.parts?.[0]?.inlineData;
     const base64Audio = inlinePart?.data;
@@ -6528,7 +6624,7 @@ Pedagogical Instructions:
 
     const textRes = await generateContentWithRetry(ai, {
       contents: [{ parts: [{ text: talkPrompt }] }],
-    }, ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-3.5-flash", "gemini-3.7-flash"]);
+    }, LITE_MODELS);
 
     const answerText = textRes.text?.trim() || (isArabic ? "شكراً لسؤالك! وفقاً لما ورد في هذا المقرر، فإن الهدف الأساسي هو تعزيز الفهم والتطبيق العملي." : "Great question! According to this course, the primary goal is practical understanding.");
 
@@ -6567,39 +6663,48 @@ Pedagogical Instructions:
   }
 });
 
+const expandingBooksInFlight = new Set<string>();
+
 // 9.5 Expand Book Chapters Feature (Incremental Grounded Chapter Generation)
 app.post("/api/ebooks/:id/expand-chapters", async (req, res) => {
   const bookId = req.params.id;
+  if (expandingBooksInFlight.has(bookId)) {
+    return res.status(409).json({ error: "عملية استكمال الفصول قيد التنفيذ بالفعل لهذا المقرر، يرجى الانتظار." });
+  }
+  expandingBooksInFlight.add(bookId);
+
   // High-performance micro-batching: default 2 chapters (max 3) per click to guarantee 100% deep pedagogical quality under 512MB RAM
   const batchSize = Math.min(3, Math.max(1, Number(req.body.additionalCount) || 2));
 
   const ebook = ebooks.find(e => e.id === bookId);
   if (!ebook) {
+    expandingBooksInFlight.delete(bookId);
     return res.status(404).json({ error: "Ebook not found" });
   }
 
   // 🛡️ REHYDRATE METADATA FROM SUPABASE ON STATELESS/COLD CLOUD RUN CONTAINER
-  if (!ebook.blueprint || !ebook.source_file_url) {
-    try {
-      const { data: dbData } = await supabase
-        .from('books')
-        .select('blueprint, source_file_url, page_offset, original_text')
-        .eq('id', ebook.id)
-        .maybeSingle();
-      if (dbData) {
-        if (dbData.blueprint && !ebook.blueprint) ebook.blueprint = dbData.blueprint;
-        if (dbData.source_file_url && !ebook.source_file_url) ebook.source_file_url = dbData.source_file_url;
-        if (dbData.page_offset !== undefined && (ebook as any).page_offset === undefined) (ebook as any).page_offset = dbData.page_offset;
-        if (dbData.original_text && !ebook.original_text) ebook.original_text = dbData.original_text;
-        console.log(`[Expand Chapters] 🛡️ Successfully rehydrated blueprint & cloud assets from Supabase for "${ebook.title}"`);
-      }
-    } catch (rehydrateErr) {
-      console.warn("[Expand Chapters] Supabase rehydration notice:", rehydrateErr);
+  try {
+    const { data: dbData } = await supabase
+      .from('books')
+      .select('chapters, blueprint, source_file_url, page_offset, original_text, last_processed_page, total_pages')
+      .eq('id', ebook.id)
+      .maybeSingle();
+    if (dbData) {
+      if (Array.isArray(dbData.chapters) && dbData.chapters.length > (ebook.chapters?.length || 0)) ebook.chapters = dbData.chapters;
+      if (dbData.blueprint && !ebook.blueprint) ebook.blueprint = dbData.blueprint;
+      if (dbData.source_file_url && !ebook.source_file_url) ebook.source_file_url = dbData.source_file_url;
+      if (dbData.page_offset !== undefined && (ebook as any).page_offset === undefined) (ebook as any).page_offset = dbData.page_offset;
+      if (dbData.original_text && !ebook.original_text) ebook.original_text = dbData.original_text;
+      if (dbData.last_processed_page !== undefined && dbData.last_processed_page !== null) (ebook as any).last_processed_page = dbData.last_processed_page;
+      if (dbData.total_pages) (ebook as any).total_pages = dbData.total_pages;
     }
+  } catch (rehydrateErr) {
+    console.warn("[Expand Chapters] Supabase rehydration notice:", rehydrateErr);
   }
 
   const ai = getGenAIClient();
   if (!ai) {
+    expandingBooksInFlight.delete(bookId);
     return res.status(400).json({ error: "Gemini API key is required." });
   }
 
@@ -6663,7 +6768,7 @@ app.post("/api/ebooks/:id/expand-chapters", async (req, res) => {
       if (buffer) {
         const visualToc = await extractVisualSyllabusFromToc(
           buffer,
-          async (params) => generateContentWithRetry(ai, params, ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite-preview", "gemini-3-flash-preview"])
+          async (params) => generateContentWithRetry(ai, params, LITE_MODELS)
         );
         if (visualToc && Array.isArray(visualToc.lessons) && visualToc.lessons.length > 1) {
           const completedCount = currentChapters.length;
@@ -6754,7 +6859,7 @@ app.post("/api/ebooks/:id/expand-chapters", async (req, res) => {
         if (!extracted || extracted.length < 350) {
           const visionRes = await extractPdfTextViaVisionPages(
             recoveredBuffer,
-            async (params) => generateContentWithRetry(ai, params, ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite-preview", "gemini-3-flash-preview"]),
+            async (params) => generateContentWithRetry(ai, params, LITE_MODELS),
             { startPage: 1, maxPagesToScan: 14, includeTocEndPages: true }
           );
           if (visionRes.text && visionRes.text.length > 200) {
@@ -6774,7 +6879,7 @@ app.post("/api/ebooks/:id/expand-chapters", async (req, res) => {
               academic_system: (ebook as any).academic_system,
               language: (ebook as any).language
             },
-            async (params) => generateContentWithRetry(ai, params, ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite-preview", "gemini-3-flash-preview"])
+            async (params) => generateContentWithRetry(ai, params, LITE_MODELS)
           );
           // Mark already completed chapters as completed
           const completedCount = currentChapters.length;
@@ -6828,7 +6933,7 @@ app.post("/api/ebooks/:id/expand-chapters", async (req, res) => {
       if (buffer) {
         const visionRes = await extractPdfTextViaVisionPages(
           buffer,
-          async (params) => generateContentWithRetry(ai, params, ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite-preview", "gemini-3-flash-preview"]),
+          async (params) => generateContentWithRetry(ai, params, LITE_MODELS),
           { startPage: lastScannedPage + 1, maxPagesToScan: 8, includeTocEndPages: false }
         );
         if (visionRes.text && visionRes.text.length > 150) {
@@ -6842,7 +6947,7 @@ app.post("/api/ebooks/:id/expand-chapters", async (req, res) => {
               academic_system: (ebook as any).academic_system,
               language: (ebook as any).language
             },
-            async (params) => generateContentWithRetry(ai, params, ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite-preview", "gemini-3-flash-preview"])
+            async (params) => generateContentWithRetry(ai, params, LITE_MODELS)
           );
           const baseOrder = ebook.blueprint?.lessons?.length || currentChapters.length;
           const appendedLessons = (nextBlueprint.lessons || []).map((l, idx) => ({
@@ -6894,7 +6999,7 @@ app.post("/api/ebooks/:id/expand-chapters", async (req, res) => {
                 buffer,
                 physStart,
                 physEnd,
-                async (params) => generateContentWithRetry(ai, params, ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite-preview", "gemini-3-flash-preview"])
+                async (params) => generateContentWithRetry(ai, params, LITE_MODELS)
               );
               if (targetedText && targetedText.length > 80) {
                 l.raw_text_snippet = targetedText;
@@ -6911,6 +7016,9 @@ app.post("/api/ebooks/:id/expand-chapters", async (req, res) => {
         subject: ebook.category || ebook.title,
         grade_level: (ebook as any).grade_level
       });
+      const coveredTopicsOutline = currentChapters.map((c: any) => `${c.title}: ${(c.summary || '').substring(0, 120)}`).filter(Boolean);
+      const lastPendingOrder = pendingLessons[pendingLessons.length - 1]?.lesson_order;
+      const nextLessonObj = (ebook.blueprint?.lessons || []).find((l: any) => l.lesson_order === (lastPendingOrder || 0) + 1);
       expansionPrompt = buildGroundedBatchPrompt({
         lessons: pendingLessons,
         persona,
@@ -6919,15 +7027,17 @@ app.post("/api/ebooks/:id/expand-chapters", async (req, res) => {
         category: ebook.category,
         academic_system: (ebook as any).academic_system,
         language: (ebook as any).language,
-        pedagogicalGuardrails
+        pedagogicalGuardrails,
+        coveredTopicsOutline,
+        nextLessonTitle: nextLessonObj?.lesson_title
       });
     } else {
       // 🚀 THE MAESTRO AUTO-DISCOVERY ENGINE:
       // Never halt on exhausted blueprint! Automatically slice the next lesson from original_text,
       // extract targeted PDF pages, or generate the next logical curriculum lesson.
       const fullText = (ebook as any).original_text || "";
-      const estimatedCharsPerChapter = 2500;
-      const startChar = currentChapters.length * estimatedCharsPerChapter;
+      const sliceWidth = 8000;
+      const startChar = currentChapters.length * sliceWidth;
       let remainingSlice = "";
 
       let nextStartPage = 11;
@@ -6942,7 +7052,7 @@ app.post("/api/ebooks/:id/expand-chapters", async (req, res) => {
       }
 
       if (fullText && fullText.length > startChar + 150) {
-        remainingSlice = fullText.substring(startChar, Math.min(fullText.length, startChar + 15000));
+        remainingSlice = fullText.substring(startChar, Math.min(fullText.length, startChar + sliceWidth));
       } else if (sourceFileUrl) {
         try {
           const { buffer } = await resolveCloudOrLocalFileBuffer(sourceFileUrl);
@@ -6952,7 +7062,7 @@ app.post("/api/ebooks/:id/expand-chapters", async (req, res) => {
               buffer,
               nextStartPage,
               nextEndPage,
-              async (params) => generateContentWithRetry(ai, params, ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite-preview", "gemini-3-flash-preview"])
+              async (params) => generateContentWithRetry(ai, params, LITE_MODELS)
             );
             if (targetedText && targetedText.length > 80) {
               remainingSlice = targetedText;
@@ -7037,7 +7147,7 @@ app.post("/api/ebooks/:id/expand-chapters", async (req, res) => {
         responseSchema: fastExpandSchema,
         temperature: 0.15
       }
-    }, ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite-preview", "gemini-3-flash-preview", "gemini-3.5-flash"]);
+    }, LITE_MODELS);
 
     const result = JSON.parse(response.text || "{}");
 
@@ -7128,8 +7238,8 @@ app.post("/api/ebooks/:id/expand-chapters", async (req, res) => {
         ];
       }
 
-      // Strict N+1 sequential page continuity calculation
-      const lessonSpan = Math.max(3, Math.min(8, Number(matchedLesson?.end_page && matchedLesson?.start_page ? matchedLesson.end_page - matchedLesson.start_page + 1 : 6)));
+      // Strict N+1 sequential page continuity without clamping long lessons (up to 16 pages)
+      const lessonSpan = Math.max(1, Math.min(16, Number(matchedLesson?.end_page && matchedLesson?.start_page ? matchedLesson.end_page - matchedLesson.start_page + 1 : 6)));
       const startPg = currentResumeCursor;
       const endPg = Math.min(totalDocPages > 0 ? totalDocPages : 9999, startPg + lessonSpan - 1);
       currentResumeCursor = endPg + 1;
@@ -7310,7 +7420,7 @@ app.post("/api/ebooks/:id/expand-chapters", async (req, res) => {
 
     res.json({
       success: true,
-      newChapters,
+      newChapters: nonDuplicateNewChapters,
       totalChapters: ebook.chapters.length,
       remainingLessons: pendingInBlueprint,
       lastProcessedPage: maxEndPage,
@@ -7320,6 +7430,8 @@ app.post("/api/ebooks/:id/expand-chapters", async (req, res) => {
   } catch (err: any) {
     console.error("Expand chapters error:", err);
     res.status(500).json({ error: "Failed to expand chapters: " + err.message });
+  } finally {
+    expandingBooksInFlight.delete(bookId);
   }
 });
 
@@ -7862,7 +7974,10 @@ app.get("/api/ebooks/:id/chapters/:chapterId/pages", async (req, res) => {
           chapter.pages = dbPages.map((dp: any) => ({
             pageNumber: dp.page_number,
             dataUrl: dp.image_url,
-            pageLabel: dp.page_label
+            pageLabel: dp.page_label,
+            pageType: dp.page_type || 'study',
+            heading: dp.heading || undefined,
+            physicalPageNumber: dp.physical_page_number || undefined
           }));
           saveEbooks(ebooks, book);
           console.log(`[Chapter Pages] 🛡️ Successfully rehydrated ${dbPages.length} pages from Supabase chapter_pages for "${chapter.title}".`);
@@ -8005,7 +8120,7 @@ app.get("/api/ebooks/:id/chapters/:chapterId/pages", async (req, res) => {
           pdfBuffer,
           estPhys,
           chapter.title,
-          ai ? async (params) => generateContentWithRetry(ai, params, ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite-preview", "gemini-3-flash-preview"]) : undefined
+          ai ? async (params) => generateContentWithRetry(ai, params, LITE_MODELS) : undefined
         );
         if (autoAnchor && autoAnchor !== estPhys) {
           chapter.physical_start_page = autoAnchor;
@@ -8044,7 +8159,7 @@ app.get("/api/ebooks/:id/chapters/:chapterId/pages", async (req, res) => {
 
 // 1.05 POST /api/ebooks/:id/page-offset
 // Calibrates dynamic optical offset and invalidates cached rendered pages
-app.post("/api/ebooks/:id/page-offset", (req, res) => {
+app.post("/api/ebooks/:id/page-offset", async (req, res) => {
   try {
     const { id } = req.params;
     const { offset } = req.body;
@@ -8059,6 +8174,13 @@ app.post("/api/ebooks/:id/page-offset", (req, res) => {
       book.chapters.forEach((ch: any) => {
         delete ch.pages;
       });
+    }
+
+    if (supabase) {
+      try {
+        await supabase.from('chapter_pages').delete().eq('book_id', id);
+        await supabase.from('books').update({ page_offset: newOffset }).eq('id', id);
+      } catch (e) { }
     }
 
     saveEbooks(ebooks);
@@ -8169,7 +8291,7 @@ app.post("/api/ebooks/:id/chapters/:chapterId/transcribe", async (req, res) => {
       pdfBuffer,
       physicalStart,
       physicalEnd,
-      async (params) => generateContentWithRetry(ai, params, ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite-preview", "gemini-3-flash-preview", "gemini-3.5-flash"])
+      async (params) => generateContentWithRetry(ai, params, LITE_MODELS)
     );
 
     if (!extractedText || extractedText.trim().length === 0) {
@@ -8198,10 +8320,11 @@ app.post("/api/ebooks/:id/chapters/:chapterId/transcribe", async (req, res) => {
 
     if (supabase) {
       try {
-        await supabase
-          .from("interactive_augmented_ebooks")
+        const { error: sbErr } = await supabase
+          .from("books")
           .update({ chapters: book.chapters })
           .eq("id", book.id);
+        if (sbErr) console.warn("[Transcribe Endpoint] Supabase sync warning:", sbErr.message);
       } catch (sbErr) {
         console.warn("[Transcribe Endpoint] Supabase sync warning:", sbErr);
       }
@@ -8308,12 +8431,7 @@ app.post("/api/exercises/evaluate", async (req, res) => {
   "modelCorrection": "الصياغة النموذجية الكاملة المتطابقة مع معايير الوزارة"
 }`;
 
-    const fallbackModels = [
-      "gemini-3.5-flash-lite",
-      "gemini-3.1-flash-lite-preview",
-      "gemini-3-flash-preview",
-      "gemini-3.5-flash"
-    ];
+    const fallbackModels = LITE_MODELS;
 
     let resultJson: any = null;
     let evalError: any = null;
@@ -8348,6 +8466,29 @@ app.post("/api/exercises/evaluate", async (req, res) => {
         missingPoints: ["إكمال صياغة الاستدلال"],
         modelCorrection: modelAnswer || "يُرجى مراجعة فقرات الشرح والاطلاع على الإجابة النموذجية المعتمدة."
       };
+    }
+
+    // Persist evaluation to Supabase student_exercise_submissions
+    if (supabase) {
+      try {
+        const isUuid = (v: any) => typeof v === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v);
+        const { error: subErr } = await supabase.from("student_exercise_submissions").insert({
+          book_id: bookId,
+          chapter_id: chapterId,
+          question_id: isUuid(req.body?.questionId) ? req.body.questionId : null,
+          student_id: studentId || "guest",
+          student_answer: studentAnswer,
+          score: resultJson.score,
+          max_score: resultJson.maxScore,
+          is_passed: Boolean(resultJson.isPassed),
+          ai_feedback: resultJson.feedback || "",
+          strengths: resultJson.strengths || [],
+          missing_points: resultJson.missingPoints || [],
+          model_correction: resultJson.modelCorrection || modelAnswer || "",
+          submitted_at: new Date().toISOString()
+        });
+        if (subErr) console.warn("[Exercise Evaluate] Supabase submission insert warning:", subErr.message);
+      } catch (e) { }
     }
 
     // Record submission telemetry
@@ -8484,7 +8625,7 @@ app.post("/api/ebooks/:id/chapters/:chapterId/upload-exercise-sheet", async (req
             temperature: 0.1,
             responseMimeType: "application/json"
           }
-        }, ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite-preview", "gemini-3-flash-preview"]);
+        }, LITE_MODELS);
 
         newExercises = safeParseExercises(response.text || "[]");
       } catch (visErr) {
@@ -8627,7 +8768,7 @@ ${(chapter.content || "").substring(0, 4500)}
         responseMimeType: "application/json",
         temperature: 0.3
       }
-    }, ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite-preview", "gemini-3-flash-preview"]);
+    }, LITE_MODELS);
 
     const parsed = JSON.parse(resp.text || "{}");
     const newLab = {
@@ -8816,16 +8957,12 @@ app.get("/api/ebooks/:id/chapters/:chapterId/exercises", async (req, res) => {
       if (taggedExercises.length > 0) {
         exercisePages = taggedExercises;
       } else {
-        // Priority 2: Filter out obvious explanation and reading text pages
-        exercisePages = allPages.filter((p: any, idx: number) => {
-          if (idx === 0) return false;
+        // Priority 2: Filter out obvious explanation and reading text pages (never blindly slice allPages.slice(1))
+        exercisePages = allPages.filter((p: any) => {
           const h = (p.heading || '').toLowerCase();
           if (h.includes('قواعد') || h.includes('نص قراءة') || h.includes('شرح') || h.includes('كلماتي الجديدة')) return false;
-          return true;
+          return /(تمارين|تدريبات|أسئلة|تقويم|اختبر\s*نفسك|ورقة\s*عمل)/i.test(h);
         });
-        if (exercisePages.length === 0 && allPages.length > 1) {
-          exercisePages = allPages.slice(1);
-        }
       }
     }
 
@@ -8881,7 +9018,7 @@ ${(chapter.content || "").substring(0, 5000)}
               temperature: 0.1,
               responseMimeType: "application/json"
             }
-          }, ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite-preview", "gemini-3-flash-preview"]);
+          }, LITE_MODELS);
 
           const genExercises = safeParseExercises(resp.text || "[]");
           if (genExercises.length > 0) {
@@ -8945,7 +9082,7 @@ ${(chapter.content || "").substring(0, 5000)}
     const parts: any[] = [];
     // Feed images of all available exercise pages (up to 8 pages)
     for (const page of exercisePages.slice(0, 8)) {
-      const resolved = resolvePageBase64(page);
+      const resolved = await resolvePageBase64(page);
       if (resolved && resolved.data && resolved.data.length > 100) {
         parts.push({
           inlineData: {
@@ -8959,6 +9096,10 @@ ${(chapter.content || "").substring(0, 5000)}
     const lessonContext = (chapter.content || "").substring(0, 4500);
     const hasImages = parts.length > 0;
     const promptText = `أنت كبير موجهي ومصححي امتحانات وزارة التربية والتعليم لكافة المواد (اللغة العربية، العلوم، الرياضيات، الدراسات، اللغات، الحاسب الآلي).
+سياق الدرس المرجعي (${chapter.title}):
+"""
+${lessonContext}
+"""
 المهمة الحتمية:
 فحص جميع صفحات التمارين المرفقة واستخراج كافة الأسئلة والتدريبات والأنشطة والمسائل الواردة فيها حرفياً وبالكامل دون أي نقصان أو اختصار، مع التوقع الدقيق للإجابة النموذجية من سياق المنهج.
 
@@ -8995,9 +9136,10 @@ ${(chapter.content || "").substring(0, 5000)}
         contents: [{ parts }],
         config: {
           temperature: 0.1,
-          responseMimeType: "application/json"
+          responseMimeType: "application/json",
+          thinkingConfig: { thinkingLevel: "LOW" }
         }
-      }, ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite-preview", "gemini-3-flash-preview"]);
+      }, REASONING_STRUCTURED_MODELS);
 
       exercises = safeParseExercises(response.text || "[]");
     } catch (visErr) {
@@ -9009,7 +9151,7 @@ ${(chapter.content || "").substring(0, 5000)}
             temperature: 0.1,
             responseMimeType: "application/json"
           }
-        }, ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite-preview", "gemini-3-flash-preview"]);
+        }, LITE_MODELS);
         exercises = safeParseExercises(textFallbackResp.text || "[]");
       } catch (fbErr) {
         console.error("[Exercise Bank] Text fallback also failed:", fbErr);
@@ -9022,7 +9164,9 @@ ${(chapter.content || "").substring(0, 5000)}
 
       if (supabase) {
         try {
-          await supabase.from('chapter_exercises').upsert(
+          // Delete previous rows for this chapter before inserting to prevent duplicate rows on force=true
+          await supabase.from('chapter_exercises').delete().eq('book_id', book.id).eq('chapter_id', chapter.id);
+          const { error: exErr } = await supabase.from('chapter_exercises').insert(
             exercises.map((ex: any) => ({
               book_id: book.id,
               chapter_id: chapter.id,
@@ -9037,6 +9181,7 @@ ${(chapter.content || "").substring(0, 5000)}
               is_generated: false
             }))
           );
+          if (exErr) console.warn('[Exercise Bank] Supabase insert warning:', exErr.message);
         } catch (exDbErr) {
           console.warn("[chapter_exercises vision sync warning]:", exDbErr);
         }
@@ -9275,7 +9420,7 @@ app.post("/api/ebooks/:id/generate-image", async (req, res) => {
           aspectRatio: "16:9", // Perfect for chapter banner visuals
         }
       }
-    }, ["gemini-1.5-flash", "gemini-1.5-flash"]);
+    }, IMAGE_MODELS);
 
     let base64Image = "";
     if (response.candidates?.[0]?.content?.parts) {
@@ -9601,8 +9746,10 @@ app.post("/api/vouchers/generate", async (req, res) => {
     let commissionRate = 15;
     try {
       const { data: st } = await supabase.from("platform_settings").select("*").eq("id", "default_settings").maybeSingle();
-      if (st?.commission_rate !== undefined && st?.commission_rate !== null) {
-        commissionRate = Number(st.commission_rate);
+      if (st?.platform_commission_rate !== undefined && st?.platform_commission_rate !== null) {
+        commissionRate = Number(st.platform_commission_rate);
+      } else if (st?.features?.platformCommissionRate !== undefined) {
+        commissionRate = Number(st.features.platformCommissionRate);
       } else if (st?.features?.platformFeePercentage !== undefined) {
         commissionRate = Number(st.features.platformFeePercentage);
       }
@@ -9755,6 +9902,14 @@ app.post("/api/vouchers/cancel", async (req, res) => {
     voucher.is_cancelled = true;
     voucher.cancelled_at = now.toISOString();
     saveVouchers(vouchers);
+
+    try {
+      const { error: vcErr } = await supabase.from("vouchers").update({
+        is_cancelled: true,
+        cancelled_at: voucher.cancelled_at
+      }).eq("code", cleanCode);
+      if (vcErr) console.warn("[Vouchers Cancel] Supabase update error:", vcErr.message);
+    } catch (e) { }
 
     // Refund commission in Supabase
     const refundedAmount = voucher.commission_amount || 15;
@@ -10035,11 +10190,10 @@ ${bookTitle ? `- المقرر: "${bookTitle}"` : ""}
 }
 `;
 
-    const response = await ai.models.generateContent({
-      model: "gemini-2.5-flash",
+    const response = await generateContentWithRetry(ai, {
       contents: prompt,
       config: { responseMimeType: "application/json" }
-    });
+    }, LITE_MODELS);
 
     const parsed = JSON.parse(response.text || "{}");
     return res.json({
@@ -10243,6 +10397,26 @@ app.post("/api/telemetry/sync", async (req, res) => {
     }
 
     writeJsonFileSafe(TELEMETRY_FILE, records);
+
+    if (supabase && updatedRecord.studentId && updatedRecord.bookId) {
+      try {
+        const { error: telErr } = await supabase.from("student_telemetry").insert({
+          student_id: String(updatedRecord.studentId),
+          student_name: updatedRecord.studentName || null,
+          student_email: updatedRecord.studentEmail || null,
+          book_id: String(updatedRecord.bookId),
+          book_title: updatedRecord.bookTitle || null,
+          chapter_id: String(updatedRecord.chapterId || ""),
+          chapter_title: updatedRecord.chapterTitle || null,
+          active_reading_seconds: updatedRecord.activeReadingSeconds,
+          audio_listened_seconds: Math.round(updatedRecord.audioListenPercentage || 0),
+          quiz_attempts: updatedRecord.quizAttempts || [],
+          last_active: now
+        });
+        if (telErr) console.warn("[Telemetry Sync] Supabase insert warning:", telErr.message);
+      } catch (e) { }
+    }
+
     res.json({ success: true, recordedAt: now });
   } catch (err: any) {
     console.error("[Telemetry Sync Error]:", err);
@@ -10411,7 +10585,7 @@ app.post("/api/helpdesk/ask-teacher", async (req, res) => {
 
     const tickets = readJsonFileSafe<any[]>(TICKETS_FILE, []);
     const newTicket = {
-      id: `TKT-${Date.now()}-${Math.floor(100 + Math.random() * 900)}`,
+      id: crypto.randomUUID(),
       bookId,
       bookTitle: bookTitle || "المقرر",
       chapterId: chapterId || "",
@@ -10427,6 +10601,26 @@ app.post("/api/helpdesk/ask-teacher", async (req, res) => {
 
     tickets.unshift(newTicket);
     writeJsonFileSafe(TICKETS_FILE, tickets);
+
+    if (supabase) {
+      try {
+        const { error: tktErr } = await supabase.from("teacher_tickets").insert({
+          id: newTicket.id,
+          book_id: String(newTicket.bookId),
+          book_title: newTicket.bookTitle,
+          chapter_id: String(newTicket.chapterId),
+          chapter_title: newTicket.chapterTitle,
+          student_id: String(newTicket.studentId),
+          student_name: newTicket.studentName,
+          student_email: newTicket.studentEmail || null,
+          selected_snippet: newTicket.selectedSnippet || null,
+          question_text: newTicket.questionText,
+          status: newTicket.status,
+          created_at: newTicket.createdAt
+        });
+        if (tktErr) console.warn("[Helpdesk Ask] Supabase insert warning:", tktErr.message);
+      } catch (e) { }
+    }
 
     res.json({ success: true, ticket: newTicket });
   } catch (err: any) {
@@ -10488,6 +10682,17 @@ app.post("/api/helpdesk/reply-ticket", async (req, res) => {
     tickets[ticketIndex].answeredAt = new Date().toISOString();
 
     writeJsonFileSafe(TICKETS_FILE, tickets);
+    if (supabase) {
+      try {
+        const { error: tktUpdErr } = await supabase.from("teacher_tickets").update({
+          teacher_answer: teacherAnswer,
+          teacher_audio_url: teacherAudioUrl || null,
+          status: "answered",
+          answered_at: tickets[ticketIndex].answeredAt
+        }).eq("id", ticketId);
+        if (tktUpdErr) console.warn("[Helpdesk Reply] Supabase update warning:", tktUpdErr.message);
+      } catch (e) { }
+    }
     res.json({ success: true, ticket: tickets[ticketIndex] });
   } catch (err: any) {
     res.status(500).json({ error: err.message });
@@ -10551,14 +10756,13 @@ app.post("/api/payments/webhook", async (req, res) => {
 
     if (userId && userId !== "guest") {
       try {
-        await supabase.from("user_purchases").upsert({
+        const { error: upErr } = await supabase.from("user_purchases").upsert({
           user_id: userId,
           book_id: bookId,
-          amount_paid: Number(amount) || 0,
-          payment_gateway: "secure_webhook",
-          payment_reference: orderId,
-          created_at: new Date().toISOString()
+          access_type: "lifetime",
+          granted_at: new Date().toISOString()
         });
+        if (upErr) console.warn("[Payment Webhook DB Error]:", upErr.message);
       } catch (e) {
         console.warn("[Payment Webhook DB Error]:", e);
       }
@@ -10714,109 +10918,7 @@ app.get("/api/vouchers", async (req, res) => {
   }
 });
 
-// 3. Redeem voucher code (Course Pass or Wallet Credit)
-app.post("/api/vouchers/redeem", async (req, res) => {
-  try {
-    const { code, bookId, userId, userEmail } = req.body;
-    const cleanCode = (code || "").trim().toUpperCase();
-
-    if (!cleanCode) {
-      return res.status(400).json({ success: false, message: "يرجى إدخال كود كارت الشحن" });
-    }
-
-    // Master / Universal VIP Passwords for Admin / Testing
-    if (["OSERA-2026-VIP", "OSERA-PASS", "SIMP-2026-VIP", "CENTER-FREE", "KORYEM-FREE", "SIMPLEST-PASS"].includes(cleanCode)) {
-      return res.json({
-        success: true,
-        type: 'book_access',
-        message: "تم تفعيل كود السنتر المعتمد بنجاح! مبروك 🎉",
-        bookId
-      });
-    }
-
-    let vouchers = loadVouchers();
-    let voucher = vouchers.find((v: any) => v.code === cleanCode);
-
-    // Check Supabase if not in local memory
-    if (!voucher) {
-      try {
-        const { data } = await supabase.from("vouchers").select("*").eq("code", cleanCode).single();
-        if (data) voucher = data;
-      } catch (e) { }
-    }
-
-    if (!voucher) {
-      // Dynamic pattern acceptance for validly formatted student center cards
-      if (cleanCode.startsWith("SMP-") && cleanCode.length >= 10) {
-        const newRedeemed = {
-          code: cleanCode,
-          book_id: bookId,
-          voucher_type: 'book_access',
-          is_used: true,
-          used_by: userEmail || userId || "طالب معتمد",
-          used_at: new Date().toISOString(),
-          created_at: new Date().toISOString()
-        };
-        vouchers.push(newRedeemed);
-        saveVouchers(vouchers);
-        return res.json({
-          success: true,
-          type: 'book_access',
-          message: "تم التحقق من كارت الشحن وفتح المقرر بالكامل! 🎉",
-          bookId
-        });
-      }
-      return res.status(404).json({ success: false, message: "كود الكارت غير صحيح أو غير مسجل بالنظام." });
-    }
-
-    if (voucher.is_used) {
-      return res.status(400).json({ success: false, message: "هذا الكارت تم استخدامه وتفعيله مسبقاً." });
-    }
-
-    // Check if voucher is locked to a different course
-    if (voucher.voucher_type === 'book_access' && voucher.book_id && bookId && voucher.book_id !== bookId) {
-      return res.status(400).json({
-        success: false,
-        message: "هذا الكارت مخصص لمقرر دراسي آخر في السنتر وليس لهذا المقرر."
-      });
-    }
-
-    // Mark as used
-    voucher.is_used = true;
-    voucher.used_by = userEmail || userId || "student";
-    voucher.used_at = new Date().toISOString();
-    saveVouchers(vouchers);
-
-    try {
-      await supabase.from("vouchers").update({
-        is_used: true,
-        used_by: userEmail || userId,
-        used_at: new Date().toISOString()
-      }).eq("code", cleanCode);
-    } catch (e) { }
-
-    // If wallet credit voucher
-    if (voucher.voucher_type === 'wallet_credit') {
-      return res.json({
-        success: true,
-        type: 'wallet_credit',
-        amount: voucher.credit_amount || 100,
-        message: `تم شحن رصيد محفظتك بنجاح بقيمة ${voucher.credit_amount || 100} ج.م! 🎉`
-      });
-    }
-
-    // Default book access voucher
-    res.json({
-      success: true,
-      type: 'book_access',
-      message: "تم تفعيل كارت الشحن وفتح المقرر بنجاح! مبروك 🎉",
-      bookId: voucher.book_id || bookId
-    });
-  } catch (error: any) {
-    console.error("Redeem error:", error);
-    res.status(500).json({ success: false, message: "حدث خطأ أثناء معالجة الكود: " + error.message });
-  }
-});
+// (Removed shadowed POST /api/vouchers/redeem — handled by guaranteed handler below)
 
 // 4. Custom Scalable Exam Generator with AI completion (10 to 100 questions on specific chapters)
 app.post("/api/exams/generate-custom", async (req, res) => {
@@ -11398,8 +11500,10 @@ ${chapterContent}
           console.warn(`[Reel TTS] Audio synthesis notice for chapter ${chapter.title}:`, ttsErr);
         }
 
+        const isUuid = (val: any) => typeof val === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(val);
+        const reelUuid = isUuid(existingReel?.id) ? existingReel.id : crypto.randomUUID();
         const reelRecord = {
-          id: existingReel?.id || `reel-${Date.now()}-${Math.floor(1000 + Math.random() * 9000)}`,
+          id: reelUuid,
           book_id: book?.id || bookId,
           book_title: book?.title || "كتاب تفاعلي",
           author_name: book?.author_name || "خبير المادة",
@@ -11429,9 +11533,14 @@ ${chapterContent}
         allReels.push(reelRecord);
         generatedReels.push(reelRecord);
 
-        // Sync with Supabase asynchronously
+        // Sync with Supabase asynchronously (only live columns & UUID id)
         try {
-          await supabase.from("reels").upsert(reelRecord);
+          const { book_title: _bt, author_name: _an, category: _cat, subcategory: _sub, thumbnail_url: _tu, style: _st, ...supabaseReelPayload } = reelRecord;
+          const { error: reelErr } = await supabase.from("reels").upsert({
+            ...supabaseReelPayload,
+            book_id: isUuid(supabaseReelPayload.book_id) ? supabaseReelPayload.book_id : null
+          });
+          if (reelErr) console.warn("[Reels Sync] Supabase upsert warning:", reelErr.message);
         } catch (dbE) { }
       } catch (genErr) {
         console.warn(`Failed to generate reel for chapter ${chapter.title}:`, genErr);
@@ -11691,8 +11800,9 @@ ${contentText.substring(0, 12000)}
     let allReels = loadReels();
     const existing = allReels.find((r: any) => r.book_id === bookId && (r.chapter_id === chapterId || r.chapter_title === chapter.title));
 
+    const isUuid = (val: any) => typeof val === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(val);
     const updatedReel = {
-      id: existing?.id || `reel-${Date.now()}`,
+      id: isUuid(existing?.id) ? existing.id : crypto.randomUUID(),
       book_id: book?.id || bookId,
       book_title: book?.title || "كتاب تفاعلي",
       author_name: book?.author_name || "خبير المادة",
@@ -11724,7 +11834,12 @@ ${contentText.substring(0, 12000)}
     saveReels(allReels);
 
     try {
-      await supabase.from("reels").upsert(updatedReel);
+      const { book_title: _bt, author_name: _an, category: _cat, subcategory: _sub, thumbnail_url: _tu, style: _st, language: _lang, ...supabaseReelPayload } = updatedReel;
+      const { error: reelErr } = await supabase.from("reels").upsert({
+        ...supabaseReelPayload,
+        book_id: isUuid(supabaseReelPayload.book_id) ? supabaseReelPayload.book_id : null
+      });
+      if (reelErr) console.warn("[Single Reel Sync] Supabase upsert warning:", reelErr.message);
     } catch (e) { }
 
     res.json({ success: true, reel: updatedReel });
@@ -11984,15 +12099,13 @@ async function processBookPurchaseFulfillment({
     // 1. Grant Lifetime Access in user_purchases in Supabase
     if (userId && bookId) {
       try {
-        await supabase.from("user_purchases").upsert({
+        const { error: upErr } = await supabase.from("user_purchases").upsert({
           user_id: userId,
           book_id: bookId,
-          amount_paid: amountPaid,
-          payment_gateway: gateway,
-          payment_reference: ref,
           access_type: "lifetime",
           granted_at: new Date().toISOString()
         }, { onConflict: "user_id,book_id" });
+        if (upErr) console.warn("user_purchases upsert notice:", upErr.message);
       } catch (dbErr) {
         console.warn("user_purchases upsert notice:", dbErr);
       }
@@ -12038,8 +12151,8 @@ async function processBookPurchaseFulfillment({
     try {
       const { data: settingsData } = await supabase.from("platform_settings").select("*").eq("id", "default_settings").maybeSingle();
       if (settingsData) {
-        if (settingsData.commission_rate !== undefined && settingsData.commission_rate !== null) {
-          commissionRate = Number(settingsData.commission_rate);
+        if (settingsData.platform_commission_rate !== undefined && settingsData.platform_commission_rate !== null) {
+          commissionRate = Number(settingsData.platform_commission_rate);
         } else if (settingsData.features?.platformCommissionRate !== undefined) {
           commissionRate = Number(settingsData.features.platformCommissionRate);
         }
@@ -12194,6 +12307,23 @@ app.post("/api/payment/paymob/initiate", async (req, res) => {
     const orderData = await orderRes.json();
     const orderId = orderData.id;
 
+    // Persist pending payment metadata in Supabase so callback always has bookId/userId
+    try {
+      const { error: payInitErr } = await supabase.from("payments").insert({
+        user_id: userId || null,
+        user_email: userEmail || "student@osera.ai",
+        book_id: bookId || "wallet_topup",
+        amount: amountCents / 100,
+        currency: "EGP",
+        gateway: "paymob",
+        status: "pending",
+        paymob_order_id: String(orderId),
+        sender_phone: userPhone || walletMobileNumber || null,
+        metadata: { bookId, userId, userEmail, method }
+      });
+      if (payInitErr) console.warn("[Paymob Init] payments insert warning:", payInitErr.message);
+    } catch (e) { }
+
     // Step 3: Payment Key Request
     const integrationId = method === "wallet" ? PAYMOB_WALLET_INTEGRATION_ID : PAYMOB_CARD_INTEGRATION_ID;
     const keyRes = await fetch("https://accept.paymob.com/api/acceptance/payment_keys", {
@@ -12280,9 +12410,24 @@ app.all("/api/payment/paymob/callback", async (req, res) => {
 
     if (isSuccess) {
       const extra = data?.data || {};
-      const bookId = extra?.book_id || req.query?.book_id;
-      const userId = extra?.user_id || req.query?.user_id;
-      const userEmail = extra?.user_email || req.query?.user_email;
+      let bookId = extra?.book_id || req.query?.book_id;
+      let userId = extra?.user_id || req.query?.user_id;
+      let userEmail = extra?.user_email || req.query?.user_email;
+
+      if ((!bookId || !userId) && orderId) {
+        try {
+          const { data: pendingPay } = await supabase
+            .from("payments")
+            .select("book_id, user_id, user_email")
+            .eq("paymob_order_id", String(orderId))
+            .maybeSingle();
+          if (pendingPay) {
+            bookId = bookId || pendingPay.book_id;
+            userId = userId || pendingPay.user_id;
+            userEmail = userEmail || pendingPay.user_email;
+          }
+        } catch (e) { }
+      }
 
       if (bookId && userId) {
         await processBookPurchaseFulfillment({
@@ -12688,7 +12833,7 @@ app.post("/api/withdrawals/request", async (req, res) => {
     let minWithdrawal = 100;
     try {
       const { data: st } = await supabase.from("platform_settings").select("*").eq("id", "default_settings").maybeSingle();
-      if (st?.min_withdrawal !== undefined) minWithdrawal = Number(st.min_withdrawal);
+      if (st?.min_withdrawal_amount !== undefined && st?.min_withdrawal_amount !== null) minWithdrawal = Number(st.min_withdrawal_amount);
       else if (st?.features?.minWithdrawalAmount !== undefined) minWithdrawal = Number(st.features.minWithdrawalAmount);
     } catch (e) { }
 
@@ -13117,7 +13262,7 @@ app.get("/api/admin/users-detailed", async (req, res) => {
     // 3. Fetch quiz attempts
     let quizzes: any[] = [];
     try {
-      const { data } = await supabase.from("quiz_attempts").select("*").order("created_at", { ascending: false });
+      const { data } = await supabase.from("quiz_attempts").select("*").order("completed_at", { ascending: false });
       if (data) quizzes = data;
     } catch (e) { }
 
@@ -13131,7 +13276,7 @@ app.get("/api/admin/users-detailed", async (req, res) => {
     // 5. Fetch vouchers
     let vouchers: any[] = [];
     try {
-      const { data } = await supabase.from("voucher_codes").select("*").order("created_at", { ascending: false });
+      const { data } = await supabase.from("vouchers").select("*").order("created_at", { ascending: false });
       if (data) vouchers = data;
     } catch (e) { }
 
@@ -13497,6 +13642,31 @@ app.get("/api/user/ai-quota/:userId", async (req, res) => {
 app.get("/api/platform/settings", async (req, res) => {
   try {
     const local = loadPlatformSettingsFile();
+    try {
+      const { data: st, error } = await supabase.from("platform_settings").select("*").eq("id", "default_settings").maybeSingle();
+      if (!error && st) {
+        return res.json({
+          success: true,
+          settings: {
+            ...local,
+            ...(st.features || {}),
+            brandName: st.brand_name || local.brandName,
+            brandSubtitle: st.brand_subtitle || local.brandSubtitle,
+            brandLogoUrl: st.brand_logo_url ?? local.brandLogoUrl,
+            companyName: st.company_name || local.companyName,
+            founderName: st.founder_name || local.founderName,
+            supportPhone: st.support_phone || local.supportPhone,
+            supportEmail: st.support_email || local.supportEmail,
+            whatsappNumber: st.whatsapp_number || local.whatsappNumber,
+            copyrightText: st.copyright_text || local.copyrightText,
+            platformCommissionRate: Number(st.platform_commission_rate ?? st.features?.platformCommissionRate ?? local.platformCommissionRate ?? 15),
+            minWithdrawalAmount: Number(st.min_withdrawal_amount ?? st.features?.minWithdrawalAmount ?? local.minWithdrawalAmount ?? 100),
+            bookGenerationCost: Number(st.book_generation_cost ?? st.features?.bookGenerationCost ?? local.bookGenerationCost ?? 50),
+            allowWalletPayment: st.allow_wallet_payment ?? st.features?.allowWalletPayment ?? local.allowWalletPayment
+          }
+        });
+      }
+    } catch (e) { }
     return res.json({ success: true, settings: local });
   } catch (err: any) {
     console.error("Fetch settings error:", err);
@@ -13536,9 +13706,10 @@ app.post("/api/platform/settings", async (req, res) => {
         support_email: updatedSettings.supportEmail,
         whatsapp_number: updatedSettings.whatsappNumber,
         copyright_text: updatedSettings.copyrightText,
-        commission_rate: updatedSettings.platformCommissionRate,
-        min_withdrawal: updatedSettings.minWithdrawalAmount,
-        generation_cost: updatedSettings.bookGenerationCost,
+        platform_commission_rate: updatedSettings.platformCommissionRate,
+        min_withdrawal_amount: updatedSettings.minWithdrawalAmount,
+        book_generation_cost: updatedSettings.bookGenerationCost,
+        allow_wallet_payment: updatedSettings.allowWalletPayment ?? true,
         features: {
           platformCommissionRate: updatedSettings.platformCommissionRate,
           minWithdrawalAmount: updatedSettings.minWithdrawalAmount,

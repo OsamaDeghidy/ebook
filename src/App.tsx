@@ -98,12 +98,15 @@ function AppContent() {
 
       if (currentUser?.id) {
         try {
-          await supabase.from('user_purchases').upsert({
+          const { error: upErr } = await supabase.from('user_purchases').upsert({
             user_id: currentUser.id,
             book_id: book.id,
-            amount_paid: book.price || 0,
-            purchase_date: new Date().toISOString()
+            access_type: 'lifetime',
+            granted_at: new Date().toISOString()
           });
+          if (upErr) {
+            console.warn("Purchase database sync notice:", upErr.message);
+          }
         } catch (dbErr) {
           console.warn("Purchase database sync notice:", dbErr);
         }

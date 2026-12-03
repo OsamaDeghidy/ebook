@@ -8,6 +8,7 @@ import { scalePath, quadD, polyD, pathLength, pointAt, parsePath, absolutize } f
 import { layoutText, lineStartX } from './text.js';
 import { clipFrame, clipURL } from './clips.js';
 import { highlightLine, codeTokens, matchTokens, resolveCodeSteps, codeMorphState } from './code.js';
+import { DOODLES, STICKMAN_POSES } from './doodles.js';
 
 const DEFAULT_DUR = { draw: 0.9, write: 0.8, pop: 0.6, rise: 0.75, fade: 0.6, zoom: 0.75, drop: 0.75, grow: 1.0, none: 0.001, 'slide-left': 0.75, 'slide-right': 0.75, 'slide-up': 0.75, 'slide-down': 0.75 };
 const ENTERS = ['draw', 'write', 'type', 'words', 'sync', 'pop', 'rise', 'fade', 'zoom', 'drop', 'grow', 'none', 'slide-left', 'slide-right', 'slide-up', 'slide-down'];
@@ -966,6 +967,102 @@ export class Stage {
     const prog = this._drawProgress(life);
     this.pen.draw(this.ctx, { kind: 'path', d }, { stroke: colorOf(th, o.color, 'ink'), width: o.width ?? th.stroke.width, fill: o.fill ? colorOf(th, o.fill) : undefined, fillStyle: o.fillStyle, dashed: o.dashed, seed: this._seed('path', o), single: o.single ?? false, glow: o.glow ?? 0 }, prog);
     this.ctx.restore();
+  }
+
+  // Hand-crafted educational vector doodle from doodles.js (0..100 coordinate space scaled to size)
+  doodle(name, o = {}) {
+    const th = this.theme;
+    const def = DOODLES[name] || DOODLES.lightbulb_idea;
+    const size = o.size ?? 240;
+    const x = o.x ?? this.cx;
+    const y = o.y ?? this.cy;
+    const scale = size / 100;
+    const ox = x - size / 2;
+    const oy = y - size / 2;
+    this._register(o.id, x, y, size, size, 'rect');
+    if (this.engine.layoutLog && !o.label) this._pendingInfo = { bare: true };
+    const life = this._life(o, 'doodle', { enter: o.enter ?? 'draw', label: name });
+    const g = geom(x, y, size, size);
+    if (!life) return g;
+    this._push(x, y, life.enter === 'draw' ? { ...life, enter: 'none' } : life, o);
+    const prog = this._drawProgress(life);
+    const paths = def.paths || [];
+    this.ctx.save();
+    this.ctx.translate(ox - x, oy - y);
+    paths.forEach((p, idx) => {
+      const scaledD = scalePath(p.d, scale);
+      const strokeCol = colorOf(th, o.color ?? p.color, 'ink');
+      const fillCol = p.fill ? colorOf(th, p.fill) : undefined;
+      this.pen.draw(this.ctx, { kind: 'path', d: scaledD }, {
+        stroke: strokeCol,
+        width: o.width ?? th.stroke.width,
+        fill: fillCol,
+        fillStyle: 'solid',
+        seed: this._seed(`doodle_${name}_${idx}`, o),
+        single: false,
+        boil: o.boil ?? 5
+      }, prog);
+    });
+    this.ctx.restore();
+    if (o.label) {
+      const ls = o.labelSize ?? 28;
+      this.ctx.save();
+      this.ctx.font = fontString(th, o.labelFont ?? 'body', ls, BOLD[o.labelFont ?? 'body']);
+      this.ctx.fillStyle = colorOf(th, 'ink');
+      this.ctx.textAlign = 'center';
+      this.ctx.textBaseline = 'top';
+      this.ctx.fillText(String(o.label), 0, size / 2 + 12);
+      this.ctx.restore();
+    }
+    this.ctx.restore();
+    return g;
+  }
+
+  // Parametric Stickman Rig with Rough.js boil animation
+  stickman(pose = 'idle', o = {}) {
+    const th = this.theme;
+    const rig = STICKMAN_POSES[pose] || STICKMAN_POSES.idle;
+    const size = o.size ?? 240;
+    const x = o.x ?? this.cx;
+    const y = o.y ?? this.cy;
+    const scale = size / 100;
+    const ox = x - size / 2;
+    const oy = y - size / 2;
+    this._register(o.id, x, y, size, size, 'rect');
+    const life = this._life(o, 'stickman', { enter: o.enter ?? 'draw', label: pose });
+    const g = geom(x, y, size, size);
+    if (!life) return g;
+    this._push(x, y, life.enter === 'draw' ? { ...life, enter: 'none' } : life, o);
+    const prog = this._drawProgress(life);
+    const strokeCol = colorOf(th, o.color, 'ink');
+    const boilAmt = o.boil ?? 6;
+    this.ctx.save();
+    this.ctx.translate(ox - x, oy - y);
+    // Head circle
+    const [hx, hy, hr] = rig.head;
+    const headD = `M ${hx} ${hy} m -${hr} 0 a ${hr} ${hr} 0 1 0 ${hr * 2} 0 a ${hr} ${hr} 0 1 0 -${hr * 2} 0`;
+    const bodyParts = [
+      { d: headD, color: strokeCol, width: o.width ?? 4.5, fill: o.headFill ? colorOf(th, o.headFill) : undefined },
+      { d: rig.eyes, color: strokeCol, width: 3 },
+      { d: rig.mouth, color: strokeCol, width: 3 },
+      { d: rig.spine, color: strokeCol, width: o.width ?? 4.5 },
+      { d: rig.arms, color: strokeCol, width: o.width ?? 4.5 },
+      { d: rig.legs, color: strokeCol, width: o.width ?? 4.5 },
+      ...(rig.extra || []).map((ex) => ({ d: ex.d, color: colorOf(th, ex.color, 'orange'), width: 3.5 }))
+    ];
+    bodyParts.forEach((bp, idx) => {
+      this.pen.draw(this.ctx, { kind: 'path', d: scalePath(bp.d, scale) }, {
+        stroke: bp.color,
+        width: bp.width,
+        fill: bp.fill,
+        seed: this._seed(`stick_${pose}_${idx}`, o),
+        single: false,
+        boil: boilAmt
+      }, prog);
+    });
+    this.ctx.restore();
+    this.ctx.restore();
+    return g;
   }
 
   // from/to: [x, y], {x, y} or an element id (the arrow then stops at its edge).

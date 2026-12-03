@@ -266,8 +266,14 @@ export default function AuthenticBookletViewer({
           </div>
           <button
             onClick={() => {
-              const sandboxBtn = document.querySelector('button[title*="أنشطة"], button:has(svg.lucide-terminal)') as HTMLElement;
-              if (sandboxBtn) sandboxBtn.click();
+              const sandboxBtn = document.querySelector('button[title*="أنشطة"], button[title*="تمارين"], button:has(svg.lucide-terminal)') as HTMLElement;
+              if (sandboxBtn) {
+                sandboxBtn.click();
+              } else {
+                const tabBtns = Array.from(document.querySelectorAll('button'));
+                const target = tabBtns.find(b => /أنشطة|تمارين|تطبيقات|sandbox/i.test(b.textContent || ''));
+                if (target) target.click();
+              }
             }}
             className="px-4 py-2 bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-400 hover:to-amber-500 text-slate-950 text-xs font-black rounded-xl transition shadow-xs cursor-pointer"
           >
