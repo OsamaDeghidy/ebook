@@ -729,10 +729,11 @@ interface ReadSectionProps {
   isInstructorOrAdmin?: boolean;
   isEditMode?: boolean;
   onSaveChapter?: (updatedChapter: Chapter) => Promise<void>;
+  onOpenExercises?: () => void;
   initialTab?: 'booklet_pages' | 'interleaved' | 'teacher_sos';
 }
 
-export function ReadSection({ chapter, bookId, isInstructorOrAdmin, isEditMode, onSaveChapter, initialTab }: ReadSectionProps) {
+export function ReadSection({ chapter, bookId, isInstructorOrAdmin, isEditMode, onSaveChapter, onOpenExercises, initialTab }: ReadSectionProps) {
   const { t, language, dir } = useLanguage();
   const { isItemPlaying, isItemLoading, play, stop } = useGlobalAudio();
   const [isZenMode, setIsZenMode] = useState(false);
@@ -1317,6 +1318,7 @@ export function ReadSection({ chapter, bookId, isInstructorOrAdmin, isEditMode, 
           startPage={(chapter as any).start_page}
           endPage={(chapter as any).end_page}
           onSwitchToSmartReader={() => setReaderTab('interleaved')}
+          onOpenExercises={onOpenExercises}
           onPlayAudio={handleToggleMasterAudio}
           isAudioPlaying={isMasterPlaying}
         />

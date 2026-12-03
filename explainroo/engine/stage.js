@@ -8,7 +8,7 @@ import { scalePath, quadD, polyD, pathLength, pointAt, parsePath, absolutize } f
 import { layoutText, lineStartX } from './text.js';
 import { clipFrame, clipURL } from './clips.js';
 import { highlightLine, codeTokens, matchTokens, resolveCodeSteps, codeMorphState } from './code.js';
-import { DOODLES, STICKMAN_POSES } from './doodles.js';
+import { DOODLES, STICKMAN_POSES, resolveDoodle, resolveStickmanPose } from './doodles.js';
 
 const DEFAULT_DUR = { draw: 0.9, write: 0.8, pop: 0.6, rise: 0.75, fade: 0.6, zoom: 0.75, drop: 0.75, grow: 1.0, none: 0.001, 'slide-left': 0.75, 'slide-right': 0.75, 'slide-up': 0.75, 'slide-down': 0.75 };
 const ENTERS = ['draw', 'write', 'type', 'words', 'sync', 'pop', 'rise', 'fade', 'zoom', 'drop', 'grow', 'none', 'slide-left', 'slide-right', 'slide-up', 'slide-down'];
@@ -972,7 +972,7 @@ export class Stage {
   // Hand-crafted educational vector doodle from doodles.js (0..100 coordinate space scaled to size)
   doodle(name, o = {}) {
     const th = this.theme;
-    const def = DOODLES[name] || DOODLES.lightbulb_idea;
+    const { key: resolvedKey, def } = resolveDoodle(name);
     const size = o.size ?? 240;
     const x = o.x ?? this.cx;
     const y = o.y ?? this.cy;
@@ -981,12 +981,13 @@ export class Stage {
     const oy = y - size / 2;
     this._register(o.id, x, y, size, size, 'rect');
     if (this.engine.layoutLog && !o.label) this._pendingInfo = { bare: true };
-    const life = this._life(o, 'doodle', { enter: o.enter ?? 'draw', label: name });
+    const life = this._life(o, 'doodle', { enter: o.enter ?? 'draw', label: resolvedKey });
     const g = geom(x, y, size, size);
     if (!life) return g;
     this._push(x, y, life.enter === 'draw' ? { ...life, enter: 'none' } : life, o);
     const prog = this._drawProgress(life);
     const paths = def.paths || [];
+    const boilAmt = o.boil ?? this.engine.config?.boil ?? 4;
     this.ctx.save();
     this.ctx.translate(ox - x, oy - y);
     paths.forEach((p, idx) => {
@@ -998,9 +999,10 @@ export class Stage {
         width: o.width ?? th.stroke.width,
         fill: fillCol,
         fillStyle: 'solid',
-        seed: this._seed(`doodle_${name}_${idx}`, o),
+        seed: this._seed(`doodle_${resolvedKey}_${idx}`, o),
         single: false,
-        boil: o.boil ?? 5
+        boil: boilAmt,
+        frameTime: this.t
       }, prog);
     });
     this.ctx.restore();
@@ -1018,10 +1020,10 @@ export class Stage {
     return g;
   }
 
-  // Parametric Stickman Rig with Rough.js boil animation
+  // Parametric Stickman Rig with living gesture oscillation & Rough.js boil animation
   stickman(pose = 'idle', o = {}) {
     const th = this.theme;
-    const rig = STICKMAN_POSES[pose] || STICKMAN_POSES.idle;
+    const { key: resolvedPose, rig } = resolveStickmanPose(pose);
     const size = o.size ?? 240;
     const x = o.x ?? this.cx;
     const y = o.y ?? this.cy;
@@ -1029,16 +1031,20 @@ export class Stage {
     const ox = x - size / 2;
     const oy = y - size / 2;
     this._register(o.id, x, y, size, size, 'rect');
-    const life = this._life(o, 'stickman', { enter: o.enter ?? 'draw', label: pose });
+    const life = this._life(o, 'stickman', { enter: o.enter ?? 'draw', label: resolvedPose });
     const g = geom(x, y, size, size);
     if (!life) return g;
     this._push(x, y, life.enter === 'draw' ? { ...life, enter: 'none' } : life, o);
     const prog = this._drawProgress(life);
     const strokeCol = colorOf(th, o.color, 'ink');
-    const boilAmt = o.boil ?? 6;
+    const boilAmt = o.boil ?? this.engine.config?.boil ?? 4;
+    // Living frame-to-frame subtle gesture bob & sway
+    const bobY = Math.sin(this.t * 3.2) * 2.5;
+    const swayAngle = Math.sin(this.t * 2.1) * 0.035;
     this.ctx.save();
+    this.ctx.translate(0, bobY);
+    this.ctx.rotate(swayAngle);
     this.ctx.translate(ox - x, oy - y);
-    // Head circle
     const [hx, hy, hr] = rig.head;
     const headD = `M ${hx} ${hy} m -${hr} 0 a ${hr} ${hr} 0 1 0 ${hr * 2} 0 a ${hr} ${hr} 0 1 0 -${hr * 2} 0`;
     const bodyParts = [
@@ -1055,9 +1061,10 @@ export class Stage {
         stroke: bp.color,
         width: bp.width,
         fill: bp.fill,
-        seed: this._seed(`stick_${pose}_${idx}`, o),
+        seed: this._seed(`stick_${resolvedPose}_${idx}`, o),
         single: false,
-        boil: boilAmt
+        boil: boilAmt,
+        frameTime: this.t
       }, prog);
     });
     this.ctx.restore();
@@ -1414,7 +1421,7 @@ export class Stage {
         break;
       }
       case 'circle': {
-        this.pen.draw(ctx, { kind: 'ellipse', w: w * 1.12, h: h * 1.25 }, { ...style, single: false }, { stroke: prog, fill: 1 });
+        this.pen.draw(ctx, { kind: 'ellipse', w: w * 1.44, h: h * 1.44 }, { ...style, single: false }, { stroke: prog, fill: 1 });
         break;
       }
       case 'box':
@@ -1470,7 +1477,8 @@ export class Stage {
       const color = colorOf(th, it.color ?? o.color, 'ink');
       const bcolor = colorOf(th, it.bulletColor ?? o.bulletColor ?? 'accent');
       this._record('list', at, 0.4, { sfx: o.sfx }, { pitch: i, label: it.text.slice(0, 30) });
-      const bx = x + size * 0.45;
+      const isRtlItem = o.rtl === true || (o.rtl !== false && /[\u0600-\u06FF]/.test(it.text));
+      const bx = isRtlItem ? (x + width - size * 0.45) : (x + size * 0.45);
       const by = y + lay.ascent - size * 0.32;
       const life = this._life({ at, out: it.out ?? o.out, sfx: null }, 'list', { enter: 'pop', dur: 0.4 });
       if (life) {
@@ -1478,7 +1486,8 @@ export class Stage {
         this._bullet(it.icon ?? bullet, i, size, bcolor);
         ctx.restore();
       }
-      out.push(this._text(it.text, { x: x + indent, y, valign: 'top', align: 'left', size, font: role, weight: o.weight, color: it.color ?? o.color, maxWidth: width - indent, lineHeight: 1.2, at: at + 0.12, out: it.out ?? o.out, enter: o.enter ?? th.enter.list, sfx: null, id: o.id ? `${o.id}.${i}` : undefined }, 'text'));
+      const textX = isRtlItem ? (x + width - indent) : (x + indent);
+      out.push(this._text(it.text, { x: textX, y, valign: 'top', align: isRtlItem ? 'right' : 'left', size, font: role, weight: o.weight, color: it.color ?? o.color, maxWidth: width - indent, lineHeight: 1.2, at: at + 0.12, out: it.out ?? o.out, enter: o.enter ?? th.enter.list, sfx: null, id: o.id ? `${o.id}.${i}` : undefined }, 'text'));
       y += lay.height + gap;
     });
     return out;

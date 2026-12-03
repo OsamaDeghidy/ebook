@@ -329,11 +329,12 @@ export default function QuizSection({
     });
     setScore(totalCorrect);
 
-    if (bookId) {
+    const isBookUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(bookId || ''));
+    if (bookId && isBookUuid) {
       try {
         const { data: { user } } = await supabase.auth.getUser();
         if (user) {
-          await supabase.from('quiz_attempts').insert({
+          const { error: qaErr } = await supabase.from('quiz_attempts').insert({
             user_id: user.id,
             book_id: bookId,
             score: (totalCorrect / Math.max(1, effectiveQuestions.length)) * 100,
@@ -344,6 +345,7 @@ export default function QuizSection({
               isCorrect: opt === effectiveQuestions[Number(idx)]?.correctOptionIndex
             }))
           });
+          if (qaErr) console.warn("Quiz attempt DB warning:", qaErr.message);
         }
       } catch (err) {
         console.warn("Quiz attempt log warning:", err);

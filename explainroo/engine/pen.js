@@ -142,7 +142,9 @@ export class Pen {
     const roughness = style.roughness ?? t.roughness;
     const fillStyle = style.fillStyle || t.fillStyle || 'solid';
     const hasFill = style.fill && style.fill !== 'none';
-    const seed = ((style.seed ?? 1) + this.seedOffset) % 2147483647 || 1;
+    const boilRate = style.boil ?? 0;
+    const boilTick = boilRate > 0 && style.frameTime !== undefined ? Math.floor(style.frameTime * boilRate) : 0;
+    const seed = ((style.seed ?? 1) + this.seedOffset + boilTick * 131) % 2147483647 || 1;
     const opts = {
       seed,
       roughness,

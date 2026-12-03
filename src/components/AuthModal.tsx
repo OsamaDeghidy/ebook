@@ -59,12 +59,13 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onSuccess
 
         if (data.user) {
           try {
-            await supabase.from('profiles').upsert({
+            const { error: profErr } = await supabase.from('profiles').upsert({
               id: data.user.id,
               email: email,
               full_name: fullName || email.split('@')[0],
               role: selectedRole
             });
+            if (profErr) console.warn('Profile upsert DB notice:', profErr.message);
           } catch (e) {
             console.warn('Profile upsert notice:', e);
           }
@@ -91,11 +92,15 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onSuccess
           
           try {
             // Read strictly from Supabase profiles table
-            const { data: profile } = await supabase
+            const { data: profile, error: profFetchErr } = await supabase
               .from('profiles')
               .select('role, full_name')
               .eq('id', data.user.id)
               .maybeSingle();
+
+            if (profFetchErr) {
+              console.warn('Profile fetch notice:', profFetchErr.message);
+            }
 
             if (profile && profile.role) {
               userRole = profile.role as UserRole;
@@ -104,12 +109,15 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onSuccess
               const metaRole = (data.user.user_metadata?.role as UserRole) || selectedRole || 'student';
               userRole = metaRole;
 
-              await supabase.from('profiles').upsert({
+              const { error: profUpsertErr } = await supabase.from('profiles').upsert({
                 id: data.user.id,
                 email: email,
                 full_name: data.user.user_metadata?.full_name || email.split('@')[0],
                 role: userRole
               });
+              if (profUpsertErr) {
+                console.warn('Profile fallback upsert notice:', profUpsertErr.message);
+              }
             }
           } catch (e) {
             console.warn('Profile sync notice:', e);

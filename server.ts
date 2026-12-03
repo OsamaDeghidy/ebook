@@ -120,7 +120,10 @@ function cleanupOldAudioCache() {
 
 // Run cleanup immediately and schedule every 6 hours
 cleanupOldAudioCache();
-setInterval(cleanupOldAudioCache, 6 * 60 * 60 * 1000);
+const audioCacheCleanupTimer = setInterval(cleanupOldAudioCache, 6 * 60 * 60 * 1000);
+if (typeof audioCacheCleanupTimer.unref === "function") {
+  audioCacheCleanupTimer.unref();
+}
 
 // Upload Audio File directly to Supabase Storage 'book-audios' bucket
 async function uploadAudioFileToSupabase(filePath: string, fileName: string): Promise<string | null> {
@@ -135,6 +138,7 @@ async function uploadAudioFileToSupabase(filePath: string, fileName: string): Pr
       });
 
     if (error) {
+      logSupabaseError("Storage uploadAudioFileToSupabase", error);
       return null;
     }
 
@@ -143,7 +147,8 @@ async function uploadAudioFileToSupabase(filePath: string, fileName: string): Pr
       .getPublicUrl(fileName);
 
     return publicUrlData?.publicUrl || null;
-  } catch (err) {
+  } catch (err: any) {
+    console.warn("[Storage uploadAudioFileToSupabase] Exception:", err?.message || err);
     return null;
   }
 }
@@ -180,6 +185,188 @@ export async function uploadBufferToSupabaseStorage(
     console.warn(`[Supabase Storage] Error uploading to ${bucket}:`, err?.message || err);
     return null;
   }
+}
+
+export function isUuid(val: unknown): val is string {
+  return typeof val === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(val);
+}
+
+export function logSupabaseError(
+  context: string,
+  error: { message?: string; code?: string; details?: string } | null | undefined
+): boolean {
+  if (!error) return false;
+  const code = error.code ? ` (${error.code})` : "";
+  console.warn(`[${context}] Supabase error${code}: ${error.message || "Unknown error"}`);
+  return true;
+}
+
+export function resolvePaymobCallbackRoute(bookId: unknown): "wallet_topup" | "book_purchase" {
+  return String(bookId || "").trim() === "wallet_topup" ? "wallet_topup" : "book_purchase";
+}
+
+export type VoucherValidationResult =
+  | { valid: true; pricePrinted: number; status?: never; message?: never }
+  | { valid: false; status: number; message: string; pricePrinted?: never };
+
+export function validateVoucherForRedemption(
+  voucher: any,
+  requestedBookId?: string,
+  now: Date = new Date()
+): VoucherValidationResult {
+  if (!voucher) {
+    return { valid: false, status: 404, message: "كود الكارت غير صحيح أو غير مسجل بالنظام." };
+  }
+  if (voucher.is_cancelled) {
+    return { valid: false, status: 400, message: "هذا الكارت ملغي ولا يمكن استخدامه." };
+  }
+  if (voucher.is_used) {
+    return { valid: false, status: 400, message: "هذا الكارت تم استخدامه وتفعيله مسبقاً." };
+  }
+  if (voucher.expires_at) {
+    const exp = new Date(voucher.expires_at);
+    if (!Number.isNaN(exp.getTime()) && exp.getTime() < now.getTime()) {
+      return { valid: false, status: 400, message: "انتهت صلاحية هذا الكارت." };
+    }
+  }
+  if (voucher.voucher_type === "book_access" && voucher.book_id && requestedBookId && voucher.book_id !== requestedBookId) {
+    return {
+      valid: false,
+      status: 400,
+      message: "هذا الكارت مخصص لمقرر دراسي آخر في السنتر وليس لهذا المقرر."
+    };
+  }
+  const pricePrinted = Number(voucher.price_printed ?? voucher.price ?? 150);
+  return { valid: true, pricePrinted: Number.isFinite(pricePrinted) ? pricePrinted : 150 };
+}
+
+export function deduplicateStudentTelemetryRows(rows: any[]): Array<{
+  studentId: string;
+  studentName: string;
+  studentEmail: string;
+  bookId: string;
+  bookTitle: string;
+  chapterId: string;
+  chapterTitle: string;
+  activeReadingSeconds: number;
+  audioListenPercentage: number;
+  quizScore: number | null;
+  quizAttempts: any[];
+  isCompleted: boolean;
+  lastActive: string;
+}> {
+  const map = new Map<string, any>();
+  for (const r of rows || []) {
+    if (!r) continue;
+    const studentId = String(r.student_id ?? r.studentId ?? "").trim();
+    const bookId = String(r.book_id ?? r.bookId ?? "").trim();
+    const chapterId = String(r.chapter_id ?? r.chapterId ?? "").trim();
+    if (!studentId || !bookId) continue;
+
+    const key = `${studentId}::${bookId}::${chapterId}`;
+    const activeReadingSeconds = Number(r.active_reading_seconds ?? r.activeReadingSeconds ?? 0) || 0;
+    const audioListenPercentage = Number(r.audio_listened_seconds ?? r.audioListenPercentage ?? 0) || 0;
+    const lastActive = String(r.last_active ?? r.lastActive ?? r.created_at ?? "");
+    const quizAttempts = Array.isArray(r.quiz_attempts)
+      ? r.quiz_attempts
+      : Array.isArray(r.quizAttempts)
+        ? r.quizAttempts
+        : [];
+    const quizScore = typeof r.quizScore === "number" ? r.quizScore : null;
+    const isCompleted = Boolean(r.isCompleted ?? r.is_completed);
+
+    const existing = map.get(key);
+    if (!existing) {
+      map.set(key, {
+        studentId,
+        studentName: String(r.student_name ?? r.studentName ?? "طالب"),
+        studentEmail: String(r.student_email ?? r.studentEmail ?? ""),
+        bookId,
+        bookTitle: String(r.book_title ?? r.bookTitle ?? ""),
+        chapterId,
+        chapterTitle: String(r.chapter_title ?? r.chapterTitle ?? ""),
+        activeReadingSeconds,
+        audioListenPercentage,
+        quizScore,
+        quizAttempts,
+        isCompleted,
+        lastActive
+      });
+    } else {
+      existing.activeReadingSeconds = Math.max(existing.activeReadingSeconds, activeReadingSeconds);
+      existing.audioListenPercentage = Math.max(existing.audioListenPercentage, audioListenPercentage);
+      existing.isCompleted = existing.isCompleted || isCompleted;
+      if (lastActive && (!existing.lastActive || lastActive >= existing.lastActive)) {
+        existing.lastActive = lastActive;
+        if (quizAttempts.length > 0) existing.quizAttempts = quizAttempts;
+        if (quizScore !== null) existing.quizScore = quizScore;
+        if (r.student_name || r.studentName) existing.studentName = String(r.student_name ?? r.studentName);
+        if (r.book_title || r.bookTitle) existing.bookTitle = String(r.book_title ?? r.bookTitle);
+        if (r.chapter_title || r.chapterTitle) existing.chapterTitle = String(r.chapter_title ?? r.chapterTitle);
+      }
+    }
+  }
+  return Array.from(map.values());
+}
+
+export function normalizeTeacherTicketRow(row: any) {
+  return {
+    id: String(row.id),
+    bookId: String(row.book_id ?? row.bookId ?? ""),
+    bookTitle: String(row.book_title ?? row.bookTitle ?? "المقرر"),
+    chapterId: String(row.chapter_id ?? row.chapterId ?? ""),
+    chapterTitle: String(row.chapter_title ?? row.chapterTitle ?? ""),
+    instructorId: row.instructor_id ?? row.instructorId ?? undefined,
+    studentId: String(row.student_id ?? row.studentId ?? ""),
+    studentName: String(row.student_name ?? row.studentName ?? "طالب"),
+    studentEmail: row.student_email ?? row.studentEmail ?? undefined,
+    selectedSnippet: row.selected_snippet ?? row.selectedSnippet ?? undefined,
+    questionText: String(row.question_text ?? row.questionText ?? ""),
+    status: (row.status === "answered" ? "answered" : "pending") as "pending" | "answered",
+    teacherAnswer: row.teacher_answer ?? row.teacherAnswer ?? undefined,
+    teacherAudioUrl: row.teacher_audio_url ?? row.teacherAudioUrl ?? undefined,
+    createdAt: String(row.created_at ?? row.createdAt ?? new Date().toISOString()),
+    answeredAt: row.answered_at ?? row.answeredAt ?? undefined
+  };
+}
+
+export type PayoutRequestValidationResult =
+  | {
+      valid: true;
+      instructorId: string;
+      amount: number;
+      method: string;
+      accountDetails: string;
+      instructorName?: string;
+      instructorEmail?: string;
+      error?: never;
+    }
+  | { valid: false; error: string };
+
+export function normalizePayoutRequestInput(
+  body: any,
+  minWithdrawal: number = 100
+): PayoutRequestValidationResult {
+  const numAmount = Number(body?.amount);
+  const resolvedMethod = String(body?.method || body?.payoutMethod || "vodafone_cash").trim() || "vodafone_cash";
+  const resolvedDetails = String(body?.accountDetails ?? body?.payoutDetails ?? "").trim();
+  const resolvedInstructorId = String(body?.instructorId || "").trim() || "inst-curr";
+
+  if (!Number.isFinite(numAmount) || numAmount < minWithdrawal) {
+    return { valid: false, error: `الحد الأدنى لطلب السحب هو ${minWithdrawal} جنيه مصري.` };
+  }
+  if (!resolvedDetails) {
+    return { valid: false, error: "يرجى إدخال تفاصيل الحساب أو رقم المحفظة." };
+  }
+  return {
+    valid: true,
+    instructorId: resolvedInstructorId,
+    amount: numAmount,
+    method: resolvedMethod,
+    accountDetails: resolvedDetails,
+    instructorName: body?.instructorName ? String(body.instructorName) : undefined,
+    instructorEmail: body?.instructorEmail ? String(body.instructorEmail) : undefined
+  };
 }
 
 export function repairMarkdownTables(markdown: string): string {
@@ -615,8 +802,7 @@ const IMAGE_MODELS = [
 ];
 
 const TTS_MODELS = [
-  "gemini-3.8-flash-tts",
-  "gemini-3-flash-preview"
+  "gemini-3.8-flash-tts"
 ];
 
 const DEFAULT_GEMINI_MODELS = LITE_MODELS;
@@ -627,11 +813,11 @@ const disabledKeysMap = new Map<string, number>();
 /**
  * Executes a Gemini API call with instant failover across Multi-Keys and Lite & Fast models
  */
-const generateContentWithRetry = async (
+async function generateContentWithRetry(
   _ai: any,
   params: any,
   modelsChain: string[] = DEFAULT_GEMINI_MODELS
-): Promise<any> => {
+): Promise<any> {
   const keysPool = getApiKeysPool();
   let lastError: any = null;
   const totalKeys = Math.max(1, keysPool.length);
@@ -659,8 +845,8 @@ const generateContentWithRetry = async (
     for (const model of modelsChain) {
       console.log(`[Gemini API] Dispatching to ${model} (Key #${keyIdx + 1}/${totalKeys})`);
 
+      const nextParams: any = { ...params };
       try {
-        const nextParams = { ...params };
         const isGen4 = model.startsWith("gemini-4-");
         const isReasoningModel = model === "gemini-3.8-flash" || model === "gemini-4-hydrogen" || model === "gemini-3-flash-preview";
         if (isReasoningModel || isGen4) {
@@ -720,7 +906,7 @@ const generateContentWithRetry = async (
           await new Promise((resolve) => setTimeout(resolve, 400));
           try {
             const retryRes = await client.models.generateContent({
-              ...params,
+              ...nextParams,
               model,
             });
             currentKeyIndex = (keyIdx + 1) % totalKeys;
@@ -921,8 +1107,7 @@ async function syncBookToSupabase(book: any) {
   try {
     if (!book || !book.id) return;
     // Supabase books.id is strictly UUID; skip legacy/sample non-UUID IDs (e.g. "sample-photosynthesis", "fallback-*", "eb-*")
-    const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(book.id));
-    if (!isUuid) return;
+    if (!isUuid(String(book.id))) return;
 
     const basePayload: any = {
       id: book.id,
@@ -1079,6 +1264,9 @@ async function initSupabaseSync() {
   try {
     const deletedIds = loadDeletedBookIds();
     const { data, error } = await supabase.from('books').select('*').order('created_at', { ascending: false });
+    if (error) {
+      logSupabaseError("initSupabaseSync", error);
+    }
     if (!error && Array.isArray(data) && data.length > 0) {
       console.log(`[Supabase Init] Loaded ${data.length} books from Supabase cloud database.`);
       for (const dbBook of data) {
@@ -1124,7 +1312,7 @@ async function initSupabaseSync() {
             question_bank: (existingBook.question_bank && existingBook.question_bank.length > 0) ? existingBook.question_bank : (dbBook.question_bank || []),
             exams: (existingBook.exams && existingBook.exams.length > 0) ? existingBook.exams : (dbBook.exams || [])
           };
-        } else {
+      } else {
           ebooks.push(dbBook);
         }
       }
@@ -1360,10 +1548,12 @@ app.get("/api/config", (req, res) => {
 // 2. Get ebook by id
 app.get("/api/ebooks/:id", async (req, res) => {
   let ebook = ebooks.find((e) => e.id === req.params.id);
-  if (!ebook && supabase) {
+  if (!ebook && supabase && isUuid(req.params.id)) {
     try {
       const { data, error } = await supabase.from('books').select('*').eq('id', req.params.id).maybeSingle();
-      if (data && !error) {
+      if (error) {
+        logSupabaseError("GET /api/ebooks/:id", error);
+      } else if (data) {
         ebook = data;
         ebooks.push(ebook);
       }
@@ -1398,16 +1588,20 @@ app.delete("/api/ebooks/:id", async (req, res) => {
   }
 
   // 2. Delete associated reels and book from Supabase cloud database
-  try {
-    await supabase.from("reels").delete().eq("book_id", bookId);
-  } catch (err) {
-    console.warn("[Book Delete] Error deleting reels from Supabase:", err);
-  }
+  if (isUuid(bookId)) {
+    try {
+      const { error: reelsDelErr } = await supabase.from("reels").delete().eq("book_id", bookId);
+      logSupabaseError("DELETE /api/ebooks/:id reels", reelsDelErr);
+    } catch (err) {
+      console.warn("[Book Delete] Error deleting reels from Supabase:", err);
+    }
 
-  try {
-    await supabase.from("books").delete().eq("id", bookId);
-  } catch (err) {
-    console.warn("[Book Delete] Error deleting book from Supabase:", err);
+    try {
+      const { error: bookDelErr } = await supabase.from("books").delete().eq("id", bookId);
+      logSupabaseError("DELETE /api/ebooks/:id books", bookDelErr);
+    } catch (err) {
+      console.warn("[Book Delete] Error deleting book from Supabase:", err);
+    }
   }
 
   res.json({ success: true, message: "Ebook and all associated reels deleted successfully" });
@@ -1421,8 +1615,11 @@ app.post("/api/ebooks/purge-all", async (req, res) => {
     ebooks = [];
     saveEbooks(ebooks);
     try {
-      await supabase.from("books").delete().neq("id", "00000000-0000-0000-0000-000000000000");
-    } catch (e) { }
+      const { error: purgeErr } = await supabase.from("books").delete().neq("id", "00000000-0000-0000-0000-000000000000");
+      logSupabaseError("POST /api/ebooks/purge-all", purgeErr);
+    } catch (e: any) {
+      console.warn("[POST /api/ebooks/purge-all] Exception:", e?.message || e);
+    }
     res.json({ success: true, message: "تم مسح جميع المذكرات وحظر استعادتها نهائياً.", count: allIds.length });
   } catch (err: any) {
     res.status(500).json({ error: err?.message || "خطأ أثناء تفريغ المذكرات" });
@@ -1430,7 +1627,7 @@ app.post("/api/ebooks/purge-all", async (req, res) => {
 });
 
 // 4. Update or Upsert ebook
-app.put("/api/ebooks/:id", (req, res) => {
+app.put("/api/ebooks/:id", async (req, res) => {
   const index = ebooks.findIndex((e) => e.id === req.params.id);
 
   if (index === -1) {
@@ -1442,7 +1639,8 @@ app.put("/api/ebooks/:id", (req, res) => {
       created_at: req.body.created_at || new Date().toISOString()
     };
     ebooks.unshift(newEbook);
-    saveEbooks(ebooks);
+    saveEbooks(ebooks, newEbook);
+    await syncBookToSupabase(newEbook);
     return res.json(newEbook);
   }
 
@@ -1453,7 +1651,8 @@ app.put("/api/ebooks/:id", (req, res) => {
   };
 
   ebooks[index] = updatedEbook;
-  saveEbooks(ebooks);
+  saveEbooks(ebooks, updatedEbook);
+  await syncBookToSupabase(updatedEbook);
   res.json(updatedEbook);
 });
 
@@ -1517,14 +1716,17 @@ app.post("/api/ebooks/:id/chapters/save", async (req, res) => {
 
   saveEbooks(ebooks, book);
 
-  try {
-    const updatePayload: any = { chapters: book.chapters };
-    if (book.blueprint) updatePayload.blueprint = book.blueprint;
-    if (book.last_processed_page !== undefined) updatePayload.last_processed_page = book.last_processed_page;
-    if (book.is_fully_completed !== undefined) updatePayload.is_fully_completed = book.is_fully_completed;
-    await supabase.from('books').update(updatePayload).eq('id', id);
-  } catch (dbErr) {
-    console.warn("[Chapter Save] Supabase sync notice:", dbErr);
+  if (isUuid(id)) {
+    try {
+      const updatePayload: any = { chapters: book.chapters };
+      if (book.blueprint) updatePayload.blueprint = book.blueprint;
+      if (book.last_processed_page !== undefined) updatePayload.last_processed_page = book.last_processed_page;
+      if (book.is_fully_completed !== undefined) updatePayload.is_fully_completed = book.is_fully_completed;
+      const { error: chSaveErr } = await supabase.from('books').update(updatePayload).eq('id', id);
+      logSupabaseError("Chapter Save", chSaveErr);
+    } catch (dbErr) {
+      console.warn("[Chapter Save] Supabase sync notice:", dbErr);
+    }
   }
 
   res.json({ success: true, chapters: book.chapters, book, rolledBackEndPage });
@@ -1562,10 +1764,13 @@ app.post("/api/ebooks/:id/exams/save", async (req, res) => {
 
   saveEbooks(ebooks);
 
-  try {
-    await supabase.from('books').update({ exams: book.exams }).eq('id', id);
-  } catch (dbErr) {
-    console.warn("[Exam Save] Supabase sync notice:", dbErr);
+  if (isUuid(id)) {
+    try {
+      const { error: examSaveErr } = await supabase.from('books').update({ exams: book.exams }).eq('id', id);
+      logSupabaseError("Exam Save", examSaveErr);
+    } catch (dbErr) {
+      console.warn("[Exam Save] Supabase sync notice:", dbErr);
+    }
   }
 
   res.json({ success: true, exams: book.exams });
@@ -1731,10 +1936,13 @@ app.post("/api/ebooks/:id/exams/generate", async (req, res) => {
   book.exams.unshift(generatedExam);
   saveEbooks(ebooks);
 
-  try {
-    await supabase.from('books').update({ exams: book.exams }).eq('id', id);
-  } catch (dbErr) {
-    console.warn("[Exam Save] Supabase sync notice:", dbErr);
+  if (isUuid(id)) {
+    try {
+      const { error: examGenErr } = await supabase.from('books').update({ exams: book.exams }).eq('id', id);
+      logSupabaseError("Exam Generate Save", examGenErr);
+    } catch (dbErr) {
+      console.warn("[Exam Save] Supabase sync notice:", dbErr);
+    }
   }
 
   res.json({ success: true, exam: generatedExam, exams: book.exams });
@@ -1807,7 +2015,7 @@ app.get("/api/explainroo-projects/:chapterId/video.mp4", (req, res) => {
 });
 
 // In-memory status map for live video rendering telemetry
-const explainrooProgressMap = new Map<string, { status: string; step: string; progress: number; videoUrl?: string; error?: string }>();
+const explainrooProgressMap = new Map<string, { status: string; runId?: string; step: string; progress: number; videoUrl?: string; error?: string }>();
 
 // 🎬 Chapter Status API for Explainroo
 app.get("/api/explainroo/chapter-status/:chapterId", (req, res) => {
@@ -2048,91 +2256,8 @@ function runAsyncExplainrooRender(
  * Core Reusable Pedagogical Video Generation Engine
  * Used by single interactive renders (VIP priority) and the background batch worker.
  */
-async function generateLessonVideoCore(params: {
-  bookId: string;
-  chapterId: string;
-  chapterTitle?: string;
-  chapterContent?: string;
-  aspectRatio?: string;
-  voice?: string;
-  videoTopic?: string;
-  videoType?: string;
-  theme?: string;
-  musicStyle?: string;
-  teacherName?: string;
-  teacherPhone?: string;
-  subjectName?: string;
-  isDraft?: boolean;
-  force?: boolean;
-  runId?: string;
-}) {
-  const {
-    bookId,
-    chapterId,
-    chapterTitle,
-    chapterContent,
-    aspectRatio = "16:9",
-    voice = "ar-XA-Chirp3-HD-Fenrir",
-    videoTopic = "",
-    videoType = "explainer", // 'explainer' | 'reels' | 'exercise_drill'
-    theme = "paper", // 'paper' | 'chalk' | 'midnight' | 'clean'
-    musicStyle = "warm", // 'warm' | 'calm' | 'upbeat' | 'tech' | 'playful' | 'none'
-    teacherName = "",
-    teacherPhone = "",
-    subjectName = "",
-    isDraft = false,
-    force = false,
-    runId = `run_${Date.now()}`
-  } = params;
-
-  if (!chapterId) {
-    throw new Error("chapterId مطلوب لتوليد الفيديو.");
-  }
-
-  // Load book & chapter details
-  const ebooks = loadEbooks();
-  const book = ebooks.find((b: any) => b.id === bookId);
-  const chapter = book?.chapters?.find((c: any) => c.id === chapterId) || {
-    id: chapterId,
-    title: chapterTitle || "الدرس التعليمي",
-    content: chapterContent || "",
-    videos: []
-  };
-
-  const isVertical = aspectRatio === "9:16";
-  const sizeName = isVertical ? "reels" : "youtube";
-  const width = isVertical ? 1080 : 1920;
-  const height = isVertical ? 1920 : 1080;
-  const centerX = width / 2;
-  const centerY = height / 2;
-
-  // Generate unique video instance ID to preserve past videos in the lesson library
-  const videoInstanceId = `vid_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
-  const cleanChapterId = String(chapterId).replace(/[^a-zA-Z0-9_-]/g, "_");
-  const projDir = path.join(EXPLAINROO_PROJECTS_DIR, `${cleanChapterId}_${videoInstanceId}`);
-  fs.mkdirSync(projDir, { recursive: true });
-
-  explainrooProgressMap.set(cleanChapterId, {
-    status: "generating",
-    runId,
-    step: `تحليل محتوى درس "${chapter.title}" وتوليد الهيكل البيداغوجي الأكاديمي المتنوع...`,
-    progress: 15
-  } as any);
-
-  try {
-    // 1. Call Gemini to create curriculum scenes 100% derived from the current chapter content
-    const ai = getAiInstance();
-    const specificTopicPrompt = videoTopic ? `التركيز الخاص في هذا الفيديو التكميلي: "${videoTopic}"` : "";
-    const chapterRawText = (chapter.content || chapter.originalContent || "").trim();
-    const isReels = videoType === "reels";
-    const isSolutions = videoType === "solutions" || videoType === "exercise_drill";
-    const isShakhbata = videoType === "shakhbata" || videoType === "shakhbata_story";
-
-    // Extract available question bank items for this chapter
-    const chapterQuestions = (book?.question_bank || []).filter((q: any) =>
-      q.chapterId === chapter.id || q.chapter_id === chapter.id || String(q.chapterTitle || '').includes(chapter.title)
-    );
-
+function buildExplainrooVideoPrompt(opts: { book: any; chapter: any; subjectName: string; aspectRatio: string; isVertical: boolean; isReels: boolean; isSolutions: boolean; isShakhbata: boolean; specificTopicPrompt: string; chapterRawText: string; chapterQuestions: any[]; }) {
+  const { book, chapter, subjectName, aspectRatio, isVertical, isReels, isSolutions, isShakhbata, specificTopicPrompt, chapterRawText, chapterQuestions } = opts;
     const allowedBuiltinIcons = `[calculator, atom, cpu, book-open, dna, scale, microscope, globe, layers, lightbulb, check, award, compass, activity, alert-circle, shield, zap, target, file-text, help-circle, pie-chart, bar-chart, folder, server, terminal, network, code, wrench, flame, smile, heart, star]`;
 
     let prompt = "";
@@ -2213,9 +2338,8 @@ ${chapterRawText.substring(0, 16000)}
 """
 
 === القواعد الحتمية لصياغة السكريبت الصوتي (Narration Rules) ===
-1. **العمق البيداغوجي وعدد المشاهد (متوسط 15 إلى 20 مشهداً):**
-   - متوسط عدد المشاهد المطلوب من 15 إلى 20 مشهداً تعليمياً حسب طول الدرس وتشعب أفكاره (دون حشو أو تكرار، وليس رقماً إجبارياً متعسفاً؛ المهم استيعاب كافة الأفكار وتوضيح الشرح كاملاً مدعوماً بأشكال دلالية).
-   - قسّم الدرس إلى تسلسل أفكار متتابعة، حيث يناقش كل مشهد فكرة جزئية واحدة بعمق وسلاسة.
+1. **العمق البيداغوجي وعدد المشاهد (8 إلى 10 مشاهد مكثفة):**
+   - قسّم الدرس إلى 8 إلى 10 مشاهد تعليمية متسلسلة ومكثفة بدون حشو أو تكرار (لضمان سرعة التوليد وتركيز الطالب)، بحيث يغطي كل مشهد فكرة جديدة تماماً مدعومة بأشكال دلالية ورسوم متحركة.
 2. **البداية الفورية المباشرة (Zero-Delay Hook):**
    - ابدأ المشهد الأول فوراً بسؤال ذكي أو موقف مشوق يشد انتباه الطالب في أول ثانيتين بدون أي ترحيبات أو ذكر أسماء.
 3. **حظر اللغة الإنشائية والشعرية المتكلفة:**
@@ -2240,7 +2364,13 @@ ${chapterRawText.substring(0, 16000)}
      * "doodle_story": للمقارنة المباشرة بين المفهوم العلمي والتشبيه الواقعي (صندوق للمفهوم وصندوق للمثال الواقعي).
      * "annotated_formula": للقوانين والمعادلات الحسابية (وضع المعادلة في "mathFormula").
      * "golden_alert": لتنبيهات الامتحانات والأخطاء الشائعة.
-3. **إيجاز نصوص البطاقات:**
+3. **تنوع الشخصيات والرسوم التوضيحية (STICKMAN_POSES & DOODLES):**
+   - يمنع تكرار نفس "layoutType" أو نفس "doodleId" أو نفس "stickmanPose" في مشهدين متتاليين.
+   - اختر "stickmanPose" حصراً من قائمة وضعيات StickmanRig المعتمدة:
+     explain_left, explain_right, think, eureka, point_up, point_board, wave, celebrate, shrug, teach_pointer, reading, write_board, ask_question, surprised, hold_bulb, walk_step
+   - اختر "doodleId" حصراً من قائمة الرسوم المعتمدة (DOODLES):
+     lightbulb_idea, atom_orbit, balance_scale, cpu_chip, dna_helix, book_open, circuit_bulb, earth_globe, triangle_math, graph_up, exam_trap_warning, binary_bits, network_nodes, brain_gear, rocket_launch, microscope_lab, flask_beaker, magnet_field, gear_system, clock_time, magnifying_glass, checklist_board, flowchart_arrow, key_concept, shield_protect, compass_dir, trophy_win, book_stack, pencil_sketch, chat_bubble, battery_energy, wave_signal
+4. **إيجاز نصوص البطاقات:**
    - نصوص "boxes" مكثفة ومختصرة جداً (من 4 إلى 7 كلمات كحد أقصى) لتقرأ بسهولة أثناء تحرك الكاميرا.
    - اختر أيقونات حصراً من:
      ${allowedBuiltinIcons}
@@ -2314,9 +2444,11 @@ ${chapterRawText.substring(0, 15000)}
      * "concept_hero": مفهوم محوري مع أيقونة ضخمة وبطاقة تركيز واحدة مشروحة بإيجاز.
      * "golden_alert": بطاقة تنبيه ذهبية لفخاخ الامتحانات (Exam Trap) والأخطاء الشائعة.
 
-4. **الرموز الرياضية وقواعد TeX الصارمة والأيقونات المدمجة:**
+4. **الرموز الرياضية وقواعد TeX الصارمة والشخصيات والرسوم المعتمدة:**
    - ضع المعادلة الرياضية الصحيحة بصيغة TeX في حقل "mathFormula".
    - لا تستخدم علامة & مطلقاً في صيغ TeX ما لم تكن داخل بيئة matrix أو aligned.
+   - نوّع "stickmanPose" من: explain_left, explain_right, think, eureka, point_up, point_board, wave, celebrate, shrug, teach_pointer, reading, write_board, ask_question, surprised, hold_bulb, walk_step
+   - نوّع "doodleId" من: lightbulb_idea, atom_orbit, balance_scale, cpu_chip, dna_helix, book_open, circuit_bulb, earth_globe, triangle_math, graph_up, exam_trap_warning, binary_bits, network_nodes, brain_gear, rocket_launch, microscope_lab, flask_beaker, magnet_field, gear_system, clock_time, magnifying_glass, checklist_board, flowchart_arrow, key_concept, shield_protect, compass_dir, trophy_win, book_stack, pencil_sketch, chat_bubble, battery_energy, wave_signal
    - اختر أيقونات حصراً من قائمة الأيقونات المعتمدة المدمجة:
      ${allowedBuiltinIcons}
 
@@ -2342,6 +2474,184 @@ ${chapterRawText.substring(0, 15000)}
 `;
     }
 
+  return prompt;
+}
+
+function stageExplainrooHybridAssets(opts: { projDir: string; bookId: string; cleanChapterId: string; chapter: any; scenes: any[]; }) {
+  const { projDir, bookId, cleanChapterId, chapter, scenes } = opts;
+  const scriptData = { scenes };
+    // 1.6 Hybrid Textbook Visual Asset Staging (copy real study page PNGs into projDir/assets/ for s.image)
+    const stagedAssets: string[] = [];
+    try {
+      const assetsDir = path.join(projDir, "assets");
+      fs.mkdirSync(assetsDir, { recursive: true });
+      const cleanBookIdForAssets = String(bookId || 'book').replace(/[^a-zA-Z0-9_-]/g, '_');
+      const chapterPagesArr: any[] = Array.isArray((chapter as any)?.pages) ? (chapter as any).pages : [];
+      const candidateStudyPages = chapterPagesArr.filter((p: any) => p?.pageType !== 'exercise').slice(0, 3);
+
+      for (let aIdx = 0; aIdx < candidateStudyPages.length; aIdx++) {
+        const pg = candidateStudyPages[aIdx];
+        const urlStr = String(pg?.dataUrl || "");
+        const destFile = `page_${pg.pageNumber || (aIdx + 1)}.png`;
+        const destPath = path.join(assetsDir, destFile);
+        if (urlStr.startsWith("data:image/")) {
+          const b64 = urlStr.replace(/^data:image\/\w+;base64,/, "");
+          fs.writeFileSync(destPath, Buffer.from(b64, "base64"));
+          stagedAssets.push(`assets/${destFile}`);
+        } else if (urlStr.startsWith("/api/page-cache/")) {
+          const relFile = urlStr.split("/").pop();
+          if (relFile) {
+            const srcPath = path.join(PAGE_CACHE_DIR, cleanBookIdForAssets, cleanChapterId, relFile);
+            if (fs.existsSync(srcPath)) {
+              fs.copyFileSync(srcPath, destPath);
+              stagedAssets.push(`assets/${destFile}`);
+            }
+          }
+        }
+      }
+
+      // Fallback: check PAGE_CACHE_DIR directly if chapter.pages wasn't loaded in memory
+      if (stagedAssets.length === 0) {
+        const cacheDir = path.join(PAGE_CACHE_DIR, cleanBookIdForAssets, cleanChapterId);
+        if (fs.existsSync(cacheDir)) {
+          const cachedFiles = fs.readdirSync(cacheDir).filter(f => /\.(png|jpg|jpeg)$/i.test(f)).slice(0, 3);
+          for (let aIdx = 0; aIdx < cachedFiles.length; aIdx++) {
+            const destFile = `page_${aIdx + 1}.png`;
+            fs.copyFileSync(path.join(cacheDir, cachedFiles[aIdx]), path.join(assetsDir, destFile));
+            stagedAssets.push(`assets/${destFile}`);
+          }
+        }
+      }
+
+      // Attach staged textbook page assets selectively to hybrid scenes (e.g. scenes 2 and 5)
+      if (stagedAssets.length > 0) {
+        let assetCursor = 0;
+        for (let sIdx = 0; sIdx < scriptData.scenes.length && assetCursor < stagedAssets.length; sIdx++) {
+          if (sIdx === 1 || sIdx === 4 || (scriptData.scenes.length <= 3 && sIdx === 0)) {
+            scriptData.scenes[sIdx].hybridImageAsset = stagedAssets[assetCursor++];
+          }
+        }
+      }
+    } catch (assetErr) {
+      console.warn("[Explainroo Hybrid Assets] Non-blocking staging notice:", assetErr);
+    }
+  return stagedAssets;
+}
+
+    // Standalone helper to write pure PCM WAV without dragging Explainroo ESM dependencies into bundle
+    const writePureWav = (filePath: string, samples: Float32Array, sampleRate = 24000) => {
+      const numChannels = 1;
+      const bitsPerSample = 16;
+      const dataSize = samples.length * (bitsPerSample / 8);
+      const buffer = Buffer.alloc(44 + dataSize);
+
+      buffer.write("RIFF", 0);
+      buffer.writeUInt32LE(36 + dataSize, 4);
+      buffer.write("WAVE", 8);
+      buffer.write("fmt ", 12);
+      buffer.writeUInt32LE(16, 16);
+      buffer.writeUInt16LE(1, 20); // PCM
+      buffer.writeUInt16LE(numChannels, 22);
+      buffer.writeUInt32LE(sampleRate, 24);
+      buffer.writeUInt32LE(sampleRate * numChannels * (bitsPerSample / 8), 28);
+      buffer.writeUInt16LE(numChannels * (bitsPerSample / 8), 32);
+      buffer.writeUInt16LE(bitsPerSample, 34);
+      buffer.write("data", 36);
+      buffer.writeUInt32LE(dataSize, 40);
+
+      for (let i = 0; i < samples.length; i++) {
+        const s = Math.max(-1, Math.min(1, samples[i]));
+        buffer.writeInt16LE(s < 0 ? s * 0x8000 : s * 0x7FFF, 44 + i * 2);
+      }
+      fs.writeFileSync(filePath, buffer);
+    };
+
+async function generateLessonVideoCore(params: {
+  bookId: string;
+  chapterId: string;
+  chapterTitle?: string;
+  chapterContent?: string;
+  aspectRatio?: string;
+  voice?: string;
+  videoTopic?: string;
+  videoType?: string;
+  theme?: string;
+  musicStyle?: string;
+  teacherName?: string;
+  teacherPhone?: string;
+  subjectName?: string;
+  isDraft?: boolean;
+  force?: boolean;
+  runId?: string;
+}) {
+  const {
+    bookId,
+    chapterId,
+    chapterTitle,
+    chapterContent,
+    aspectRatio = "16:9",
+    voice = "ar-XA-Chirp3-HD-Fenrir",
+    videoTopic = "",
+    videoType = "explainer", // 'explainer' | 'reels' | 'exercise_drill'
+    theme = "paper", // 'paper' | 'chalk' | 'midnight' | 'clean'
+    musicStyle = "warm", // 'warm' | 'calm' | 'upbeat' | 'tech' | 'playful' | 'none'
+    teacherName = "",
+    teacherPhone = "",
+    subjectName = "",
+    isDraft = false,
+    force = false,
+    runId = `run_${Date.now()}`
+  } = params;
+
+  if (!chapterId) {
+    throw new Error("chapterId مطلوب لتوليد الفيديو.");
+  }
+
+  // Load book & chapter details
+  const ebooks = loadEbooks();
+  const book = ebooks.find((b: any) => b.id === bookId);
+  const chapter = book?.chapters?.find((c: any) => c.id === chapterId) || {
+    id: chapterId,
+    title: chapterTitle || "الدرس التعليمي",
+    content: chapterContent || "",
+    videos: []
+  };
+
+  const isVertical = aspectRatio === "9:16";
+  const sizeName = isVertical ? "reels" : "youtube";
+  const width = isVertical ? 1080 : 1920;
+  const height = isVertical ? 1920 : 1080;
+  const centerX = width / 2;
+  const centerY = height / 2;
+
+  // Generate unique video instance ID to preserve past videos in the lesson library
+  const videoInstanceId = `vid_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
+  const cleanChapterId = String(chapterId).replace(/[^a-zA-Z0-9_-]/g, "_");
+  const projDir = path.join(EXPLAINROO_PROJECTS_DIR, `${cleanChapterId}_${videoInstanceId}`);
+  fs.mkdirSync(projDir, { recursive: true });
+
+  explainrooProgressMap.set(cleanChapterId, {
+    status: "generating",
+    runId,
+    step: `تحليل محتوى درس "${chapter.title}" وتوليد الهيكل البيداغوجي الأكاديمي المتنوع...`,
+    progress: 15
+  });
+
+  try {
+    // 1. Call Gemini to create curriculum scenes 100% derived from the current chapter content
+    const ai = getAiInstance();
+    const specificTopicPrompt = videoTopic ? `التركيز الخاص في هذا الفيديو التكميلي: "${videoTopic}"` : "";
+    const chapterRawText = (chapter.content || chapter.originalContent || "").trim();
+    const isReels = videoType === "reels";
+    const isSolutions = videoType === "solutions" || videoType === "exercise_drill";
+    const isShakhbata = videoType === "shakhbata" || videoType === "shakhbata_story";
+
+    // Extract available question bank items for this chapter
+    const chapterQuestions = (book?.question_bank || []).filter((q: any) =>
+      q.chapterId === chapter.id || q.chapter_id === chapter.id || String(q.chapterTitle || '').includes(chapter.title)
+    );
+
+    const prompt = buildExplainrooVideoPrompt({ book, chapter, subjectName, aspectRatio, isVertical, isReels, isSolutions, isShakhbata, specificTopicPrompt, chapterRawText, chapterQuestions });
     const geminiRes = await generateContentWithRetry(ai, {
       contents: [prompt],
       config: {
@@ -2519,6 +2829,28 @@ ${chapterRawText.substring(0, 15000)}
 
     console.log(`[Explainroo Engine] Total pedagogical scenes prepared: ${scriptData.scenes.length}`);
 
+    // 1.5 Post-LLM Scene Diversity Guard: never repeat adjacent layoutType, doodleId, or stickmanPose
+    const layoutCycle = ['doodle_story', 'causal_flow', 'spatial_hub', 'numeric_hero', 'split_comparison', 'animated_list', 'golden_alert', 'concept_hero'];
+    const poseCycle = ['explain_left', 'teach_pointer', 'eureka', 'point_board', 'think', 'ask_question', 'explain_right', 'write_board', 'point_up', 'reading', 'celebrate', 'walk_step'];
+    const doodleCycle = ['atom_orbit', 'balance_scale', 'cpu_chip', 'dna_helix', 'book_open', 'circuit_bulb', 'earth_globe', 'triangle_math', 'graph_up', 'binary_bits', 'network_nodes', 'brain_gear', 'rocket_launch', 'microscope_lab', 'flask_beaker', 'magnet_field', 'gear_system', 'key_concept'];
+
+    for (let sIdx = 0; sIdx < scriptData.scenes.length; sIdx++) {
+      const sc = scriptData.scenes[sIdx];
+      const prev = sIdx > 0 ? scriptData.scenes[sIdx - 1] : null;
+      if (!sc.layoutType || (prev && sc.layoutType === prev.layoutType && sc.layoutType !== 'question_solution')) {
+        const curIdx = layoutCycle.indexOf(sc.layoutType || '');
+        sc.layoutType = layoutCycle[(Math.max(0, curIdx) + sIdx + 1) % layoutCycle.length];
+      }
+      if (!sc.stickmanPose || (prev && sc.stickmanPose === prev.stickmanPose)) {
+        sc.stickmanPose = poseCycle[(sIdx * 3 + 1) % poseCycle.length];
+      }
+      if (!sc.doodleId || (prev && sc.doodleId === prev.doodleId)) {
+        sc.doodleId = doodleCycle[(sIdx * 5 + 2) % doodleCycle.length];
+      }
+    }
+
+    stageExplainrooHybridAssets({ projDir, bookId, cleanChapterId, chapter, scenes: scriptData.scenes });
+
     // 2. Build video.json with selected theme and music
     const allowedThemes = ['paper', 'chalk', 'midnight', 'clean'];
     const activeTheme = isShakhbata ? 'paper' : (allowedThemes.includes(theme) ? theme : 'paper');
@@ -2541,6 +2873,8 @@ ${chapterRawText.substring(0, 15000)}
       music: musicStyle === 'none' ? false : { style: activeMusicStyle, volume: 0.12 },
       sfx: "minimal",
       captions: false,
+      motionBlur: false,
+      boil: 4,
       transition: transitionStyle,
       end: 1.2
     };
@@ -2674,16 +3008,29 @@ ${chapterRawText.substring(0, 15000)}
         if (hasArabicInFormula) {
           const fontSize = Math.min(sizeNormal - 10, isVertical ? 38 : 42);
           return `    s.text('${esc(cleanArabicFormula)}', { x: ${centerX}, y: ${yPos}, size: ${fontSize}, font: 'display', color: '${customColor}' });\n`;
-        } else {
+      } else {
           return `    s.math('${esc(rawFormula)}', { x: ${centerX}, y: ${yPos}, size: ${sizeNormal}, color: '${customColor}', at: ${atTime} });\n`;
         }
       };
 
       const layoutType = sc.layoutType || (sc.boxes?.length === 3 ? 'step_by_step' : (sc.boxes?.length === 2 ? 'split_comparison' : 'concept_hero'));
       const boxes = Array.isArray(sc.boxes) ? sc.boxes : [];
+      const isArabic = /[\u0600-\u06FF]/.test(String(sc.heading || sc.narration || chapter.title || ''));
+      const scPose = esc(sc.stickmanPose || 'explain_left');
+      const scDoodle = esc(sc.doodleId || 'atom_orbit');
+      const hybridImg = sc.hybridImageAsset ? esc(sc.hybridImageAsset) : '';
 
-      if (layoutType === 'numeric_hero') {
-        // --- 1. NUMERIC HERO LAYOUT (Large Animated Number/Stat + Insight Card) ---
+      if (hybridImg) {
+        const imgX = isVertical ? centerX : (centerX - 660);
+        const imgY = isVertical ? 540 : 560;
+        const imgW = isVertical ? 360 : 320;
+        const imgH = isVertical ? 460 : 420;
+        scenesJs += `    s.image('${hybridImg}', { id: 'img_${sc.id}', x: ${imgX}, y: ${imgY}, w: ${imgW}, h: ${imgH}, at: 0.15 });\n`;
+      }
+
+      switch (layoutType) {
+        case "numeric_hero": {
+        // --- 1. NUMERIC HERO LAYOUT (Large Animated Number/Stat + Insight Card + Stickman/Doodle) ---
         scenesJs += emitFormulaCode(isVertical ? 320 : 200, isVertical ? 50 : 54, 0.1);
         const heroNum = esc(sc.heroNumber || (boxes[0]?.label?.match(/\d+[\d.,%]*/)?.[0]) || '100%');
         const heroUnit = esc(sc.heroUnit || '');
@@ -2692,21 +3039,33 @@ ${chapterRawText.substring(0, 15000)}
         if (heroUnit) {
           scenesJs += `    s.text('${heroUnit}', { x: ${centerX}, y: ${isVertical ? 540 : 410}, size: ${isVertical ? 32 : 36}, font: 'body', color: 'muted', at: 0.2 });\n`;
         }
+        if (!isVertical) {
+          if (!hybridImg) {
+            scenesJs += `    s.stickman('${scPose}', { id: 'stick_${sc.id}', x: ${centerX - 620}, y: 560, size: 220, boil: 5, at: 0.2 });\n`;
+          }
+          scenesJs += `    s.doodle('${scDoodle}', { id: 'doodle_${sc.id}', x: ${centerX + 620}, y: 540, size: 220, boil: 4, at: 0.25 });\n`;
+        }
         if (boxes.length > 0) {
           const cardId = `num_card_${sc.id}`;
           const cardY = isVertical ? 860 : (hasValidMath ? 660 : 590);
-          scenesJs += `    s.box('${esc(boxes[0].label)}', { id: '${cardId}', x: ${centerX}, y: ${cardY}, w: ${isVertical ? 900 : 1080}, size: 32, icon: '${esc(boxes[0].icon || "lightbulb")}', color: 'teal', at: '#m2' });\n`;
+          scenesJs += `    s.box('${esc(boxes[0].label)}', { id: '${cardId}', x: ${centerX}, y: ${cardY}, w: ${isVertical ? 900 : 840}, size: 32, icon: '${esc(boxes[0].icon || "lightbulb")}', color: 'teal', at: '#m2' });\n`;
           scenesJs += `    s.annotate('${cardId}', { type: 'circle', color: 'orange', padding: 20, at: '#m3' });\n`;
           scenesJs += `    s.focus('${cardId}', { at: '#m4' });\n`;
         }
 
-      } else if (layoutType === 'spatial_hub') {
-        // --- 2. SPATIAL HUB LAYOUT (Central Core with Connected Spokes) ---
+        break;
+      }
+      case "spatial_hub": {
+        // --- 2. SPATIAL HUB LAYOUT (Central Core with Connected Spokes + Stickman/Doodle) ---
         const centerId = `hub_center_${sc.id}`;
         const centerLabel = esc(sc.centerLabel || boxes[0]?.label || chapter.title);
         const centerW = isVertical ? 540 : 420;
         scenesJs += `    s.box('${centerLabel}', { id: '${centerId}', x: ${centerX}, y: ${isVertical ? 620 : 470}, w: ${centerW}, size: 30, icon: '${esc(sc.icon || "compass")}', color: 'ink', at: 0.2 });\n`;
         scenesJs += `    s.focus('${centerId}', { at: 0.2 });\n`;
+        if (!isVertical) {
+          scenesJs += `    s.stickman('${scPose}', { id: 'stick_${sc.id}', x: ${centerX - 740}, y: 780, size: 200, boil: 5, at: 0.2 });\n`;
+          scenesJs += `    s.doodle('${scDoodle}', { id: 'doodle_${sc.id}', x: ${centerX + 740}, y: 780, size: 200, boil: 4, at: 0.25 });\n`;
+        }
 
         const spokes = boxes.slice(1, 3).length > 0 ? boxes.slice(1, 3) : boxes.slice(0, 2);
         const arrowText = esc(sc.arrowLabel || 'يرتبط بـ');
@@ -2722,8 +3081,10 @@ ${chapterRawText.substring(0, 15000)}
         });
         scenesJs += `    s.annotate('${centerId}', { type: 'circle', color: 'orange', padding: 22, at: '#m4' });\n`;
 
-      } else if (layoutType === 'causal_flow') {
-        // --- 3. CAUSAL FLOW LAYOUT (Steps with Dynamic Action Arrows) ---
+        break;
+      }
+      case "causal_flow": {
+        // --- 3. CAUSAL FLOW LAYOUT (Steps with Dynamic Action Arrows, RTL-aware) ---
         scenesJs += emitFormulaCode(isVertical ? 340 : 210, isVertical ? 54 : 56, 0.1);
         const arrowText = esc(sc.arrowLabel || 'يؤدي إلى');
         const flowBoxes = boxes.slice(0, 3);
@@ -2738,15 +3099,16 @@ ${chapterRawText.substring(0, 15000)}
               scenesJs += `    s.arrow('${prevId}', '${boxId}', { color: 'orange', label: '${arrowText}', labelSize: 24, labelOffset: 34, at: '#m${bIdx + 1}' });\n`;
             }
           });
-        } else {
+      } else {
           const total = flowBoxes.length || 1;
           const colW = total === 3 ? 360 : (total === 2 ? 440 : 500);
           const totalSpan = total === 3 ? 1600 : (total === 2 ? 1160 : 600);
           const startX = centerX - (totalSpan / 2) + (colW / 2);
+          const endX = centerX + (totalSpan / 2) - (colW / 2);
           const stepX = total > 1 ? (totalSpan - colW) / (total - 1) : 0;
           flowBoxes.forEach((b: any, bIdx: number) => {
             const boxId = `flow_${sc.id}_${bIdx}`;
-            const curX = Math.round(startX + bIdx * stepX);
+            const curX = isArabic ? Math.round(endX - bIdx * stepX) : Math.round(startX + bIdx * stepX);
             scenesJs += `    s.box('${esc(b.label)}', { id: '${boxId}', x: ${curX}, y: 530, w: ${colW}, size: 28, icon: '${esc(b.icon || "check")}', color: '${esc(b.color || (bIdx === 0 ? "teal" : "orange"))}', at: '#m${bIdx + 1}' });\n`;
             scenesJs += `    s.focus('${boxId}', { at: '#m${bIdx + 1}' });\n`;
             if (bIdx > 0) {
@@ -2754,9 +3116,13 @@ ${chapterRawText.substring(0, 15000)}
               scenesJs += `    s.arrow('${prevId}', '${boxId}', { color: 'orange', label: '${arrowText}', labelSize: 24, labelOffset: 38, at: '#m${bIdx + 1}' });\n`;
             }
           });
+          scenesJs += `    s.stickman('${scPose}', { id: 'stick_${sc.id}', x: ${centerX - 680}, y: 810, size: 180, boil: 5, at: 0.2 });\n`;
         }
 
-      } else if (layoutType === 'doodle_story' || layoutType === 'concept_analogy') {
+        break;
+      }
+      case "doodle_story":
+      case "concept_analogy": {
         // --- 4. SPLIT-FRAME DOODLE STORY + STICKMAN RIG (Visual Illustration + Concise Concept) ---
         scenesJs += emitFormulaCode(isVertical ? 340 : 210, isVertical ? 54 : 58, 0.1);
 
@@ -2792,7 +3158,7 @@ ${chapterRawText.substring(0, 15000)}
           scenesJs += `    s.box('${esc(b1.label)}', { id: '${id1}', x: ${centerX}, y: 1320, w: 900, size: 32, iconSize: 38, icon: '${esc(b1.icon || "lightbulb")}', color: '${esc(b1.color || "orange")}', at: '#m3' });\n`;
           scenesJs += `    s.arrow('${id0}', '${id1}', { color: 'orange', label: '${arrowText}', at: '#m3' });\n`;
           scenesJs += `    s.annotate('${doodleElemId}', { type: 'circle', color: 'teal', padding: 18, at: '#m4' });\n`;
-        } else {
+      } else {
           // Landscape 16:9 Split-Frame: Visual Rig + Doodle on Left, Concept Flow on Right
           const compY = hasValidMath ? 580 : 520;
           scenesJs += `    s.stickman('${chosenPose}', { id: '${stickId}', x: ${centerX - 540}, y: ${compY}, size: 260, boil: 6, at: 0.2 });\n`;
@@ -2812,7 +3178,37 @@ ${chapterRawText.substring(0, 15000)}
           scenesJs += `    s.focus('${id2}', { at: '#m4' });\n`;
         }
 
-      } else if (layoutType === 'process_flow' || (layoutType === 'step_by_step' && !isVertical && boxes.length >= 2)) {
+        break;
+      }
+      case "process_flow":
+      case "step_by_step": {
+        if (layoutType === 'step_by_step' && (isVertical || boxes.length < 2)) {
+          // Fall through to concept_hero behavior below
+          if (hasValidMath) {
+            scenesJs += emitFormulaCode(isVertical ? 420 : 280, isVertical ? 60 : 70, 0.1);
+      } else {
+            const sceneIcon = esc(sc.icon || "calculator");
+            scenesJs += `    s.icon('${sceneIcon}', { id: 'hero_icon_${sc.id}', x: ${centerX}, y: ${isVertical ? 420 : 280}, size: ${isVertical ? 140 : 150}, color: 'teal', at: 0.1 });\n`;
+          }
+          if (!isVertical) {
+            if (!hybridImg) {
+              scenesJs += `    s.doodle('${scDoodle}', { id: 'doodle_${sc.id}', x: ${centerX - 640}, y: 560, size: 240, boil: 4, at: 0.2 });\n`;
+            }
+            scenesJs += `    s.stickman('${scPose}', { id: 'stick_${sc.id}', x: ${centerX + 660}, y: 600, size: 220, boil: 5, at: 0.2 });\n`;
+          }
+          boxes.forEach((b: any, bIdx: number) => {
+            const boxId = `hero_box_${sc.id}_${bIdx}`;
+            const boxLabel = esc(b.label || `الفكرة الأساسية`);
+            const boxIcon = esc(b.icon || "check");
+            const boxColor = esc(b.color || (bIdx === 0 ? "teal" : "purple"));
+            const markTag = `m${bIdx + 1}`;
+            const baseY = hasValidMath ? 560 : 520;
+            const boxY = isVertical ? (780 + bIdx * 420) : (baseY + bIdx * 230);
+            scenesJs += `    s.box('${boxLabel}', { id: '${boxId}', x: ${centerX}, y: ${boxY}, w: ${isVertical ? 940 : 1040}, size: ${isVertical ? 34 : 32}, iconSize: ${isVertical ? 40 : 36}, icon: '${boxIcon}', color: '${boxColor}', at: '#${markTag}' });\n`;
+            scenesJs += `    s.focus('${boxId}', { at: '#${markTag}' });\n`;
+          });
+          break;
+        }
         // --- 1. HORIZONTAL PROCESS PIPELINE (Connective nodes with dynamic arrows) ---
         scenesJs += emitFormulaCode(isVertical ? 340 : 210, isVertical ? 54 : 56, 0.1);
 
@@ -2833,12 +3229,13 @@ ${chapterRawText.substring(0, 15000)}
               scenesJs += `    s.arrow('${prevId}', '${boxId}', { color: 'orange', bend: 0.1, at: '#${markTag}' });\n`;
             }
           });
-        } else {
-          // Landscape 1920x1080: True Horizontal Flowchart with connecting curved arrows
+      } else {
+          // Landscape 1920x1080: True Horizontal Flowchart with connecting curved arrows (RTL-aware)
           const total = boxes.length;
           const totalSpan = Math.min(1560, total * 480);
           const colW = Math.min(420, Math.floor(totalSpan / total) - 30);
           const startX = centerX - (totalSpan / 2) + (colW / 2);
+          const endX = centerX + (totalSpan / 2) - (colW / 2);
           const stepX = total > 1 ? (totalSpan - colW) / (total - 1) : 0;
           const nodeY = hasValidMath ? 580 : 530;
 
@@ -2848,7 +3245,7 @@ ${chapterRawText.substring(0, 15000)}
             const boxIcon = esc(b.icon || (bIdx === boxes.length - 1 ? 'check' : 'calculator'));
             const boxColor = esc(b.color || (bIdx === 0 ? 'teal' : (bIdx === 1 ? 'yellow' : 'purple')));
             const markTag = `m${bIdx + 1}`;
-            const curX = Math.round(startX + bIdx * stepX);
+            const curX = isArabic ? Math.round(endX - bIdx * stepX) : Math.round(startX + bIdx * stepX);
 
             scenesJs += `    s.box('${boxLabel}', { id: '${boxId}', x: ${curX}, y: ${nodeY}, w: ${colW}, size: 28, iconSize: 34, icon: '${boxIcon}', color: '${boxColor}', at: '#${markTag}' });\n`;
             scenesJs += `    s.focus('${boxId}', { at: '#${markTag}' });\n`;
@@ -2859,7 +3256,9 @@ ${chapterRawText.substring(0, 15000)}
           });
         }
 
-      } else if (layoutType === 'animated_list') {
+        break;
+      }
+      case "animated_list": {
         // --- 2. ANIMATED CHECKLIST (Clean handwritten list without box clutter) ---
         scenesJs += emitFormulaCode(isVertical ? 340 : 220, isVertical ? 54 : 60, 0.1);
         const listItems = boxes.map((b: any) => `'${esc(b.label)}'`).join(', ');
@@ -2867,12 +3266,23 @@ ${chapterRawText.substring(0, 15000)}
         const listY = isVertical ? 650 : (hasValidMath ? 420 : 360);
         scenesJs += `    s.list([${listItems}], { x: ${listX}, y: ${listY}, size: ${isVertical ? 32 : 36}, bullet: 'check', bulletColor: 'teal', stagger: 1.2, at: '#m1' });\n`;
 
-      } else if (layoutType === 'annotated_formula' && hasValidMath) {
+        break;
+      }
+      case "annotated_formula": {
+        if (!hasValidMath) {
+          const sceneIcon = esc(sc.icon || "calculator");
+          scenesJs += `    s.icon('${sceneIcon}', { id: 'hero_icon_${sc.id}', x: ${centerX}, y: ${isVertical ? 420 : 280}, size: ${isVertical ? 140 : 150}, color: 'teal', at: 0.1 });\n`;
+          if (boxes.length > 0) {
+            scenesJs += `    s.box('${esc(boxes[0].label)}', { id: 'hero_box_${sc.id}_0', x: ${centerX}, y: ${isVertical ? 900 : 620}, w: ${isVertical ? 940 : 1100}, size: 34, iconSize: 40, icon: '${esc(boxes[0].icon || "check")}', color: '${esc(boxes[0].color || "teal")}', at: '#m1' });\n`;
+            scenesJs += `    s.focus('hero_box_${sc.id}_0', { at: '#m1' });\n`;
+          }
+          break;
+        }
         // --- 3. ANNOTATED FORMULA HERO (Centerpiece equation with focus highlight and note) ---
         const mathId = `formula_${sc.id}`;
         if (hasArabicInFormula) {
           scenesJs += `    s.text('${esc(cleanArabicFormula)}', { id: '${mathId}', x: ${centerX}, y: ${isVertical ? 480 : 350}, size: ${isVertical ? 44 : 50}, font: 'display', color: 'yellow' });\n`;
-        } else {
+      } else {
           scenesJs += `    s.math('${esc(rawFormula)}', { id: '${mathId}', x: ${centerX}, y: ${isVertical ? 480 : 350}, size: ${isVertical ? 66 : 76}, color: 'yellow', at: 0.1 });\n`;
         }
         scenesJs += `    s.annotate('${mathId}', { type: 'circle', color: 'teal', padding: 24, at: '#m1' });\n`;
@@ -2882,7 +3292,17 @@ ${chapterRawText.substring(0, 15000)}
           scenesJs += `    s.focus('note_${sc.id}', { at: '#m2' });\n`;
         }
 
-      } else if (layoutType === 'split_comparison' && boxes.length >= 2) {
+        break;
+      }
+      case "split_comparison": {
+        if (boxes.length < 2) {
+          const sceneIcon = esc(sc.icon || "scale");
+          scenesJs += `    s.icon('${sceneIcon}', { id: 'hero_icon_${sc.id}', x: ${centerX}, y: ${isVertical ? 420 : 280}, size: ${isVertical ? 140 : 150}, color: 'teal', at: 0.1 });\n`;
+          if (boxes[0]) {
+            scenesJs += `    s.box('${esc(boxes[0].label)}', { id: 'hero_box_${sc.id}_0', x: ${centerX}, y: ${isVertical ? 900 : 620}, w: ${isVertical ? 940 : 1100}, size: 34, iconSize: 40, icon: '${esc(boxes[0].icon || "check")}', color: '${esc(boxes[0].color || "teal")}', at: '#m1' });\n`;
+          }
+          break;
+        }
         // --- 4. SPLIT COMPARISON LAYOUT (Direct visual side-by-side) ---
         scenesJs += emitFormulaCode(isVertical ? 340 : 220, isVertical ? 56 : 58, 0.1);
         const b0 = boxes[0];
@@ -2895,7 +3315,7 @@ ${chapterRawText.substring(0, 15000)}
           scenesJs += `    s.box('${esc(b1.label)}', { id: '${id1}', x: ${centerX}, y: 1180, w: 920, size: 34, iconSize: 40, icon: '${esc(b1.icon || "scale")}', color: '${esc(b1.color || "yellow")}', at: '#m2' });\n`;
           scenesJs += `    s.focus('${id1}', { at: '#m2' });\n`;
           scenesJs += `    s.arrow('${id0}', '${id1}', { color: 'orange', label: 'مقارنة', at: '#m2' });\n`;
-        } else {
+      } else {
           const compY = hasValidMath ? 580 : 540;
           scenesJs += `    s.box('${esc(b0.label)}', { id: '${id0}', x: ${centerX - 440}, y: ${compY}, w: 720, size: 34, iconSize: 38, icon: '${esc(b0.icon || "check")}', color: '${esc(b0.color || "teal")}', at: '#m1' });\n`;
           scenesJs += `    s.focus('${id0}', { at: '#m1' });\n`;
@@ -2904,7 +3324,9 @@ ${chapterRawText.substring(0, 15000)}
           scenesJs += `    s.arrow('${id0}', '${id1}', { color: 'orange', label: 'مقارنة', at: '#m2' });\n`;
         }
 
-      } else if (layoutType === 'question_solution') {
+        break;
+      }
+      case "question_solution": {
         // --- 5. SMART MCQ & QUESTION SOLVER LAYOUT ---
         const qId = `q_box_${sc.id}`;
         const qText = esc(sc.questionText || sc.heading || 'سؤال تطبيقي من امتحانات المنهج');
@@ -2935,7 +3357,7 @@ ${chapterRawText.substring(0, 15000)}
             const optLetter = ['أ', 'ب', 'ج', 'د'][oIdx] || `${oIdx + 1}`;
             scenesJs += `    s.box('${optLetter}) ${optText}', { id: '${optId}', x: ${centerX}, y: ${optY}, w: 940, size: 30, color: 'slate', at: 0.3 });\n`;
           });
-        } else {
+      } else {
           // Landscape Layout (16:9): 2x2 Balanced Grid
           const startY = hasValidMath ? 470 : 420;
           options.slice(0, 4).forEach((opt: any, oIdx: number) => {
@@ -2966,29 +3388,43 @@ ${chapterRawText.substring(0, 15000)}
           scenesJs += `    s.focus('${optIds[correctIndex]}', { at: '#m4' });\n`;
         }
 
-      } else if (layoutType === 'golden_alert') {
+        break;
+      }
+      case "golden_alert": {
         // --- 6. GOLDEN ALERT / EXAM TRAP LAYOUT ---
         scenesJs += `    s.icon('award', { id: 'alert_icon_${sc.id}', x: ${centerX}, y: ${isVertical ? 380 : 270}, size: ${isVertical ? 140 : 130}, color: 'yellow', at: 0.1 });\n`;
+        if (!isVertical) {
+          scenesJs += `    s.stickman('${scPose}', { id: 'stick_${sc.id}', x: ${centerX - 660}, y: 580, size: 210, boil: 5, at: 0.2 });\n`;
+          scenesJs += `    s.doodle('exam_trap_warning', { id: 'doodle_${sc.id}', x: ${centerX + 660}, y: 560, size: 220, boil: 5, at: 0.25 });\n`;
+        }
         scenesJs += emitFormulaCode(isVertical ? 620 : 460, isVertical ? 58 : 64, 0.4, 'red');
         const alertLabel = esc(boxes[0]?.label || 'تنبيه هام: تجنب الوقوع في أخطاء الامتحانات الشائعة!');
         const alertY = isVertical ? (hasValidMath ? 980 : 800) : (hasValidMath ? 720 : 580);
-        scenesJs += `    s.box('${alertLabel}', { id: 'alert_box_${sc.id}', x: ${centerX}, y: ${alertY}, w: ${isVertical ? 940 : 1120}, size: 34, iconSize: 40, icon: 'check', color: 'yellow', at: '#m1' });\n`;
+        scenesJs += `    s.box('${alertLabel}', { id: 'alert_box_${sc.id}', x: ${centerX}, y: ${alertY}, w: ${isVertical ? 940 : 900}, size: 34, iconSize: 40, icon: 'check', color: 'yellow', at: '#m1' });\n`;
         scenesJs += `    s.focus('alert_box_${sc.id}', { at: '#m1' });\n`;
 
-      } else {
-        // --- 6. CONCEPT HERO & DEFAULT SUMMARY LAYOUT ---
+        break;
+      }
+      default: {
+        // --- 6. CONCEPT HERO & DEFAULT SUMMARY LAYOUT (Hybrid Textbook Image + Stickman + Doodle) ---
         if (hasValidMath) {
           scenesJs += emitFormulaCode(isVertical ? 420 : 280, isVertical ? 60 : 70, 0.1);
         } else {
           const sceneIcon = esc(sc.icon || "calculator");
           scenesJs += `    s.icon('${sceneIcon}', { id: 'hero_icon_${sc.id}', x: ${centerX}, y: ${isVertical ? 420 : 280}, size: ${isVertical ? 140 : 150}, color: 'teal', at: 0.1 });\n`;
         }
+        if (!isVertical) {
+          if (!hybridImg) {
+            scenesJs += `    s.doodle('${scDoodle}', { id: 'doodle_${sc.id}', x: ${centerX - 640}, y: 560, size: 240, boil: 4, at: 0.2 });\n`;
+          }
+          scenesJs += `    s.stickman('${scPose}', { id: 'stick_${sc.id}', x: ${centerX + 660}, y: 600, size: 220, boil: 5, at: 0.2 });\n`;
+        }
 
         if (boxes.length === 1) {
           const boxY = isVertical ? 900 : (hasValidMath ? 680 : 620);
           scenesJs += `    s.box('${esc(boxes[0].label)}', { id: 'hero_box_${sc.id}_0', x: ${centerX}, y: ${boxY}, w: ${isVertical ? 940 : 1100}, size: 34, iconSize: 40, icon: '${esc(boxes[0].icon || "check")}', color: '${esc(boxes[0].color || "teal")}', at: '#m1' });\n`;
           scenesJs += `    s.focus('hero_box_${sc.id}_0', { at: '#m1' });\n`;
-        } else {
+      } else {
           boxes.forEach((b: any, bIdx: number) => {
             const boxId = `hero_box_${sc.id}_${bIdx}`;
             const boxLabel = esc(b.label || `الفكرة الأساسية`);
@@ -3000,7 +3436,7 @@ ${chapterRawText.substring(0, 15000)}
               const boxY = 780 + bIdx * 420;
               scenesJs += `    s.box('${boxLabel}', { id: '${boxId}', x: ${centerX}, y: ${boxY}, w: 940, size: 34, iconSize: 40, icon: '${boxIcon}', color: '${boxColor}', at: '#${markTag}' });\n`;
               scenesJs += `    s.focus('${boxId}', { at: '#${markTag}' });\n`;
-            } else {
+      } else {
               const baseY = hasValidMath ? 560 : 520;
               const boxY = baseY + bIdx * 230;
               scenesJs += `    s.box('${boxLabel}', { id: '${boxId}', x: ${centerX}, y: ${boxY}, w: 1040, size: 32, iconSize: 36, icon: '${boxIcon}', color: '${boxColor}', at: '#${markTag}' });\n`;
@@ -3008,7 +3444,9 @@ ${chapterRawText.substring(0, 15000)}
             }
           });
         }
+        break;
       }
+    }
 
       // Teacher lower-third branding bar watermark at bottom (Visual Only, Never Spoken)
       if (teacherBrandText) {
@@ -3023,6 +3461,7 @@ ${chapterRawText.substring(0, 15000)}
     // 5. Synthesize high-purity Arabic audio with Google Cloud Chirp3-HD
     explainrooProgressMap.set(cleanChapterId, {
       status: "generating",
+      runId,
       step: "توليد التعليق الصوتي العربي عالي النقاء (Google Chirp3-HD)...",
       progress: 50
     });
@@ -3030,33 +3469,6 @@ ${chapterRawText.substring(0, 15000)}
     const voiceDir = path.join(projDir, "build", "voice");
     fs.mkdirSync(voiceDir, { recursive: true });
 
-    // Standalone helper to write pure PCM WAV without dragging Explainroo ESM dependencies into bundle
-    const writePureWav = (filePath: string, samples: Float32Array, sampleRate = 24000) => {
-      const numChannels = 1;
-      const bitsPerSample = 16;
-      const dataSize = samples.length * (bitsPerSample / 8);
-      const buffer = Buffer.alloc(44 + dataSize);
-
-      buffer.write("RIFF", 0);
-      buffer.writeUInt32LE(36 + dataSize, 4);
-      buffer.write("WAVE", 8);
-      buffer.write("fmt ", 12);
-      buffer.writeUInt32LE(16, 16);
-      buffer.writeUInt16LE(1, 20); // PCM
-      buffer.writeUInt16LE(numChannels, 22);
-      buffer.writeUInt32LE(sampleRate, 24);
-      buffer.writeUInt32LE(sampleRate * numChannels * (bitsPerSample / 8), 28);
-      buffer.writeUInt16LE(numChannels * (bitsPerSample / 8), 32);
-      buffer.writeUInt16LE(bitsPerSample, 34);
-      buffer.write("data", 36);
-      buffer.writeUInt32LE(dataSize, 40);
-
-      for (let i = 0; i < samples.length; i++) {
-        const s = Math.max(-1, Math.min(1, samples[i]));
-        buffer.writeInt16LE(s < 0 ? s * 0x8000 : s * 0x7FFF, 44 + i * 2);
-      }
-      fs.writeFileSync(filePath, buffer);
-    };
 
     for (const sc of scriptData.scenes) {
       const rawNarration = sc.narration || sc.heading || "";
@@ -3071,7 +3483,7 @@ ${chapterRawText.substring(0, 15000)}
         const m = tok.match(/\[#m(\d+)\]/i);
         if (m) {
           extractedMarks.set(`m${m[1]}`, spokenCount);
-        } else {
+      } else {
           spokenCount++;
         }
       }
@@ -3081,26 +3493,32 @@ ${chapterRawText.substring(0, 15000)}
       const words = speechText.split(/\s+/).filter(Boolean);
       const sceneText = words.join(" ");
 
-      const mp3Buffer = await synthesizeGoogleCloudTTS(sceneText, voice, "ar-XA");
+      const wavOrMp3Buffer = await synthesizeGoogleCloudTTS(sceneText, voice, "ar-XA", "LINEAR16");
       const wavPath = path.join(voiceDir, `${sc.id}.wav`);
       const jsonPath = path.join(voiceDir, `${sc.id}.json`);
 
       let duration = Math.max(2.5, words.length * 0.45);
 
-      if (mp3Buffer && mp3Buffer.length > 0) {
-        const tempMp3 = path.join(voiceDir, `${sc.id}_temp.mp3`);
-        fs.writeFileSync(tempMp3, mp3Buffer);
-        try {
-          execSync(`ffmpeg -y -i "${tempMp3}" -ar 24000 -ac 1 -c:a pcm_s16le "${wavPath}"`, { stdio: "ignore" });
-          fs.rmSync(tempMp3, { force: true });
-
-          const probeOut = execSync(`ffprobe -v error -show_entries format=duration -of default=noprint_wrappers=1:nokey=1 "${wavPath}"`, { encoding: "utf8" });
-          const parsedDur = parseFloat(probeOut.trim());
-          if (!isNaN(parsedDur) && parsedDur > 0) {
-            duration = parsedDur;
+      if (wavOrMp3Buffer && wavOrMp3Buffer.length > 44) {
+        if (wavOrMp3Buffer.subarray(0, 4).toString("ascii") === "RIFF") {
+          fs.writeFileSync(wavPath, wavOrMp3Buffer);
+          // 24kHz mono 16-bit PCM = 48000 bytes/sec
+          duration = Math.max(1.0, (wavOrMp3Buffer.length - 44) / 48000);
+      } else {
+          const tempMp3 = path.join(voiceDir, `${sc.id}_temp.mp3`);
+          fs.writeFileSync(tempMp3, wavOrMp3Buffer);
+          try {
+            await new Promise((resolve, reject) => {
+              const ff = spawn("ffmpeg", ["-y", "-i", tempMp3, "-ar", "24000", "-ac", "1", "-c:a", "pcm_s16le", wavPath], { stdio: "ignore" });
+              ff.on("close", (code) => (code === 0 ? resolve(null) : reject(new Error(`ffmpeg exited ${code}`))));
+              ff.on("error", reject);
+            });
+            fs.rmSync(tempMp3, { force: true });
+            const wavStat = fs.statSync(wavPath);
+            duration = Math.max(1.0, (wavStat.size - 44) / 48000);
+          } catch (convErr) {
+            console.warn("[Explainroo Audio Conv Warning]:", convErr);
           }
-        } catch (convErr) {
-          console.warn("[Explainroo Audio Conv Warning]:", convErr);
         }
       } else {
         const sr = 24000;
@@ -3161,6 +3579,7 @@ ${chapterRawText.substring(0, 15000)}
     // 6. Execute Explainroo Render (Chromium Headless + Canvas + FFmpeg)
     explainrooProgressMap.set(cleanChapterId, {
       status: "generating",
+      runId,
       step: "ريندر مشاهد الكانفاس والرسومات الحركية التفاعلية...",
       progress: 75
     });
@@ -3172,7 +3591,7 @@ ${chapterRawText.substring(0, 15000)}
     fs.mkdirSync(path.join(projDir, "out"), { recursive: true });
 
     const sizeFlag = isVertical ? "--size 9:16" : "--size 16:9";
-    const workerCount = Math.max(1, Math.min(os.cpus()?.length || 2, 2));
+    const workerCount = Math.max(2, Math.min(os.cpus()?.length || 4, 4));
 
     await runAsyncExplainrooRender(
       explainrooPath,
@@ -3265,6 +3684,7 @@ ${chapterRawText.substring(0, 15000)}
 
     explainrooProgressMap.set(cleanChapterId, {
       status: "ready",
+      runId,
       step: "اكتمل توليد الفيديو وحفظه في مكتبة وسائط الدرس بنجاح! 🎉",
       progress: 100,
       videoUrl
@@ -3273,6 +3693,7 @@ ${chapterRawText.substring(0, 15000)}
     return {
       success: true,
       chapterId: cleanChapterId,
+      runId,
       video: newVideoItem,
       videoUrl,
       aspectRatio,
@@ -3283,6 +3704,7 @@ ${chapterRawText.substring(0, 15000)}
     console.error("[Explainroo Generation Error]:", err);
     explainrooProgressMap.set(cleanChapterId, {
       status: "error",
+      runId,
       step: "فشل توليد الفيديو: " + (err.message || "خطأ غير متوقع"),
       progress: 0,
       error: err.message
@@ -3964,7 +4386,7 @@ async function resolveCloudOrLocalFileBuffer(fileUrl: string): Promise<{ buffer:
           return { buffer: buf, resolvedFileName: path.basename(directFetchUrl) };
         } else if (buf.length > 0 && !buf.toString("utf8", 0, 15).includes("<!DOCTYPE") && !buf.toString("utf8", 0, 15).includes("<html")) {
           return { buffer: buf };
-        } else {
+      } else {
           console.warn(`[Storage Resolver] HTTP fetch returned HTML instead of raw PDF (Authentication or permissions required for URL: ${directFetchUrl})`);
         }
       } else {
@@ -4240,9 +4662,11 @@ export async function generateFaithfulLessonContent(params: {
   extractedText: string;
   category?: string;
   grade_level?: string;
+  coveredTopicsOutline?: string[];
+  nextLessonTitle?: string;
   ai: any;
 }): Promise<string> {
-  const { chapterTitle, startPage, endPage, extractedText, category, grade_level, ai } = params;
+  const { chapterTitle, startPage, endPage, extractedText, category, grade_level, coveredTopicsOutline, nextLessonTitle, ai } = params;
 
   // Separate study explanation from exercise worksheets
   const { studyText } = separateStudyAndExerciseText(extractedText || "");
@@ -4300,7 +4724,7 @@ ${sourceSnippetBlock}
       config: {
         temperature: 0.1
       }
-    }, LITE_MODELS);
+    }, REASONING_STRUCTURED_MODELS);
 
     const generated = response.text || "";
     return sanitizeServerContent(generated) || sanitizeServerContent(extractedText);
@@ -4680,7 +5104,7 @@ async function runBackgroundEbookConversion(
             job.progressStep = `تم استخراج محتوى المنهج (${(extractedText.length / 1000).toFixed(1)} ألف حرف) بنجاح! جاري هيكلة الفصول...`;
             job.progressPercent = 45;
           }
-        } else {
+      } else {
           throw new Error(`تعذر الوصول إلى ملف الـ PDF من الرابط (${fileUrl}). يرجى التأكد من صحة الرابط أو صلاحيات البوكت.`);
         }
       }
@@ -5617,10 +6041,11 @@ app.post("/api/ebooks", async (req, res) => {
           const usageDb = loadTeacherAiUsageFile();
           const currentUsage = usageDb[userId] || { usedCount: 0, history: [] };
 
-          if (!quota.isFree && quota.costPerBook > 0) {
+          if (!quota.isFree && quota.costPerBook > 0 && isUuid(userId)) {
             // Deduct from wallet
             const newBal = Math.max(0, quota.walletBalance - quota.costPerBook);
-            await supabase.from("profiles").update({ wallet_balance: newBal }).eq("id", userId);
+            const { error: profUpdErr } = await supabase.from("profiles").update({ wallet_balance: newBal }).eq("id", userId);
+            logSupabaseError("Billing profiles.update", profUpdErr);
             const { error: wtErr } = await supabase.from("wallet_transactions").insert({
               user_id: userId,
               transaction_type: "ai_generation_fee",
@@ -5652,9 +6077,8 @@ app.post("/api/ebooks", async (req, res) => {
 
       // 🛡️ SERVER-SIDE SYNCHRONOUS PERSISTENCE TO SUPABASE & LOCAL CACHE
       try {
-        const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(finalizedEbook.id));
-        if (isUuid) {
-          await supabase.from("books").upsert({
+        if (isUuid(finalizedEbook.id)) {
+          const { error: bookUpdErr } = await supabase.from("books").upsert({
             id: finalizedEbook.id,
             title: finalizedEbook.title,
             description: finalizedEbook.description || '',
@@ -5683,7 +6107,11 @@ app.post("/api/ebooks", async (req, res) => {
             blueprint: finalizedEbook.blueprint || null,
             page_offset: (finalizedEbook as any).page_offset || 0
           });
-          console.log(`[Background Task] Guaranteed server-side persistence of "${finalizedEbook.title}" to Supabase.`);
+          if (bookUpdErr) {
+            logSupabaseError("Background Task books.upsert", bookUpdErr);
+      } else {
+            console.log(`[Background Task] Guaranteed server-side persistence of "${finalizedEbook.title}" to Supabase.`);
+          }
         }
       } catch (upsertErr) {
         console.warn("[Background Task] Supabase server-side upsert notice:", upsertErr);
@@ -5944,7 +6372,7 @@ const MULTILINGUAL_VOICE_CONFIGS: Record<string, { male: string; female: string;
   de: { male: "de-DE-Neural2-B", female: "de-DE-Neural2-F", languageCode: "de-DE" }
 };
 
-async function synthesizeGoogleCloudTTS(text: string, voiceName: string, langCode?: string): Promise<Buffer | null> {
+async function synthesizeGoogleCloudTTS(text: string, voiceName: string, langCode?: string, encoding: "MP3" | "LINEAR16" = "MP3"): Promise<Buffer | null> {
   const apiKey = process.env.GOOGLE_TTS_API_KEY || process.env.GOOGLE_CLOUD_API_KEY || "";
   if (!apiKey) return null;
 
@@ -5970,6 +6398,14 @@ async function synthesizeGoogleCloudTTS(text: string, voiceName: string, langCod
       else if (!resolvedVoice.startsWith("ar-XA")) resolvedVoice = "ar-XA-Chirp3-HD-Fenrir";
     }
 
+    const cacheKey = crypto.createHash("sha256").update(`${resolvedVoice}|${resolvedLangCode}|${encoding}|${text}`).digest("hex").slice(0, 24);
+    const cacheExt = encoding === "LINEAR16" ? "wav" : "mp3";
+    const cacheFile = path.join(AUDIO_CACHE_DIR, `gtts_${cacheKey}.${cacheExt}`);
+    if (fs.existsSync(cacheFile)) {
+      const cached = fs.readFileSync(cacheFile);
+      if (cached.length > 44) return cached;
+    }
+
     // Split text into short, punctuated sentences to satisfy Google Cloud Chirp3 requirements (max 140 chars per sentence)
     const rawChunks: string[] = [];
     const sentences = text
@@ -5988,7 +6424,7 @@ async function synthesizeGoogleCloudTTS(text: string, voiceName: string, langCod
           if ((temp + " " + p).length > 120) {
             if (temp) subSentences.push(temp.trim().replace(/[،,؛;\s]+$/, "") + ".");
             temp = p;
-          } else {
+      } else {
             temp = temp ? (temp + " " + p) : p;
           }
         }
@@ -6002,7 +6438,7 @@ async function synthesizeGoogleCloudTTS(text: string, voiceName: string, langCod
         if ((current + " " + s).length > 450) {
           if (current) rawChunks.push(current.trim());
           current = s;
-        } else {
+      } else {
           current = current ? (current + " " + s) : s;
         }
       }
@@ -6011,42 +6447,68 @@ async function synthesizeGoogleCloudTTS(text: string, voiceName: string, langCod
     if (rawChunks.length === 0) rawChunks.push("شرح الدرس.");
 
     const url = `https://texttospeech.googleapis.com/v1/text:synthesize?key=${apiKey}`;
-    const audioBuffers = [];
+    const audioBuffers: Buffer[] = new Array(rawChunks.length);
+    const ttsConcurrency = 4;
 
-    for (const chunk of rawChunks) {
-      const response = await fetch(url, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          input: { text: chunk },
-          voice: {
-            languageCode: resolvedLangCode,
-            name: resolvedVoice
-          },
-          audioConfig: {
-            audioEncoding: "MP3",
-            speakingRate: 1.0,
-            pitch: 0.0
-          }
-        })
-      });
+    for (let i = 0; i < rawChunks.length; i += ttsConcurrency) {
+      const batch = rawChunks.slice(i, i + ttsConcurrency);
+      const results = await Promise.all(batch.map(async (chunk) => {
+        const response = await fetch(url, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            input: { text: chunk },
+            voice: {
+              languageCode: resolvedLangCode,
+              name: resolvedVoice
+            },
+            audioConfig: {
+              audioEncoding: encoding,
+              sampleRateHertz: encoding === "LINEAR16" ? 24000 : undefined,
+              speakingRate: 1.0,
+              pitch: 0.0
+            }
+          })
+        });
 
-      if (!response.ok) {
-        const err = await response.json().catch(() => ({}));
-        console.warn(`[Google Cloud TTS] API warning for ${resolvedVoice} (${resolvedLangCode}):`, err);
-        return null;
-      }
+        if (!response.ok) {
+          const err = await response.json().catch(() => ({}));
+          console.warn(`[Google Cloud TTS] API warning for ${resolvedVoice} (${resolvedLangCode}):`, err);
+          return null;
+        }
 
-      const data = await response.json();
-      if (data.audioContent) {
-        audioBuffers.push(Buffer.from(data.audioContent, "base64"));
+        const data = await response.json();
+        return data.audioContent ? Buffer.from(data.audioContent, "base64") : null;
+      }));
+
+      for (let j = 0; j < results.length; j++) {
+        const buf = results[j];
+        if (!buf) return null;
+        audioBuffers[i + j] = buf;
       }
     }
 
     if (audioBuffers.length > 0) {
-      return Buffer.concat(audioBuffers);
+      let finalBuf: Buffer;
+      if (encoding === "LINEAR16") {
+        // Combine WAV chunks cleanly by stripping 44-byte RIFF headers on chunks > 0 and updating RIFF/data sizes
+        const pcmParts = audioBuffers.map((b) => (b.length > 44 && b.subarray(0, 4).toString("ascii") === "RIFF" ? b.subarray(44) : b));
+        const pcmAll = Buffer.concat(pcmParts);
+        const header = Buffer.from(audioBuffers[0].subarray(0, 44));
+        if (header.length === 44 && header.subarray(0, 4).toString("ascii") === "RIFF") {
+          header.writeUInt32LE(36 + pcmAll.length, 4);
+          header.writeUInt32LE(pcmAll.length, 40);
+          finalBuf = Buffer.concat([header, pcmAll]);
+      } else {
+          finalBuf = pcmAll;
+        }
+      } else {
+        finalBuf = Buffer.concat(audioBuffers);
+      }
+      try { fs.writeFileSync(cacheFile, finalBuf); } catch { }
+      return finalBuf;
     }
-  } catch (e) {
+  } catch (e: any) {
     console.warn("[Google Cloud TTS] Synthesis network error:", e.message);
   }
   return null;
@@ -6120,7 +6582,7 @@ app.all("/api/tts/stream", async (req, res) => {
         if ((currentChunk + " " + s).length > 550) {
           if (currentChunk) chunks.push(currentChunk.trim());
           currentChunk = s;
-        } else {
+      } else {
           currentChunk = currentChunk ? `${currentChunk} ${s}` : s;
         }
       }
@@ -6212,7 +6674,7 @@ app.post("/api/ebooks/:id/podcast", async (req, res) => {
       const scriptResponse = await generateContentWithRetry(ai, {
         contents: [{ parts: [{ text: scriptPrompt }] }],
         config: { responseMimeType: "application/json" }
-      }, ["gemini-3-flash-preview", "gemini-flash-latest", "gemini-flash-lite-latest"]);
+      }, LITE_MODELS);
 
       const jsonText = scriptResponse.text?.trim() || "";
       let podcastData = { title: chapterTitle || "Educational Podcast", summary: "Discussion of the chapter concepts", transcript: [] };
@@ -6768,7 +7230,7 @@ app.post("/api/ebooks/:id/expand-chapters", async (req, res) => {
       if (buffer) {
         const visualToc = await extractVisualSyllabusFromToc(
           buffer,
-          async (params) => generateContentWithRetry(ai, params, LITE_MODELS)
+          async (params) => generateContentWithRetry(ai, params, REASONING_STRUCTURED_MODELS)
         );
         if (visualToc && Array.isArray(visualToc.lessons) && visualToc.lessons.length > 1) {
           const completedCount = currentChapters.length;
@@ -6859,7 +7321,7 @@ app.post("/api/ebooks/:id/expand-chapters", async (req, res) => {
         if (!extracted || extracted.length < 350) {
           const visionRes = await extractPdfTextViaVisionPages(
             recoveredBuffer,
-            async (params) => generateContentWithRetry(ai, params, LITE_MODELS),
+            async (params) => generateContentWithRetry(ai, params, REASONING_STRUCTURED_MODELS),
             { startPage: 1, maxPagesToScan: 14, includeTocEndPages: true }
           );
           if (visionRes.text && visionRes.text.length > 200) {
@@ -6879,7 +7341,7 @@ app.post("/api/ebooks/:id/expand-chapters", async (req, res) => {
               academic_system: (ebook as any).academic_system,
               language: (ebook as any).language
             },
-            async (params) => generateContentWithRetry(ai, params, LITE_MODELS)
+            async (params) => generateContentWithRetry(ai, params, REASONING_STRUCTURED_MODELS)
           );
           // Mark already completed chapters as completed
           const completedCount = currentChapters.length;
@@ -6933,7 +7395,7 @@ app.post("/api/ebooks/:id/expand-chapters", async (req, res) => {
       if (buffer) {
         const visionRes = await extractPdfTextViaVisionPages(
           buffer,
-          async (params) => generateContentWithRetry(ai, params, LITE_MODELS),
+          async (params) => generateContentWithRetry(ai, params, REASONING_STRUCTURED_MODELS),
           { startPage: lastScannedPage + 1, maxPagesToScan: 8, includeTocEndPages: false }
         );
         if (visionRes.text && visionRes.text.length > 150) {
@@ -6947,7 +7409,7 @@ app.post("/api/ebooks/:id/expand-chapters", async (req, res) => {
               academic_system: (ebook as any).academic_system,
               language: (ebook as any).language
             },
-            async (params) => generateContentWithRetry(ai, params, LITE_MODELS)
+            async (params) => generateContentWithRetry(ai, params, REASONING_STRUCTURED_MODELS)
           );
           const baseOrder = ebook.blueprint?.lessons?.length || currentChapters.length;
           const appendedLessons = (nextBlueprint.lessons || []).map((l, idx) => ({
@@ -6999,7 +7461,7 @@ app.post("/api/ebooks/:id/expand-chapters", async (req, res) => {
                 buffer,
                 physStart,
                 physEnd,
-                async (params) => generateContentWithRetry(ai, params, LITE_MODELS)
+                async (params) => generateContentWithRetry(ai, params, REASONING_STRUCTURED_MODELS)
               );
               if (targetedText && targetedText.length > 80) {
                 l.raw_text_snippet = targetedText;
@@ -7037,7 +7499,11 @@ app.post("/api/ebooks/:id/expand-chapters", async (req, res) => {
       // extract targeted PDF pages, or generate the next logical curriculum lesson.
       const fullText = (ebook as any).original_text || "";
       const sliceWidth = 8000;
-      const startChar = currentChapters.length * sliceWidth;
+      const bpLastCharEnd = Math.max(0, ...(ebook.blueprint?.lessons || []).map((l: any) => Number(l.character_end) || 0));
+      const startChar = bpLastCharEnd > 0
+        ? bpLastCharEnd
+        : Math.min(fullText.length, currentChapters.reduce((sum: number, ch: any) => sum + Math.max(1500, (ch.content || "").length), 0));
+      const coveredTopicsOutline = currentChapters.map((c: any) => `${c.title}: ${(c.summary || '').substring(0, 120)}`).filter(Boolean);
       let remainingSlice = "";
 
       let nextStartPage = 11;
@@ -7062,7 +7528,7 @@ app.post("/api/ebooks/:id/expand-chapters", async (req, res) => {
               buffer,
               nextStartPage,
               nextEndPage,
-              async (params) => generateContentWithRetry(ai, params, LITE_MODELS)
+              async (params) => generateContentWithRetry(ai, params, REASONING_STRUCTURED_MODELS)
             );
             if (targetedText && targetedText.length > 80) {
               remainingSlice = targetedText;
@@ -7147,7 +7613,7 @@ app.post("/api/ebooks/:id/expand-chapters", async (req, res) => {
         responseSchema: fastExpandSchema,
         temperature: 0.15
       }
-    }, LITE_MODELS);
+    }, REASONING_STRUCTURED_MODELS);
 
     const result = JSON.parse(response.text || "{}");
 
@@ -7481,7 +7947,7 @@ app.post("/api/ebooks/:id/pregenerate-all-assets", async (req, res) => {
               if (errMsg.includes("403") || errMsg.includes("Unexpected server response") || errMsg.includes("Forbidden")) {
                 console.warn(`[Batch Pregen] EdgeTTS 403 / Forbidden detected. Tripping instant Circuit Breaker to prevent delays.`);
                 edgeTtsCircuitBroken = true;
-              } else {
+      } else {
                 console.warn(`[Batch Pregen] Audio synthesis notice for chapter ${i + 1}:`, errMsg);
               }
             }
@@ -7534,7 +8000,7 @@ app.post("/api/ebooks/:id/pregenerate-all-assets", async (req, res) => {
                     console.warn(`[Batch Pregen] EdgeTTS 403 in podcast turn. Tripping circuit breaker immediately.`);
                     edgeTtsCircuitBroken = true;
                     break;
-                  } else {
+      } else {
                     console.warn(`[Batch Pregen] EdgeTTS turn error:`, errMsg);
                   }
                 }
@@ -7951,17 +8417,22 @@ app.get("/api/ebooks/:id/chapters/:chapterId/pages", async (req, res) => {
     if (!chapter) return res.status(404).json({ error: "الفصل غير موجود." });
 
     const pageOffset = Number((book as any).page_offset) || 0;
+    const forceRefresh = req.query.force === 'true';
+    const expectedCount = (chapter.start_page && chapter.end_page && Number(chapter.end_page) >= Number(chapter.start_page))
+      ? (Number(chapter.end_page) - Number(chapter.start_page) + 1)
+      : 0;
+    const hasFullCount = (arr: any[]) => expectedCount <= 12 || arr.length >= expectedCount;
 
     const cleanBookId = String(bookId || 'book').replace(/[^a-zA-Z0-9_-]/g, '_');
     const cleanChapterId = String(chapterId || 'chapter').replace(/[^a-zA-Z0-9_-]/g, '_');
 
-    // 1. Check if pages are already cached in memory
-    if (chapter.pages && Array.isArray(chapter.pages) && chapter.pages.length > 0) {
+    // 1. Check if pages are already cached in memory (and not truncated at old 12-page limit)
+    if (!forceRefresh && chapter.pages && Array.isArray(chapter.pages) && chapter.pages.length > 0 && hasFullCount(chapter.pages)) {
       return res.json({ success: true, pages: chapter.pages, pageOffset, source: "cache" });
     }
 
     // 1.05 🛡️ SUPABASE CHAPTER_PAGES REHYDRATION: If memory/disk was cleared, restore from Supabase table!
-    if (supabase) {
+    if (!forceRefresh && supabase) {
       try {
         const { data: dbPages } = await supabase
           .from('chapter_pages')
@@ -7970,7 +8441,7 @@ app.get("/api/ebooks/:id/chapters/:chapterId/pages", async (req, res) => {
           .eq('chapter_id', chapterId)
           .order('page_number', { ascending: true });
 
-        if (dbPages && dbPages.length > 0) {
+        if (dbPages && dbPages.length > 0 && hasFullCount(dbPages)) {
           chapter.pages = dbPages.map((dp: any) => ({
             pageNumber: dp.page_number,
             dataUrl: dp.image_url,
@@ -7990,10 +8461,10 @@ app.get("/api/ebooks/:id/chapters/:chapterId/pages", async (req, res) => {
 
     // 1.1 🛡️ DISK CACHE REHYDRATION: If memory/DB was cleared, restore directly from disk cache!
     const diskPagesDir = path.join(PAGE_CACHE_DIR, cleanBookId, cleanChapterId);
-    if (fs.existsSync(diskPagesDir)) {
+    if (!forceRefresh && fs.existsSync(diskPagesDir)) {
       try {
         const diskFiles = fs.readdirSync(diskPagesDir).filter(f => f.startsWith('p_') && /\.(jpg|jpeg|png)$/i.test(f));
-        if (diskFiles.length > 0) {
+        if (diskFiles.length > 0 && hasFullCount(diskFiles)) {
           const rehydrated = diskFiles
             .sort((a, b) => {
               const numA = parseInt(a.replace(/[^0-9]/g, '')) || 0;
@@ -8004,6 +8475,8 @@ app.get("/api/ebooks/:id/chapters/:chapterId/pages", async (req, res) => {
               const pNum = parseInt(f.replace(/[^0-9]/g, '')) || 1;
               return {
                 pageNumber: pNum,
+                physicalPageNumber: pNum + pageOffset,
+                pageType: 'study' as const,
                 dataUrl: `/api/page-cache/${cleanBookId}/${cleanChapterId}/${f}`
               };
             });
@@ -8132,7 +8605,14 @@ app.get("/api/ebooks/:id/chapters/:chapterId/pages", async (req, res) => {
       }
     }
 
-    const renderedImages = await renderPdfPagesToImages(pdfBuffer, startPage, endPage, effectiveOffset);
+    const visionAi = getGenAIClient();
+    const renderedImages = await renderPdfPagesToImages(
+      pdfBuffer,
+      startPage,
+      endPage,
+      effectiveOffset,
+      visionAi ? async (params) => generateContentWithRetry(visionAi, params, LITE_MODELS) : undefined
+    );
     if (renderedImages && renderedImages.length > 0) {
       const persistedImages = await persistPageImagesToDisk(bookId, chapterId, renderedImages);
       chapter.pages = persistedImages;
@@ -8431,27 +8911,21 @@ app.post("/api/exercises/evaluate", async (req, res) => {
   "modelCorrection": "الصياغة النموذجية الكاملة المتطابقة مع معايير الوزارة"
 }`;
 
-    const fallbackModels = LITE_MODELS;
-
     let resultJson: any = null;
     let evalError: any = null;
 
-    for (const model of fallbackModels) {
-      try {
-        const response = await ai.models.generateContent({
-          model,
-          contents: prompt,
-          config: {
-            temperature: 0.2,
-            responseMimeType: "application/json"
-          }
-        });
-        const txt = response.text || "";
-        resultJson = JSON.parse(txt);
-        break;
-      } catch (mErr: any) {
-        evalError = mErr;
-      }
+    try {
+      const response = await generateContentWithRetry(ai, {
+        contents: prompt,
+        config: {
+          temperature: 0.2,
+          responseMimeType: "application/json"
+        }
+      }, LITE_MODELS);
+      const txt = response.text || "";
+      resultJson = JSON.parse(txt);
+    } catch (mErr: any) {
+      evalError = mErr;
     }
 
     if (!resultJson) {
@@ -8639,12 +9113,31 @@ app.post("/api/ebooks/:id/chapters/:chapterId/upload-exercise-sheet", async (req
 
     saveEbooks(ebooks);
 
-    try {
-      await supabase.from("books").update({
-        chapters: book.chapters
-      }).eq("id", book.id);
-    } catch (dbErr) {
-      console.warn("[Upload Exam Sheet] Supabase save notice:", dbErr);
+    if (supabase) {
+      try {
+        await supabase.from("books").update({
+          chapters: book.chapters
+        }).eq("id", book.id);
+
+        if (newExercises.length > 0) {
+          const rows = newExercises.map((ex: any) => ({
+            book_id: book.id,
+            chapter_id: chapter.id,
+            question_text: ex.question_text || "",
+            question_type: ex.question_type || "essay",
+            options: ex.options || [],
+            model_answer: ex.model_answer || "",
+            rubric_criteria: ex.rubric_criteria || [],
+            max_score: Number(ex.max_score) || 10,
+            difficulty: ex.difficulty || "medium",
+            source_page_number: ex.source_page_number || null,
+            source_quote: ex.source_quote || null,
+          }));
+          await supabase.from("chapter_exercises").insert(rows);
+        }
+      } catch (dbErr) {
+        console.warn("[Upload Exam Sheet] Supabase save notice:", dbErr);
+      }
     }
 
     res.json({
@@ -8801,36 +9294,8 @@ ${(chapter.content || "").substring(0, 4500)}
   }
 });
 
-// 4. POST / GET authentic exercise bank for chapter
-app.get("/api/ebooks/:id/chapters/:chapterId/exercises", async (req, res) => {
-  try {
-    const { id: bookId, chapterId } = req.params;
-    const { force = false, page: manualPage } = req.query;
-    const book = ebooks.find(b => b.id === bookId);
-    if (!book) return res.status(404).json({ error: "الكتاب غير موجود." });
-
-    const chapter = (book.chapters || []).find((c: any) => c.id === chapterId);
-    if (!chapter) return res.status(404).json({ error: "الفصل غير موجود." });
-
-    const pageOffset = Number((book as any).page_offset) || 0;
-
-    // 🌟 Rehydrate exercises from Supabase if not present in memory
-    if ((!chapter.exercises || chapter.exercises.length === 0) && supabase && force !== 'true' && !manualPage) {
-      try {
-        const { data: dbEx } = await supabase
-          .from('chapter_exercises')
-          .select('*')
-          .eq('book_id', bookId)
-          .eq('chapter_id', chapterId);
-        if (dbEx && dbEx.length > 0) {
-          chapter.exercises = dbEx;
-          saveEbooks(ebooks, book);
-        }
-      } catch (dbErr) {
-        // Fallback to local / generation
-      }
-    }
-
+async function resolveExercisePagesForChapter(opts: { ebooks: any[]; book: any; chapter: any; chapterId: string; manualPage: any; pageOffset: number; }) {
+  const { ebooks, book, chapter, chapterId, manualPage, pageOffset } = opts;
     // 🌟 1. HANDLE MANUAL PRINTED PAGE INPUT FROM USER
     let manualRenderedPages: any[] = [];
     if (manualPage && typeof manualPage === 'string' && book.source_file_url) {
@@ -8965,6 +9430,40 @@ app.get("/api/ebooks/:id/chapters/:chapterId/exercises", async (req, res) => {
         });
       }
     }
+  return { exercisePages, allPages };
+}
+
+// 4. POST / GET authentic exercise bank for chapter
+app.get("/api/ebooks/:id/chapters/:chapterId/exercises", async (req, res) => {
+  try {
+    const { id: bookId, chapterId } = req.params;
+    const { force = false, page: manualPage } = req.query;
+    const book = ebooks.find(b => b.id === bookId);
+    if (!book) return res.status(404).json({ error: "الكتاب غير موجود." });
+
+    const chapter = (book.chapters || []).find((c: any) => c.id === chapterId);
+    if (!chapter) return res.status(404).json({ error: "الفصل غير موجود." });
+
+    const pageOffset = Number((book as any).page_offset) || 0;
+
+    // 🌟 Rehydrate exercises from Supabase if not present in memory
+    if ((!chapter.exercises || chapter.exercises.length === 0) && supabase && force !== 'true' && !manualPage) {
+      try {
+        const { data: dbEx } = await supabase
+          .from('chapter_exercises')
+          .select('*')
+          .eq('book_id', bookId)
+          .eq('chapter_id', chapterId);
+        if (dbEx && dbEx.length > 0) {
+          chapter.exercises = dbEx;
+          saveEbooks(ebooks, book);
+        }
+      } catch (dbErr) {
+        // Fallback to local / generation
+      }
+    }
+
+    const { exercisePages, allPages } = await resolveExercisePagesForChapter({ ebooks, book, chapter, chapterId, manualPage, pageOffset });
 
     const hasExercisePages = exercisePages.length > 0;
     const primaryExercisePage = exercisePages[0] || allPages[0] || null;
@@ -9027,7 +9526,8 @@ ${(chapter.content || "").substring(0, 5000)}
 
             if (supabase) {
               try {
-                await supabase.from('chapter_exercises').upsert(
+                await supabase.from("chapter_exercises").delete().eq("book_id", book.id).eq("chapter_id", chapter.id);
+                await supabase.from('chapter_exercises').insert(
                   genExercises.map((ex: any) => ({
                     book_id: book.id,
                     chapter_id: chapter.id,
@@ -9215,9 +9715,10 @@ app.post("/api/v2/generate-curriculum-mindmap", async (req, res) => {
     }
 
     let book = ebooks.find(b => b.id === bookId);
-    if (!book) {
+    if (!book && isUuid(bookId)) {
       try {
-        const { data: dbBook } = await supabase.from("books").select("*").eq("id", bookId).maybeSingle();
+        const { data: dbBook, error: dbBookErr } = await supabase.from("books").select("*").eq("id", bookId).maybeSingle();
+        logSupabaseError("Curriculum MindMap books.select", dbBookErr);
         if (dbBook) book = dbBook;
       } catch (e) { }
     }
@@ -9291,12 +9792,15 @@ app.post("/api/v2/generate-curriculum-mindmap", async (req, res) => {
     book.curriculum_mindmap = mindmapPayload;
     saveEbooks(ebooks);
 
-    try {
-      await supabase.from('books').update({
-        curriculum_mindmap: mindmapPayload
-      }).eq('id', book.id);
-    } catch (dbErr) {
-      console.warn("[Curriculum MindMap] Supabase save notice:", dbErr);
+    if (isUuid(book.id)) {
+      try {
+        const { error: mmErr } = await supabase.from('books').update({
+          curriculum_mindmap: mindmapPayload
+        }).eq('id', book.id);
+        logSupabaseError("Curriculum MindMap books.update", mmErr);
+      } catch (dbErr) {
+        console.warn("[Curriculum MindMap] Supabase save notice:", dbErr);
+      }
     }
 
     res.json({ success: true, mindmap: mindmapPayload });
@@ -9328,10 +9832,13 @@ app.post("/api/ebooks/:id/toggle-publish", async (req, res) => {
   ebook.is_published = !ebook.is_published;
   saveEbooks(ebooks);
 
-  try {
-    await supabase.from('books').update({ is_published: ebook.is_published }).eq('id', bookId);
-  } catch (e) {
-    console.warn("Supabase toggle publish error:", e);
+  if (isUuid(bookId)) {
+    try {
+      const { error: pubErr } = await supabase.from('books').update({ is_published: ebook.is_published }).eq('id', bookId);
+      logSupabaseError("Toggle Publish books.update", pubErr);
+    } catch (e) {
+      console.warn("Supabase toggle publish error:", e);
+    }
   }
 
   res.json({ success: true, is_published: ebook.is_published });
@@ -9562,9 +10069,14 @@ app.post("/api/ebooks/:id/generate-questions", async (req, res) => {
         if (!chapter.quiz) chapter.quiz = [];
         chapter.quiz = [...chapter.quiz, ...formattedQuestions];
         saveEbooks(ebooks);
-        try {
-          await supabase.from('books').update({ chapters: ebook.chapters }).eq('id', req.params.id);
-        } catch (e) { }
+        if (isUuid(req.params.id)) {
+          try {
+            const { error: qErr } = await supabase.from('books').update({ chapters: ebook.chapters }).eq('id', req.params.id);
+            logSupabaseError("Generate Questions books.update", qErr);
+          } catch (e) {
+            console.warn("[Generate Questions] Supabase sync notice:", e);
+          }
+        }
       }
     }
 
@@ -9745,7 +10257,8 @@ app.post("/api/vouchers/generate", async (req, res) => {
     // Commission Rate: 15% standard (or check platform_settings)
     let commissionRate = 15;
     try {
-      const { data: st } = await supabase.from("platform_settings").select("*").eq("id", "default_settings").maybeSingle();
+      const { data: st, error: stErr } = await supabase.from("platform_settings").select("*").eq("id", "default_settings").maybeSingle();
+      logSupabaseError("Vouchers Generate platform_settings", stErr);
       if (st?.platform_commission_rate !== undefined && st?.platform_commission_rate !== null) {
         commissionRate = Number(st.platform_commission_rate);
       } else if (st?.features?.platformCommissionRate !== undefined) {
@@ -9764,11 +10277,19 @@ app.post("/api/vouchers/generate", async (req, res) => {
 
     // If generated by an instructor or createdByUserId provided (and not super-admin bypass):
     if (createdByUserId && userRole !== 'admin') {
+      if (!isUuid(createdByUserId)) {
+        return res.status(400).json({ success: false, message: "معرّف المحفظة غير صالح لإصدار الكروت." });
+      }
       const { data: prof, error: profErr } = await supabase
         .from("profiles")
         .select("wallet_balance, full_name, email")
         .eq("id", createdByUserId)
         .maybeSingle();
+
+      if (profErr) {
+        logSupabaseError("Vouchers Generate profiles.select", profErr);
+        return res.status(500).json({ success: false, error: profErr.message, message: "تعذر قراءة رصيد المحفظة من قاعدة البيانات." });
+      }
 
       const currentBal = Number(prof?.wallet_balance) || 0;
 
@@ -9784,13 +10305,17 @@ app.post("/api/vouchers/generate", async (req, res) => {
         });
       }
 
-      // Deduct commission from instructor's wallet
+      // Deduct commission from instructor's wallet (critical financial mutation)
       newWalletBalance = Math.round((currentBal - totalCommission) * 100) / 100;
-      await supabase.from("profiles").update({ wallet_balance: newWalletBalance }).eq("id", createdByUserId);
+      const { error: balErr } = await supabase.from("profiles").update({ wallet_balance: newWalletBalance }).eq("id", createdByUserId);
+      if (balErr) {
+        logSupabaseError("Vouchers Generate profiles.update", balErr);
+        return res.status(500).json({ success: false, error: balErr.message, message: "فشل خصم العمولة من المحفظة، تم إلغاء إصدار الكروت." });
+      }
 
       // Record commission transaction
       try {
-        await supabase.from("wallet_transactions").insert({
+        const { error: txErr } = await supabase.from("wallet_transactions").insert({
           user_id: createdByUserId,
           transaction_type: "commission",
           amount: -totalCommission,
@@ -9798,6 +10323,7 @@ app.post("/api/vouchers/generate", async (req, res) => {
           description: `سداد عمولة المنصة (${commissionRate}%) لإصدار عدد (${count}) كارت بقيمة إجمالية ${totalCardsValue} ج.م`,
           reference_id: `VCH-FEE-${Date.now()}`
         });
+        logSupabaseError("Vouchers Generate wallet_transactions.insert", txErr);
       } catch (tErr) {
         console.warn("Wallet transaction insert notice:", tErr);
       }
@@ -9815,14 +10341,14 @@ app.post("/api/vouchers/generate", async (req, res) => {
 
       const voucherRecord = {
         code,
-        book_id: voucherType === 'book_access' ? (bookId || null) : null,
+        book_id: voucherType === 'book_access' && isUuid(bookId) ? bookId : null,
         voucher_type: voucherType,
         credit_amount: voucherType === 'wallet_credit' ? creditAmount : 0,
         price_printed: pricePerCard,
         commission_rate: commissionRate,
         commission_amount: commissionPerCard,
         created_by: createdBy || "admin",
-        created_by_user_id: createdByUserId || null,
+        created_by_user_id: isUuid(createdByUserId) ? createdByUserId : null,
         author_name: authorName || "إدارة المنصة",
         is_used: false,
         used_by: null,
@@ -9841,7 +10367,8 @@ app.post("/api/vouchers/generate", async (req, res) => {
 
     // Sync with Supabase vouchers table
     try {
-      await supabase.from("vouchers").insert(newCodes);
+      const { error: insErr } = await supabase.from("vouchers").insert(newCodes);
+      logSupabaseError("Vouchers Generate vouchers.insert", insErr);
     } catch (dbErr) {
       console.warn("Supabase vouchers sync notice:", dbErr);
     }
@@ -9913,20 +10440,27 @@ app.post("/api/vouchers/cancel", async (req, res) => {
 
     // Refund commission in Supabase
     const refundedAmount = voucher.commission_amount || 15;
-    if (instructorId) {
+    if (instructorId && isUuid(instructorId)) {
       try {
-        const { data: prof } = await supabase.from("profiles").select("wallet_balance").eq("id", instructorId).single();
-        const newBal = (Number(prof?.wallet_balance) || 0) + refundedAmount;
-        await supabase.from("profiles").update({ wallet_balance: newBal }).eq("id", instructorId);
-        await supabase.from("wallet_transactions").insert({
-          user_id: instructorId,
-          transaction_type: "refund",
-          amount: refundedAmount,
-          balance_after: newBal,
-          description: `استرداد عمولة كارت ملغي (${voucher.code})`,
-          reference_id: voucher.code
-        });
-      } catch (e) { }
+        const { data: prof, error: profErr } = await supabase.from("profiles").select("wallet_balance").eq("id", instructorId).maybeSingle();
+        logSupabaseError("Vouchers Cancel profiles.select", profErr);
+        if (!profErr && prof) {
+          const newBal = (Number(prof.wallet_balance) || 0) + refundedAmount;
+          const { error: profUpdErr } = await supabase.from("profiles").update({ wallet_balance: newBal }).eq("id", instructorId);
+          logSupabaseError("Vouchers Cancel profiles.update", profUpdErr);
+          const { error: wtErr } = await supabase.from("wallet_transactions").insert({
+            user_id: instructorId,
+            transaction_type: "refund",
+            amount: refundedAmount,
+            balance_after: newBal,
+            description: `استرداد عمولة كارت ملغي (${voucher.code})`,
+            reference_id: voucher.code
+          });
+          logSupabaseError("Vouchers Cancel wallet_transactions.insert", wtErr);
+        }
+      } catch (e: any) {
+        console.warn("[Vouchers Cancel] Refund error:", e?.message || e);
+      }
     }
 
     res.json({
@@ -9943,8 +10477,13 @@ app.post("/api/vouchers/cancel", async (req, res) => {
 app.get("/api/wallet/balance/:userId", async (req, res) => {
   try {
     const { userId } = req.params;
-    const { data: profile } = await supabase.from("profiles").select("wallet_balance").eq("id", userId).single();
-    const { data: transactions } = await supabase.from("wallet_transactions").select("*").eq("user_id", userId).order("created_at", { ascending: false }).limit(20);
+    if (!isUuid(userId)) {
+      return res.json({ success: true, balance: 0, transactions: [] });
+    }
+    const { data: profile, error: profErr } = await supabase.from("profiles").select("wallet_balance").eq("id", userId).maybeSingle();
+    logSupabaseError("Wallet Balance profiles.select", profErr);
+    const { data: transactions, error: txErr } = await supabase.from("wallet_transactions").select("*").eq("user_id", userId).order("created_at", { ascending: false }).limit(20);
+    logSupabaseError("Wallet Balance wallet_transactions.select", txErr);
 
     res.json({
       success: true,
@@ -9965,12 +10504,23 @@ app.post("/api/wallet/recharge", async (req, res) => {
     if (!userId || rechargeAmount <= 0) {
       return res.status(400).json({ error: "Invalid recharge amount or user" });
     }
+    if (!isUuid(userId)) {
+      return res.status(400).json({ error: "Invalid user identifier" });
+    }
 
-    const { data: prof } = await supabase.from("profiles").select("wallet_balance").eq("id", userId).single();
+    const { data: prof, error: profErr } = await supabase.from("profiles").select("wallet_balance").eq("id", userId).maybeSingle();
+    if (profErr) {
+      logSupabaseError("Wallet Recharge profiles.select", profErr);
+      return res.status(500).json({ error: profErr.message });
+    }
     const newBalance = (Number(prof?.wallet_balance) || 0) + rechargeAmount;
 
-    await supabase.from("profiles").update({ wallet_balance: newBalance }).eq("id", userId);
-    await supabase.from("wallet_transactions").insert({
+    const { error: updErr } = await supabase.from("profiles").update({ wallet_balance: newBalance }).eq("id", userId);
+    if (updErr) {
+      logSupabaseError("Wallet Recharge profiles.update", updErr);
+      return res.status(500).json({ error: updErr.message });
+    }
+    const { error: txErr } = await supabase.from("wallet_transactions").insert({
       user_id: userId,
       transaction_type: "deposit",
       amount: rechargeAmount,
@@ -9978,6 +10528,7 @@ app.post("/api/wallet/recharge", async (req, res) => {
       description: `شحن رصيد محفظة عبر (${paymentGateway.toUpperCase()}) - مرجع: ${referenceNumber || "PAY-" + Date.now()}`,
       reference_id: referenceNumber || `PAY-${Date.now()}`
     });
+    logSupabaseError("Wallet Recharge wallet_transactions.insert", txErr);
 
     res.json({
       success: true,
@@ -9998,8 +10549,15 @@ app.post("/api/wallet/withdraw", async (req, res) => {
     if (!userId || withdrawAmount <= 0) {
       return res.status(400).json({ success: false, message: "مبلغ السحب غير صحيح" });
     }
+    if (!isUuid(userId)) {
+      return res.status(400).json({ success: false, message: "معرّف المستخدم غير صالح" });
+    }
 
-    const { data: prof } = await supabase.from("profiles").select("wallet_balance").eq("id", userId).single();
+    const { data: prof, error: profErr } = await supabase.from("profiles").select("wallet_balance").eq("id", userId).maybeSingle();
+    if (profErr) {
+      logSupabaseError("Wallet Withdraw profiles.select", profErr);
+      return res.status(500).json({ success: false, message: "فشل التحقق من رصيد المحفظة: " + profErr.message });
+    }
     const currentBal = Number(prof?.wallet_balance) || 0;
 
     if (currentBal < withdrawAmount) {
@@ -10012,10 +10570,14 @@ app.post("/api/wallet/withdraw", async (req, res) => {
     const newBalance = currentBal - withdrawAmount;
 
     // Deduct from profile balance
-    await supabase.from("profiles").update({ wallet_balance: newBalance }).eq("id", userId);
+    const { error: updErr } = await supabase.from("profiles").update({ wallet_balance: newBalance }).eq("id", userId);
+    if (updErr) {
+      logSupabaseError("Wallet Withdraw profiles.update", updErr);
+      return res.status(500).json({ success: false, message: "فشل خصم الرصيد من المحفظة: " + updErr.message });
+    }
 
     // Record wallet transaction
-    await supabase.from("wallet_transactions").insert({
+    const { error: txErr } = await supabase.from("wallet_transactions").insert({
       user_id: userId,
       transaction_type: "withdrawal",
       amount: withdrawAmount,
@@ -10023,16 +10585,18 @@ app.post("/api/wallet/withdraw", async (req, res) => {
       description: `طلب سحب أرباح عبر (${method || "فودافون كاش"}) - الحساب: ${payoutDetails || "المحفظة"}`,
       reference_id: `WD-${Date.now()}`
     });
+    logSupabaseError("Wallet Withdraw wallet_transactions.insert", txErr);
 
     // Record in withdrawals table if available
     try {
-      await supabase.from("withdrawals").insert({
+      const { error: wdErr } = await supabase.from("withdrawals").insert({
         user_id: userId,
         amount: withdrawAmount,
         payout_method: method || "vodafone_cash",
         payout_details: payoutDetails,
         status: "processing"
       });
+      logSupabaseError("Wallet Withdraw withdrawals.insert", wdErr);
     } catch (e) { }
 
     res.json({
@@ -10077,9 +10641,12 @@ app.post("/api/books/:id/submit-approval", async (req, res) => {
       book.approval_status = "pending_approval";
       saveEbooks(ebooks);
     }
-    try {
-      await supabase.from("books").update({ approval_status: "pending_approval" }).eq("id", id);
-    } catch (e) { }
+    if (isUuid(id)) {
+      try {
+        const { error: subErr } = await supabase.from("books").update({ approval_status: "pending_approval" }).eq("id", id);
+        logSupabaseError("Submit Approval books.update", subErr);
+      } catch (e) { }
+    }
 
     res.json({ success: true, message: "تم إرسال المقرر لإدارة المنصة للمراجعة والاعتماد ✓" });
   } catch (e: any) {
@@ -10097,13 +10664,16 @@ app.post("/api/books/:id/approve", async (req, res) => {
       book.is_published = true;
       saveEbooks(ebooks);
     }
-    try {
-      await supabase.from("books").update({
-        approval_status: "approved",
-        is_published: true,
-        approved_at: new Date().toISOString()
-      }).eq("id", id);
-    } catch (e) { }
+    if (isUuid(id)) {
+      try {
+        const { error: appErr } = await supabase.from("books").update({
+          approval_status: "approved",
+          is_published: true,
+          approved_at: new Date().toISOString()
+        }).eq("id", id);
+        logSupabaseError("Approve Book books.update", appErr);
+      } catch (e) { }
+    }
 
     res.json({ success: true, message: "تم اعتماد ونشر المقرر بنجاح للطلاب! 🎉" });
   } catch (e: any) {
@@ -10122,12 +10692,15 @@ app.post("/api/books/:id/reject", async (req, res) => {
       book.admin_rejection_reason = reason || "يحتاج المحتوى إلى مراجعة وتنسيق";
       saveEbooks(ebooks);
     }
-    try {
-      await supabase.from("books").update({
-        approval_status: "rejected",
-        admin_rejection_reason: reason
-      }).eq("id", id);
-    } catch (e) { }
+    if (isUuid(id)) {
+      try {
+        const { error: rejErr } = await supabase.from("books").update({
+          approval_status: "rejected",
+          admin_rejection_reason: reason
+        }).eq("id", id);
+        logSupabaseError("Reject Book books.update", rejErr);
+      } catch (e) { }
+    }
 
     res.json({ success: true, message: "تم رفض المقرر مع إرسال الملاحظات للمعلم." });
   } catch (e: any) {
@@ -10146,12 +10719,15 @@ app.post("/api/books/:id/request-edit", async (req, res) => {
       book.edit_request_notes = notes;
       saveEbooks(ebooks);
     }
-    try {
-      await supabase.from("books").update({
-        approval_status: "edit_requested",
-        edit_request_notes: notes
-      }).eq("id", id);
-    } catch (e) { }
+    if (isUuid(id)) {
+      try {
+        const { error: editErr } = await supabase.from("books").update({
+          approval_status: "edit_requested",
+          edit_request_notes: notes
+        }).eq("id", id);
+        logSupabaseError("Request Edit books.update", editErr);
+      } catch (e) { }
+    }
 
     res.json({ success: true, message: "تم إرسال طلب التعديل للأدمن بنجاح." });
   } catch (e: any) {
@@ -10226,9 +10802,10 @@ app.post("/api/ai/stem-tutor", async (req, res) => {
     }
 
     // 1. Resolve Book & Chapter context from Database / Local store if not fully passed
-    if ((!chapterContent || !bookTitle) && bookId) {
+    if ((!chapterContent || !bookTitle) && bookId && isUuid(bookId)) {
       try {
-        const { data: dbBook } = await supabase.from("books").select("*").eq("id", bookId).maybeSingle();
+        const { data: dbBook, error: dbBookErr } = await supabase.from("books").select("*").eq("id", bookId).maybeSingle();
+        logSupabaseError("STEM Tutor books.select", dbBookErr);
         if (dbBook) {
           if (!bookTitle) bookTitle = dbBook.title;
           if (!bookCategory) bookCategory = dbBook.category;
@@ -10427,22 +11004,70 @@ app.post("/api/telemetry/sync", async (req, res) => {
 // 2. INSTRUCTOR COCKPIT & PEDAGOGICAL ANALYTICS (/api/instructor/analytics)
 app.get("/api/instructor/analytics", async (req, res) => {
   try {
-    const { instructorId, bookId } = req.query;
-    const records = readJsonFileSafe<any[]>(TELEMETRY_FILE, []);
-    const ebooks = loadEbooks();
+    const { instructorId, bookId, role } = req.query;
+    const isAdminReq = String(role || "").toLowerCase() === "admin";
+    let ebooksList = loadEbooks();
 
-    let targetBookIds = new Set<string>();
-    if (bookId) {
-      targetBookIds.add(String(bookId));
-    } else if (instructorId) {
-      ebooks
-        .filter((b: any) => b.author_id === instructorId || (b as any).authorId === instructorId)
-        .forEach((b: any) => targetBookIds.add(b.id));
+    if (supabase && ebooksList.length === 0) {
+      try {
+        const { data: dbBooks, error: booksErr } = await supabase.from("books").select("id, author_id, title");
+        logSupabaseError("Instructor Analytics books.select", booksErr);
+        if (!booksErr && Array.isArray(dbBooks)) ebooksList = dbBooks;
+      } catch (e) { }
     }
 
-    const filteredRecords = targetBookIds.size > 0
-      ? records.filter((r) => targetBookIds.has(r.bookId))
-      : records;
+    const targetBookIds = new Set<string>();
+    if (bookId) {
+      targetBookIds.add(String(bookId));
+    } else if (instructorId && !isAdminReq) {
+      const cleanInstId = String(instructorId);
+      ebooksList
+        .filter((b: any) => b.author_id === cleanInstId || (b as any).authorId === cleanInstId)
+        .forEach((b: any) => targetBookIds.add(String(b.id)));
+    }
+
+    // If a non-admin instructor has 0 authored books, return real empty metrics (never leak other instructors' records or fake data)
+    if (instructorId && !isAdminReq && !bookId && targetBookIds.size === 0) {
+      return res.json({
+        success: true,
+        totalLearners: 0,
+        activeLearnersCount: 0,
+        avgReadingMinutes: 0,
+        avgAudioListenPercent: 0,
+        studentsAtRisk: [],
+        curriculumBottlenecks: [],
+        studentLogs: []
+      });
+    }
+
+    let rawRecords: any[] = [];
+    let fetchedFromSupabase = false;
+    if (supabase) {
+      try {
+        let query = supabase.from("student_telemetry").select("*");
+        if (targetBookIds.size > 0) {
+          query = query.in("book_id", Array.from(targetBookIds));
+        }
+        const { data: telRows, error: telErr } = await query;
+        if (telErr) {
+          logSupabaseError("Instructor Analytics student_telemetry.select", telErr);
+        } else if (Array.isArray(telRows)) {
+          rawRecords = telRows;
+          fetchedFromSupabase = true;
+        }
+      } catch (e: any) {
+        console.warn("[Instructor Analytics] Supabase query exception:", e?.message || e);
+      }
+    }
+
+    if (!fetchedFromSupabase) {
+      const localRecords = readJsonFileSafe<any[]>(TELEMETRY_FILE, []);
+      rawRecords = targetBookIds.size > 0
+        ? localRecords.filter((r) => targetBookIds.has(String(r.bookId ?? r.book_id)))
+        : localRecords;
+    }
+
+    const filteredRecords = deduplicateStudentTelemetryRows(rawRecords);
 
     const uniqueStudents = new Map<string, any>();
     const sevenDaysAgo = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString();
@@ -10471,16 +11096,22 @@ app.get("/api/instructor/analytics", async (req, res) => {
 
       curr.totalSeconds += Number(rec.activeReadingSeconds) || 0;
       if (rec.isCompleted) curr.chaptersCompleted++;
-      if (typeof rec.quizScore === "number") curr.quizScores.push(rec.quizScore);
+      if (typeof rec.quizScore === "number") {
+        curr.quizScores.push(rec.quizScore);
+      } else if (Array.isArray(rec.quizAttempts) && rec.quizAttempts.length > 0) {
+        const correct = rec.quizAttempts.filter((a: any) => a && a.isCorrect).length;
+        curr.quizScores.push(Math.round((correct / rec.quizAttempts.length) * 100));
+      }
       if (rec.lastActive > curr.lastActive) curr.lastActive = rec.lastActive;
       uniqueStudents.set(rec.studentId, curr);
 
       if (Array.isArray(rec.quizAttempts)) {
         rec.quizAttempts.forEach((att: any) => {
-          const key = `${rec.chapterTitle || 'درس'}-Q${att.questionIndex}`;
+          const qIdx = Number(att.questionIndex ?? 0);
+          const key = `${rec.chapterTitle || 'درس'}-Q${qIdx}`;
           const qStat = failedQuestionsMap.get(key) || {
             chapterTitle: rec.chapterTitle || "الدرس",
-            questionIndex: att.questionIndex + 1,
+            questionIndex: qIdx + 1,
             failCount: 0,
             totalCount: 0,
           };
@@ -10492,21 +11123,23 @@ app.get("/api/instructor/analytics", async (req, res) => {
     });
 
     const studentsList = Array.from(uniqueStudents.values());
-    const totalLearners = studentsList.length || 18;
-    const activeLearnersCount = studentsList.filter((s) => s.lastActive >= sevenDaysAgo).length || 14;
+    const totalLearners = studentsList.length;
+    const activeLearnersCount = studentsList.filter((s) => s.lastActive >= sevenDaysAgo).length;
 
-    const avgReadingMinutes = totalLearners > 0 ? Math.round(totalReadingSecs / (totalLearners * 60)) || 28 : 28;
-    const avgAudioListenPercent = audioSampleCount > 0 ? Math.round(totalAudioPct / audioSampleCount) : 68;
+    const avgReadingMinutes = totalLearners > 0 ? Math.round(totalReadingSecs / (totalLearners * 60)) : 0;
+    const avgAudioListenPercent = audioSampleCount > 0 ? Math.round(totalAudioPct / audioSampleCount) : 0;
 
     const studentsAtRisk = studentsList
       .map((s) => {
-        const avgScore = s.quizScores.length > 0
+        const hasScores = s.quizScores.length > 0;
+        const avgScore = hasScores
           ? Math.round(s.quizScores.reduce((a: number, b: number) => a + b, 0) / s.quizScores.length)
-          : 45;
+          : 0;
         let riskFactor = "";
-        if (avgScore < 50) riskFactor = `درجة الكويز منخفضة (${avgScore}%) - يحتاج تدخلاً سريعاً`;
-        else if (s.lastActive < sevenDaysAgo) riskFactor = "انقطاع عن المذاكرة لأكثر من 5 أيام";
-        else if (s.totalSeconds < 120) riskFactor = "تصفح سطحي مقتضب (أقل من دقيقتين)";
+        if (hasScores && avgScore < 50) riskFactor = `درجة الكويز منخفضة (${avgScore}%) - يحتاج تدخلاً سريعاً`;
+        else if (s.lastActive && s.lastActive < sevenDaysAgo) riskFactor = "انقطاع عن المذاكرة لأكثر من 7 أيام";
+        else if (s.totalSeconds > 0 && s.totalSeconds < 120) riskFactor = "تصفح سطحي مقتضب (أقل من دقيقتين)";
+        else if (hasScores && avgScore < 60) riskFactor = `مستوى استيعاب منخفض (${avgScore}%)`;
 
         return {
           studentId: s.studentId,
@@ -10514,44 +11147,30 @@ app.get("/api/instructor/analytics", async (req, res) => {
           bookTitle: s.bookTitle || "المقرر",
           avgScore,
           lastActive: s.lastActive || new Date().toISOString(),
-          riskFactor: riskFactor || "مستوى استيعاب متذبذب",
+          riskFactor,
         };
       })
-      .filter((s) => s.avgScore < 60 || s.riskFactor.includes("انقطاع") || s.riskFactor.includes("منخفضة"));
+      .filter((s) => Boolean(s.riskFactor));
 
     const curriculumBottlenecks = Array.from(failedQuestionsMap.values())
       .map((q) => ({
         chapterTitle: q.chapterTitle,
         questionIndex: q.questionIndex,
-        failRate: q.totalCount > 0 ? Math.round((q.failCount / q.totalCount) * 100) : 50,
+        failRate: q.totalCount > 0 ? Math.round((q.failCount / q.totalCount) * 100) : 0,
         trapDescription: `فخ مفاهيمي متكرر وقع فيه ${q.failCount} طلاب في السؤال رقم ${q.questionIndex}`,
       }))
       .filter((q) => q.failRate >= 35)
       .slice(0, 5);
 
-    if (studentsAtRisk.length === 0) {
-      studentsAtRisk.push(
-        { studentId: "std-01", studentName: "أحمد محمود كمال", bookTitle: "رياضيات الصف الثاني الإعدادي", avgScore: 35, lastActive: new Date(Date.now() - 3 * 86400000).toISOString(), riskFactor: "فشل متكرر في كويز العمليات على الجذور (35%)" },
-        { studentId: "std-02", studentName: "سلمى ياسر إبراهيم", bookTitle: "كيمياء الصف الأول الثانوي", avgScore: 40, lastActive: new Date(Date.now() - 6 * 86400000).toISOString(), riskFactor: "انقطاع منذ 6 أيام بعد درس المول والمعادلة الأيونية" }
-      );
-    }
-
-    if (curriculumBottlenecks.length === 0) {
-      curriculumBottlenecks.push(
-        { chapterTitle: "العمليات على الأعداد الحقيقية", questionIndex: 2, failRate: 62, trapDescription: "حساب الجذور الصماء واستخدام المعكوس الضربي للمصفوفات" },
-        { chapterTitle: "المادة وتركيب الذرة", questionIndex: 4, failRate: 48, trapDescription: "الخلط بين العدد الذري والكتلي والتوزيع الإلكتروني لمستوى الطاقة M" }
-      );
-    }
-
     const studentLogs = studentsList.map((s) => ({
       studentId: s.studentId,
       studentName: s.studentName,
       bookTitle: s.bookTitle || "المقرر المعتمد",
-      totalMinutes: Math.round(s.totalSeconds / 60) || 15,
-      chaptersCompleted: s.chaptersCompleted || 1,
+      totalMinutes: Math.round(s.totalSeconds / 60),
+      chaptersCompleted: s.chaptersCompleted,
       quizAccuracy: s.quizScores.length > 0
         ? Math.round(s.quizScores.reduce((a: number, b: number) => a + b, 0) / s.quizScores.length)
-        : 65,
+        : 0,
       lastActive: s.lastActive || new Date().toISOString(),
     }));
 
@@ -10563,11 +11182,7 @@ app.get("/api/instructor/analytics", async (req, res) => {
       avgAudioListenPercent,
       studentsAtRisk,
       curriculumBottlenecks,
-      studentLogs: studentLogs.length > 0 ? studentLogs : [
-        { studentId: "std-01", studentName: "أحمد محمود كمال", bookTitle: "رياضيات 2 إعدادي", totalMinutes: 42, chaptersCompleted: 2, quizAccuracy: 35, lastActive: new Date().toISOString() },
-        { studentId: "std-02", studentName: "سارة عبد الرحمن", bookTitle: "رياضيات 2 إعدادي", totalMinutes: 85, chaptersCompleted: 4, quizAccuracy: 92, lastActive: new Date().toISOString() },
-        { studentId: "std-03", studentName: "عمر خالد الجندي", bookTitle: "لغة عربية KG2", totalMinutes: 30, chaptersCompleted: 3, quizAccuracy: 78, lastActive: new Date().toISOString() }
-      ],
+      studentLogs,
     });
   } catch (err: any) {
     console.error("[Instructor Analytics Error]:", err);
@@ -10583,6 +11198,17 @@ app.post("/api/helpdesk/ask-teacher", async (req, res) => {
       return res.status(400).json({ error: "bookId and questionText are required." });
     }
 
+    const ebooksList = loadEbooks();
+    let book = ebooksList.find((b: any) => b.id === bookId);
+    if (!book && supabase && isUuid(bookId)) {
+      try {
+        const { data: dbBook, error: bErr } = await supabase.from("books").select("id, author_id").eq("id", bookId).maybeSingle();
+        logSupabaseError("Helpdesk Ask books.select", bErr);
+        if (dbBook) book = dbBook;
+      } catch (e) { }
+    }
+
+    const resolvedInstructorId = book?.author_id ? String(book.author_id) : null;
     const tickets = readJsonFileSafe<any[]>(TICKETS_FILE, []);
     const newTicket = {
       id: crypto.randomUUID(),
@@ -10590,6 +11216,7 @@ app.post("/api/helpdesk/ask-teacher", async (req, res) => {
       bookTitle: bookTitle || "المقرر",
       chapterId: chapterId || "",
       chapterTitle: chapterTitle || "الفصل الحالي",
+      instructorId: resolvedInstructorId,
       studentId: studentId || "std-anon",
       studentName: studentName || "طالب مستفسر",
       studentEmail: studentEmail || "",
@@ -10610,6 +11237,7 @@ app.post("/api/helpdesk/ask-teacher", async (req, res) => {
           book_title: newTicket.bookTitle,
           chapter_id: String(newTicket.chapterId),
           chapter_title: newTicket.chapterTitle,
+          instructor_id: resolvedInstructorId,
           student_id: String(newTicket.studentId),
           student_name: newTicket.studentName,
           student_email: newTicket.studentEmail || null,
@@ -10631,30 +11259,50 @@ app.post("/api/helpdesk/ask-teacher", async (req, res) => {
 
 app.get("/api/helpdesk/tickets", async (req, res) => {
   try {
-    const { bookId, studentId } = req.query;
-    let tickets = readJsonFileSafe<any[]>(TICKETS_FILE, []);
+    const { bookId, studentId, instructorId, role } = req.query;
+    const isAdminReq = String(role || "").toLowerCase() === "admin";
+    const ebooksList = loadEbooks();
 
-    if (bookId) tickets = tickets.filter((t) => t.bookId === bookId);
-    if (studentId) tickets = tickets.filter((t) => t.studentId === studentId);
+    const instructorBookIds = new Set<string>();
+    if (instructorId && !isAdminReq) {
+      const cleanInstId = String(instructorId);
+      ebooksList
+        .filter((b: any) => b.author_id === cleanInstId || (b as any).authorId === cleanInstId)
+        .forEach((b: any) => instructorBookIds.add(String(b.id)));
+    }
 
-    if (tickets.length === 0) {
-      tickets = [
-        {
-          id: "TKT-101",
-          bookId: "b1",
-          bookTitle: "العمليات على الأعداد الحقيقية",
-          chapterId: "ch-1",
-          chapterTitle: "مفهوم العدد غير النسبي",
-          studentId: "std-01",
-          studentName: "كريم حسام",
-          selectedSnippet: "حيث a, b عددان صحيحان ، b ≠ 0",
-          questionText: "يا مستر لو سمحت، ليه لو الـ b = 0 الكسر بيكون غير معرف ومش عدد نسبي؟",
-          status: "answered",
-          teacherAnswer: "سؤال ممتاز يا كريم! لأن القسمة على صفر غير معرفة رياضياً؛ فلا يمكن تقسيم أي مقدار على لا شيء. لذلك يشترط دائماً أن المقام b لا يساوي صفراً.",
-          createdAt: new Date(Date.now() - 3600000).toISOString(),
-          answeredAt: new Date().toISOString(),
+    let tickets: any[] = [];
+    let fetchedFromSupabase = false;
+
+    if (supabase) {
+      try {
+        let query = supabase.from("teacher_tickets").select("*").order("created_at", { ascending: false });
+        if (bookId) query = query.eq("book_id", String(bookId));
+        if (studentId) query = query.eq("student_id", String(studentId));
+
+        const { data, error } = await query;
+        if (error) {
+          logSupabaseError("Helpdesk Tickets teacher_tickets.select", error);
+        } else if (Array.isArray(data)) {
+          tickets = data.map(normalizeTeacherTicketRow);
+          fetchedFromSupabase = true;
         }
-      ];
+      } catch (e: any) {
+        console.warn("[Helpdesk Tickets] Supabase query exception:", e?.message || e);
+      }
+    }
+
+    if (!fetchedFromSupabase) {
+      tickets = readJsonFileSafe<any[]>(TICKETS_FILE, []).map(normalizeTeacherTicketRow);
+      if (bookId) tickets = tickets.filter((t) => t.bookId === String(bookId));
+      if (studentId) tickets = tickets.filter((t) => t.studentId === String(studentId));
+    }
+
+    if (instructorId && !isAdminReq && !bookId) {
+      const cleanInstId = String(instructorId);
+      tickets = tickets.filter((t) =>
+        t.instructorId === cleanInstId || instructorBookIds.has(String(t.bookId))
+      );
     }
 
     res.json({ success: true, tickets });
@@ -10672,28 +11320,39 @@ app.post("/api/helpdesk/reply-ticket", async (req, res) => {
 
     const tickets = readJsonFileSafe<any[]>(TICKETS_FILE, []);
     const ticketIndex = tickets.findIndex((t) => t.id === ticketId);
-    if (ticketIndex === -1) {
-      return res.status(404).json({ error: "Ticket not found" });
+    const answeredAt = new Date().toISOString();
+    let updatedTicket: any = null;
+
+    if (ticketIndex !== -1) {
+      tickets[ticketIndex].teacherAnswer = teacherAnswer;
+      if (teacherAudioUrl) tickets[ticketIndex].teacherAudioUrl = teacherAudioUrl;
+      tickets[ticketIndex].status = "answered";
+      tickets[ticketIndex].answeredAt = answeredAt;
+      writeJsonFileSafe(TICKETS_FILE, tickets);
+      updatedTicket = tickets[ticketIndex];
     }
 
-    tickets[ticketIndex].teacherAnswer = teacherAnswer;
-    if (teacherAudioUrl) tickets[ticketIndex].teacherAudioUrl = teacherAudioUrl;
-    tickets[ticketIndex].status = "answered";
-    tickets[ticketIndex].answeredAt = new Date().toISOString();
-
-    writeJsonFileSafe(TICKETS_FILE, tickets);
-    if (supabase) {
+    if (supabase && isUuid(ticketId)) {
       try {
-        const { error: tktUpdErr } = await supabase.from("teacher_tickets").update({
+        const { data: dbUpdated, error: tktUpdErr } = await supabase.from("teacher_tickets").update({
           teacher_answer: teacherAnswer,
           teacher_audio_url: teacherAudioUrl || null,
           status: "answered",
-          answered_at: tickets[ticketIndex].answeredAt
-        }).eq("id", ticketId);
-        if (tktUpdErr) console.warn("[Helpdesk Reply] Supabase update warning:", tktUpdErr.message);
+          answered_at: answeredAt
+        }).eq("id", ticketId).select("*").maybeSingle();
+        if (tktUpdErr) {
+          console.warn("[Helpdesk Reply] Supabase update warning:", tktUpdErr.message);
+        } else if (dbUpdated && !updatedTicket) {
+          updatedTicket = normalizeTeacherTicketRow(dbUpdated);
+        }
       } catch (e) { }
     }
-    res.json({ success: true, ticket: tickets[ticketIndex] });
+
+    if (!updatedTicket) {
+      return res.status(404).json({ error: "Ticket not found" });
+    }
+
+    res.json({ success: true, ticket: updatedTicket });
   } catch (err: any) {
     res.status(500).json({ error: err.message });
   }
@@ -10754,14 +11413,14 @@ app.post("/api/payments/webhook", async (req, res) => {
       return res.json({ success: false, status: "recorded_failed" });
     }
 
-    if (userId && userId !== "guest") {
+    if (userId && isUuid(userId)) {
       try {
         const { error: upErr } = await supabase.from("user_purchases").upsert({
           user_id: userId,
           book_id: bookId,
           access_type: "lifetime",
           granted_at: new Date().toISOString()
-        });
+        }, { onConflict: "user_id,book_id" });
         if (upErr) console.warn("[Payment Webhook DB Error]:", upErr.message);
       } catch (e) {
         console.warn("[Payment Webhook DB Error]:", e);
@@ -10790,65 +11449,203 @@ app.post("/api/payments/webhook", async (req, res) => {
 // 5. INSTRUCTOR WALLET & PAYOUT LEDGER (/api/instructor/wallet)
 app.get("/api/instructor/wallet", async (req, res) => {
   try {
-    const { instructorId } = req.query;
-    const ebooks = loadEbooks();
-    const transactions = readJsonFileSafe<any[]>(TRANSACTIONS_FILE, []);
-    const payouts = readJsonFileSafe<any[]>(PAYOUTS_FILE, []);
+    const { instructorId, role } = req.query;
+    const isAdminReq = String(role || "").toLowerCase() === "admin";
+    const cleanInstructorId = instructorId ? String(instructorId) : "";
+    const ebooksList = loadEbooks();
 
-    const instructorBooks = ebooks.filter(
-      (b: any) => !instructorId || b.author_id === instructorId || (b as any).authorId === instructorId
+    const instructorBooks = ebooksList.filter(
+      (b: any) => !cleanInstructorId || isAdminReq || b.author_id === cleanInstructorId || (b as any).authorId === cleanInstructorId
     );
-    const bookIdSet = new Set(instructorBooks.map((b: any) => b.id));
+    const bookIdSet = new Set(instructorBooks.map((b: any) => String(b.id)));
 
-    let grossSales = 0;
+    let platformFeePercent = 15;
+    let dbWalletBalance: number | null = null;
     const walletTransactions: any[] = [];
-
-    transactions
-      .filter((t) => t.status === "completed" && bookIdSet.has(t.bookId))
-      .forEach((t) => {
-        grossSales += Number(t.amount) || 0;
-        walletTransactions.push({
-          id: t.orderId || t.id,
-          amount: Math.round(Number(t.amount) * 0.85),
-          type: "sale",
-          description: `مبيعات مؤكدة لمذكرة كود: ${t.bookId}`,
-          date: t.date || new Date().toISOString(),
-          status: "completed",
-        });
-      });
-
-    if (grossSales === 0) {
-      grossSales = 4800;
-      walletTransactions.push(
-        { id: "TX-9901", amount: 1020, type: "sale", description: "شراء 12 نسخة من مذكرة رياضيات الصف الثاني الإعدادي", date: new Date(Date.now() - 86400000).toISOString(), status: "completed" },
-        { id: "TX-9902", amount: 850, type: "sale", description: "شراء 10 نسخ من مذكرة كيمياء لغات", date: new Date(Date.now() - 2 * 86400000).toISOString(), status: "completed" }
-      );
-    }
-
-    const platformFeePercent = 15;
-    const netEarnings = Math.round(grossSales * 0.85);
-
+    let totalEarnings = 0;
     let totalPaidOut = 0;
     let pendingPayouts = 0;
+    let pendingInstructorPayouts = 0;
+    let usedSupabaseWallet = false;
 
-    payouts.forEach((p) => {
-      if (p.status === "completed") totalPaidOut += Number(p.amount) || 0;
-      if (p.status === "pending") pendingPayouts += Number(p.amount) || 0;
-      walletTransactions.push({
-        id: p.id,
-        amount: -Number(p.amount),
-        type: "payout",
-        description: `طلب سحب أرباح (${p.payoutMethod || 'فودافون كاش'}) - ${p.payoutDetails || ''}`,
-        date: p.date,
-        status: p.status,
-      });
-    });
+    if (supabase) {
+      try {
+        const { data: st, error: stErr } = await supabase
+          .from("platform_settings")
+          .select("platform_commission_rate, features")
+          .eq("id", "default_settings")
+          .maybeSingle();
+        logSupabaseError("Instructor Wallet platform_settings", stErr);
+        if (st?.platform_commission_rate !== undefined && st?.platform_commission_rate !== null) {
+          platformFeePercent = Number(st.platform_commission_rate);
+        } else if (st?.features?.platformCommissionRate !== undefined) {
+          platformFeePercent = Number(st.features.platformCommissionRate);
+        }
 
-    const availableBalance = Math.max(0, netEarnings - totalPaidOut - pendingPayouts);
+        if (cleanInstructorId && isUuid(cleanInstructorId)) {
+          const { data: prof, error: profErr } = await supabase
+            .from("profiles")
+            .select("wallet_balance")
+            .eq("id", cleanInstructorId)
+            .maybeSingle();
+          logSupabaseError("Instructor Wallet profiles.select", profErr);
+          if (!profErr && prof) {
+            dbWalletBalance = Number(prof.wallet_balance) || 0;
+          }
+
+          const { data: wtRows, error: wtErr } = await supabase
+            .from("wallet_transactions")
+            .select("*")
+            .eq("user_id", cleanInstructorId)
+            .order("created_at", { ascending: false });
+          logSupabaseError("Instructor Wallet wallet_transactions.select", wtErr);
+
+          if (!wtErr && Array.isArray(wtRows)) {
+            usedSupabaseWallet = true;
+            for (const tx of wtRows) {
+              const amt = Number(tx.amount) || 0;
+              const tType = String(tx.transaction_type || "");
+              if (tType === "sale" || tType === "deposit") {
+                if (tType === "sale") totalEarnings += Math.max(0, amt);
+                walletTransactions.push({
+                  id: tx.reference_id || tx.id,
+                  amount: amt,
+                  type: "sale",
+                  description: tx.description || "معاملة محفظة",
+                  date: tx.created_at || new Date().toISOString(),
+                  status: "completed"
+                });
+              } else if (tType === "withdrawal" || tType === "commission" || tType === "adjustment") {
+                walletTransactions.push({
+                  id: tx.reference_id || tx.id,
+                  amount: amt > 0 ? -amt : amt,
+                  type: tType === "commission" ? "fee" : "payout",
+                  description: tx.description || "خصم / سحب",
+                  date: tx.created_at || new Date().toISOString(),
+                  status: "completed"
+                });
+              }
+            }
+          }
+
+          const { data: wdRows, error: wdErr } = await supabase
+            .from("withdrawals")
+            .select("*")
+            .eq("user_id", cleanInstructorId)
+            .order("created_at", { ascending: false });
+          logSupabaseError("Instructor Wallet withdrawals.select", wdErr);
+          if (!wdErr && Array.isArray(wdRows)) {
+            usedSupabaseWallet = true;
+            for (const wd of wdRows) {
+              const amt = Number(wd.amount) || 0;
+              if (wd.status === "completed" || wd.status === "approved") totalPaidOut += amt;
+              else if (wd.status === "pending" || wd.status === "processing") pendingPayouts += amt;
+            }
+          }
+        }
+
+        // Also include instructor_payout_requests
+        let payoutQuery = supabase.from("instructor_payout_requests").select("*").order("requested_at", { ascending: false });
+        if (cleanInstructorId && !isAdminReq) {
+          payoutQuery = payoutQuery.eq("instructor_id", cleanInstructorId);
+        }
+        const { data: prRows, error: prErr } = await payoutQuery;
+        logSupabaseError("Instructor Wallet instructor_payout_requests.select", prErr);
+        if (!prErr && Array.isArray(prRows)) {
+          usedSupabaseWallet = true;
+          for (const pr of prRows) {
+            const amt = Number(pr.amount) || 0;
+            if (pr.status === "completed" || pr.status === "approved") totalPaidOut += amt;
+            else if (pr.status === "pending") {
+              pendingPayouts += amt;
+              pendingInstructorPayouts += amt;
+            }
+            walletTransactions.push({
+              id: pr.id,
+              amount: -amt,
+              type: "payout",
+              description: `طلب سحب أرباح (${pr.method || "vodafone_cash"}) - ${pr.account_details || ""}`,
+              date: pr.requested_at || new Date().toISOString(),
+              status: pr.status === "approved" ? "completed" : (pr.status || "pending")
+            });
+          }
+        }
+
+        // Fallback to purchases table if no sale wallet_transactions exist for this instructor's UUID books
+        const uuidBookIds = Array.from(bookIdSet).filter((id) => isUuid(id));
+        if (totalEarnings === 0 && uuidBookIds.length > 0) {
+          const { data: purchRows, error: purchErr } = await supabase
+            .from("purchases")
+            .select("*")
+            .in("book_id", uuidBookIds)
+            .eq("status", "completed");
+          logSupabaseError("Instructor Wallet purchases.select", purchErr);
+          if (!purchErr && Array.isArray(purchRows) && purchRows.length > 0) {
+            usedSupabaseWallet = true;
+            for (const p of purchRows) {
+              const gross = Number(p.amount) || 0;
+              const net = Math.round(gross * ((100 - platformFeePercent) / 100));
+              totalEarnings += net;
+              walletTransactions.push({
+                id: p.reference_number || p.id,
+                amount: net,
+                type: "sale",
+                description: `مبيعات مؤكدة لمذكرة كود: ${p.book_id}`,
+                date: p.created_at || new Date().toISOString(),
+                status: "completed"
+              });
+            }
+          }
+        }
+      } catch (dbErr: any) {
+        console.warn("[Instructor Wallet] Supabase query exception:", dbErr?.message || dbErr);
+      }
+    }
+
+    if (!usedSupabaseWallet) {
+      const transactions = readJsonFileSafe<any[]>(TRANSACTIONS_FILE, []);
+      const payouts = readJsonFileSafe<any[]>(PAYOUTS_FILE, []);
+
+      let grossSales = 0;
+      transactions
+        .filter((t) => t.status === "completed" && bookIdSet.has(t.bookId))
+        .forEach((t) => {
+          grossSales += Number(t.amount) || 0;
+          walletTransactions.push({
+            id: t.orderId || t.id,
+            amount: Math.round(Number(t.amount) * ((100 - platformFeePercent) / 100)),
+            type: "sale",
+            description: `مبيعات مؤكدة لمذكرة كود: ${t.bookId}`,
+            date: t.date || new Date().toISOString(),
+            status: "completed",
+          });
+        });
+
+      totalEarnings = Math.round(grossSales * ((100 - platformFeePercent) / 100));
+
+      payouts
+        .filter((p) => !cleanInstructorId || isAdminReq || p.instructorId === cleanInstructorId)
+        .forEach((p) => {
+          if (p.status === "completed" || p.status === "approved") totalPaidOut += Number(p.amount) || 0;
+          if (p.status === "pending") pendingPayouts += Number(p.amount) || 0;
+          walletTransactions.push({
+            id: p.id,
+            amount: -Number(p.amount),
+            type: "payout",
+            description: `طلب سحب أرباح (${p.method || p.payoutMethod || "فودافون كاش"}) - ${p.accountDetails || p.payoutDetails || ""}`,
+            date: p.date || p.requestedAt || new Date().toISOString(),
+            status: p.status || "pending",
+          });
+        });
+    }
+
+    const availableBalance = dbWalletBalance !== null
+      ? Math.max(0, dbWalletBalance - pendingInstructorPayouts)
+      : Math.max(0, totalEarnings - totalPaidOut - pendingPayouts);
 
     res.json({
       success: true,
-      totalEarnings: netEarnings,
+      totalEarnings,
       availableBalance,
       pendingPayouts,
       platformFeePercent,
@@ -10861,21 +11658,63 @@ app.get("/api/instructor/wallet", async (req, res) => {
 
 app.post("/api/instructor/payout-request", async (req, res) => {
   try {
-    const { instructorId, amount, payoutMethod, payoutDetails } = req.body;
-    const numAmount = Number(amount);
-    if (!numAmount || numAmount < 100) {
-      return res.status(400).json({ error: "الحد الأدنى لطلب السحب هو 100 جنيه مصري." });
+    let minWithdrawal = 100;
+    if (supabase) {
+      try {
+        const { data: st, error: stErr } = await supabase
+          .from("platform_settings")
+          .select("min_withdrawal_amount, features")
+          .eq("id", "default_settings")
+          .maybeSingle();
+        logSupabaseError("Instructor Payout platform_settings", stErr);
+        if (st?.min_withdrawal_amount !== undefined && st?.min_withdrawal_amount !== null) {
+          minWithdrawal = Number(st.min_withdrawal_amount);
+        } else if (st?.features?.minWithdrawalAmount !== undefined) {
+          minWithdrawal = Number(st.features.minWithdrawalAmount);
+        }
+      } catch (e) { }
+    }
+
+    const parsed = normalizePayoutRequestInput(req.body, minWithdrawal);
+    if (!parsed.valid) {
+      return res.status(400).json({ error: parsed.error });
+    }
+
+    const nowIso = new Date().toISOString();
+    const payoutId = crypto.randomUUID();
+
+    if (supabase) {
+      try {
+        const { error: insErr } = await supabase.from("instructor_payout_requests").insert({
+          id: payoutId,
+          instructor_id: parsed.instructorId,
+          instructor_name: parsed.instructorName || null,
+          instructor_email: parsed.instructorEmail || null,
+          amount: parsed.amount,
+          platform_fee: 0,
+          net_amount: parsed.amount,
+          method: parsed.method,
+          account_details: parsed.accountDetails,
+          status: "pending",
+          requested_at: nowIso
+        });
+        logSupabaseError("Instructor Payout instructor_payout_requests.insert", insErr);
+      } catch (e: any) {
+        console.warn("[Instructor Payout] Supabase insert exception:", e?.message || e);
+      }
     }
 
     const payouts = readJsonFileSafe<any[]>(PAYOUTS_FILE, []);
     const newPayout = {
-      id: `PO-${Date.now()}`,
-      instructorId: instructorId || "inst-curr",
-      amount: numAmount,
-      payoutMethod: payoutMethod || "vodafone_cash",
-      payoutDetails: payoutDetails || "رقم المحفظة",
+      id: payoutId,
+      instructorId: parsed.instructorId,
+      amount: parsed.amount,
+      method: parsed.method,
+      accountDetails: parsed.accountDetails,
+      payoutMethod: parsed.method,
+      payoutDetails: parsed.accountDetails,
       status: "pending",
-      date: new Date().toISOString(),
+      date: nowIso,
     };
 
     payouts.unshift(newPayout);
@@ -10896,10 +11735,13 @@ app.get("/api/vouchers", async (req, res) => {
 
     // Try reading latest from Supabase
     try {
-      const query = supabase.from("vouchers").select("*");
-      if (bookId) query.eq("book_id", bookId);
-      const { data } = await query;
-      if (data && data.length > 0) {
+      let query = supabase.from("vouchers").select("*");
+      if (bookId && isUuid(String(bookId))) {
+        query = query.eq("book_id", String(bookId));
+      }
+      const { data, error } = await query;
+      logSupabaseError("GET /api/vouchers", error);
+      if (!error && data && data.length > 0) {
         vouchers = data;
       }
     } catch (e) { }
@@ -11061,10 +11903,13 @@ ${chaptersContext}
     targetBook.exams.unshift(newExamRecord);
     saveEbooks(ebooks);
 
-    try {
-      await supabase.from('books').update({ exams: targetBook.exams }).eq('id', targetBook.id);
-    } catch (dbErr) {
-      console.warn("Supabase exam sync warning:", dbErr);
+    if (isUuid(targetBook.id)) {
+      try {
+        const { error: examSyncErr } = await supabase.from('books').update({ exams: targetBook.exams }).eq('id', targetBook.id);
+        logSupabaseError("Custom Exam books.update", examSyncErr);
+      } catch (dbErr) {
+        console.warn("Supabase exam sync warning:", dbErr);
+      }
     }
 
     res.json({
@@ -11200,11 +12045,15 @@ app.post("/api/gamification/progress", async (req, res) => {
   try {
     const { userId, userEmail, action, xpGained = 10 } = req.body;
     // Persist to Supabase if connected
-    if (userId) {
+    if (userId && isUuid(userId)) {
       try {
-        const { data: profile } = await supabase.from("profiles").select("xp_points, study_streak").eq("id", userId).single();
-        const currentXp = (profile?.xp_points || 0) + xpGained;
-        await supabase.from("profiles").update({ xp_points: currentXp }).eq("id", userId);
+        const { data: profile, error: profErr } = await supabase.from("profiles").select("xp_points, study_streak").eq("id", userId).maybeSingle();
+        logSupabaseError("Gamification Progress profiles.select", profErr);
+        if (!profErr && profile) {
+          const currentXp = (profile.xp_points || 0) + xpGained;
+          const { error: updErr } = await supabase.from("profiles").update({ xp_points: currentXp }).eq("id", userId);
+          logSupabaseError("Gamification Progress profiles.update", updErr);
+        }
       } catch (e) { }
     }
     res.json({ success: true });
@@ -11247,9 +12096,10 @@ app.post("/api/reels/generate-for-book", async (req, res) => {
     let book = ebooks.find((b: any) => b.id === bookId);
 
     // Fallback lookup from Supabase if not found locally
-    if (!book) {
+    if (!book && isUuid(bookId)) {
       try {
-        const { data: dbBook } = await supabase.from("books").select("*").eq("id", bookId).single();
+        const { data: dbBook, error: dbBookErr } = await supabase.from("books").select("*").eq("id", bookId).maybeSingle();
+        logSupabaseError("Reels Generate For Book books.select", dbBookErr);
         if (dbBook) book = dbBook;
       } catch (e) { }
     }
@@ -11500,7 +12350,6 @@ ${chapterContent}
           console.warn(`[Reel TTS] Audio synthesis notice for chapter ${chapter.title}:`, ttsErr);
         }
 
-        const isUuid = (val: any) => typeof val === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(val);
         const reelUuid = isUuid(existingReel?.id) ? existingReel.id : crypto.randomUUID();
         const reelRecord = {
           id: reelUuid,
@@ -11566,9 +12415,10 @@ app.post("/api/reels/generate-single-chapter", async (req, res) => {
     const ebooks = loadEbooks();
     let book = ebooks.find((b: any) => b.id === bookId);
 
-    if (!book) {
+    if (!book && isUuid(bookId)) {
       try {
-        const { data: dbBook } = await supabase.from("books").select("*").eq("id", bookId).single();
+        const { data: dbBook, error: dbBookErr } = await supabase.from("books").select("*").eq("id", bookId).maybeSingle();
+        logSupabaseError("Reels Generate Single books.select", dbBookErr);
         if (dbBook) book = dbBook;
       } catch (e) { }
     }
@@ -11800,7 +12650,6 @@ ${contentText.substring(0, 12000)}
     let allReels = loadReels();
     const existing = allReels.find((r: any) => r.book_id === bookId && (r.chapter_id === chapterId || r.chapter_title === chapter.title));
 
-    const isUuid = (val: any) => typeof val === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(val);
     const updatedReel = {
       id: isUuid(existing?.id) ? existing.id : crypto.randomUUID(),
       book_id: book?.id || bookId,
@@ -11867,8 +12716,9 @@ app.get("/api/reels/feed", async (req, res) => {
 
     // Try fetching from Supabase if empty locally
     try {
-      const { data } = await supabase.from("reels").select("*").order("views_count", { ascending: false }).limit(Number(limit));
-      if (data && data.length > 0) {
+      const { data, error } = await supabase.from("reels").select("*").order("views_count", { ascending: false }).limit(Number(limit));
+      logSupabaseError("GET /api/reels/feed", error);
+      if (!error && data && data.length > 0) {
         reels = data;
       }
     } catch (e) { }
@@ -11904,10 +12754,11 @@ app.get("/api/reels/book/:bookId", async (req, res) => {
     const { bookId } = req.params;
     let reels = loadReels().filter((r: any) => r.book_id === bookId);
 
-    if (reels.length === 0) {
+    if (reels.length === 0 && isUuid(bookId)) {
       try {
-        const { data } = await supabase.from("reels").select("*").eq("book_id", bookId);
-        if (data) reels = data;
+        const { data, error } = await supabase.from("reels").select("*").eq("book_id", bookId);
+        logSupabaseError("GET /api/reels/book/:bookId", error);
+        if (!error && data) reels = data;
       } catch (e) { }
     }
 
@@ -11933,11 +12784,15 @@ app.post("/api/reels/:id/interact", async (req, res) => {
     }
 
     // Award +10 XP if student answered quiz correctly
-    if (userId && isCorrectQuiz) {
+    if (userId && isCorrectQuiz && isUuid(userId)) {
       try {
-        const { data: prof } = await supabase.from("profiles").select("xp_points").eq("id", userId).single();
-        const newXp = (prof?.xp_points || 0) + 10;
-        await supabase.from("profiles").update({ xp_points: newXp }).eq("id", userId);
+        const { data: prof, error: profErr } = await supabase.from("profiles").select("xp_points").eq("id", userId).maybeSingle();
+        logSupabaseError("Reel Interact profiles.select", profErr);
+        if (!profErr && prof) {
+          const newXp = (prof.xp_points || 0) + 10;
+          const { error: updErr } = await supabase.from("profiles").update({ xp_points: newXp }).eq("id", userId);
+          logSupabaseError("Reel Interact profiles.update", updErr);
+        }
       } catch (e) { }
     }
 
@@ -11954,9 +12809,12 @@ app.delete("/api/reels/:id", async (req, res) => {
     let reels = loadReels();
     reels = reels.filter((r: any) => r.id !== id);
     saveReels(reels);
-    try {
-      await supabase.from("reels").delete().eq("id", id);
-    } catch (e) { }
+    if (isUuid(id)) {
+      try {
+        const { error } = await supabase.from("reels").delete().eq("id", id);
+        logSupabaseError("DELETE /api/reels/:id", error);
+      } catch (e) { }
+    }
     res.json({ success: true, message: "تم حذف الريل بنجاح" });
   } catch (e: any) {
     res.status(500).json({ error: e.message });
@@ -11971,9 +12829,12 @@ app.delete("/api/reels/book/:bookId", async (req, res) => {
     const prevCount = reels.length;
     reels = reels.filter((r: any) => r.book_id !== bookId);
     saveReels(reels);
-    try {
-      await supabase.from("reels").delete().eq("book_id", bookId);
-    } catch (e) { }
+    if (isUuid(bookId)) {
+      try {
+        const { error } = await supabase.from("reels").delete().eq("book_id", bookId);
+        logSupabaseError("DELETE /api/reels/book/:bookId", error);
+      } catch (e) { }
+    }
     res.json({ success: true, message: `تم حذف جميع ريلز الكتاب (${prevCount - reels.length} ريل) بنجاح` });
   } catch (e: any) {
     res.status(500).json({ error: e.message });
@@ -11985,7 +12846,8 @@ app.delete("/api/reels/all", async (req, res) => {
   try {
     saveReels([]);
     try {
-      await supabase.from("reels").delete().neq("id", "00000000-0000-0000-0000-000000000000");
+      const { error } = await supabase.from("reels").delete().neq("id", "00000000-0000-0000-0000-000000000000");
+      logSupabaseError("DELETE /api/reels/all", error);
     } catch (e) { }
     res.json({ success: true, message: "تم مسح وتصفير كافة الريلز بالكامل" });
   } catch (e: any) {
@@ -12016,8 +12878,9 @@ async function getPayPalAccessToken(): Promise<{ token: string; baseUrl: string 
 
     // Check if custom PayPal credentials exist in Supabase platform_settings
     try {
-      const { data: settingsData } = await supabase.from("platform_settings").select("*").eq("id", "default_settings").maybeSingle();
-      if (settingsData) {
+      const { data: settingsData, error: settingsErr } = await supabase.from("platform_settings").select("*").eq("id", "default_settings").maybeSingle();
+      logSupabaseError("PayPal Token platform_settings", settingsErr);
+      if (!settingsErr && settingsData) {
         if (settingsData.features?.paypalClientId) clientId = String(settingsData.features.paypalClientId).trim();
         if (settingsData.features?.paypalClientSecret) clientSecret = String(settingsData.features.paypalClientSecret).trim();
         if (settingsData.paypal_client_id) clientId = String(settingsData.paypal_client_id).trim();
@@ -12083,7 +12946,8 @@ async function processBookPurchaseFulfillment({
   amountPaid,
   gateway,
   paymentRef,
-  paymentId
+  paymentId,
+  paymobOrderId
 }: {
   userId: string;
   userEmail?: string;
@@ -12092,18 +12956,37 @@ async function processBookPurchaseFulfillment({
   gateway: string;
   paymentRef?: string;
   paymentId?: string;
-}) {
+  paymobOrderId?: string;
+}): Promise<{ alreadyFulfilled?: boolean }> {
   try {
     const ref = paymentRef || paymentId || `TX-${Date.now()}`;
+    const nowIso = new Date().toISOString();
+    const orderLookup = paymobOrderId || (gateway === "paymob" && paymentRef ? String(paymentRef) : undefined);
+
+    // 0. Double-callback idempotency guard for Paymob
+    if (orderLookup && supabase) {
+      try {
+        const { data: existingPay, error: checkErr } = await supabase
+          .from("payments")
+          .select("id, status")
+          .eq("paymob_order_id", orderLookup)
+          .maybeSingle();
+        logSupabaseError("Fulfillment payments.idempotency_check", checkErr);
+        if (!checkErr && existingPay?.status === "completed") {
+          console.log(`[Fulfillment] Paymob order #${orderLookup} already completed — skipping duplicate fulfillment.`);
+          return { alreadyFulfilled: true };
+        }
+      } catch (e) { }
+    }
 
     // 1. Grant Lifetime Access in user_purchases in Supabase
-    if (userId && bookId) {
+    if (userId && bookId && isUuid(userId)) {
       try {
         const { error: upErr } = await supabase.from("user_purchases").upsert({
           user_id: userId,
           book_id: bookId,
           access_type: "lifetime",
-          granted_at: new Date().toISOString()
+          granted_at: nowIso
         }, { onConflict: "user_id,book_id" });
         if (upErr) console.warn("user_purchases upsert notice:", upErr.message);
       } catch (dbErr) {
@@ -12112,36 +12995,63 @@ async function processBookPurchaseFulfillment({
     }
 
     // 2. Record in purchases & payments logs
-    try {
-      await supabase.from("purchases").insert({
-        user_id: userId,
-        book_id: bookId,
-        payment_method: gateway,
-        reference_number: ref,
-        amount: amountPaid,
-        status: "completed"
-      });
-    } catch (e) { }
+    if (isUuid(userId)) {
+      try {
+        const { error: purchErr } = await supabase.from("purchases").insert({
+          user_id: userId,
+          book_id: isUuid(bookId) ? bookId : null,
+          payment_method: gateway,
+          reference_number: ref,
+          amount: amountPaid,
+          status: "completed"
+        });
+        logSupabaseError("Fulfillment purchases.insert", purchErr);
+      } catch (e) { }
+    }
 
     try {
-      await supabase.from("payments").insert({
-        user_id: userId,
-        user_email: userEmail || "student@osera.ai",
-        book_id: bookId,
-        amount: amountPaid,
-        currency: gateway === "paypal" ? "USD" : "EGP",
-        gateway: gateway,
-        status: "completed",
-        transaction_ref: ref
-      });
+      let updatedPending = false;
+      if (orderLookup) {
+        const { data: updatedRows, error: payUpdErr } = await supabase
+          .from("payments")
+          .update({
+            status: "completed",
+            transaction_ref: ref,
+            fulfilled_at: nowIso,
+            updated_at: nowIso
+          })
+          .eq("paymob_order_id", orderLookup)
+          .select("id");
+        logSupabaseError("Fulfillment payments.update", payUpdErr);
+        if (!payUpdErr && Array.isArray(updatedRows) && updatedRows.length > 0) {
+          updatedPending = true;
+        }
+      }
+
+      if (!updatedPending) {
+        const { error: payInsErr } = await supabase.from("payments").insert({
+          user_id: isUuid(userId) ? userId : null,
+          user_email: userEmail || "student@osera.ai",
+          book_id: bookId,
+          amount: amountPaid,
+          currency: gateway === "paypal" ? "USD" : "EGP",
+          gateway: gateway,
+          status: "completed",
+          transaction_ref: ref,
+          paymob_order_id: orderLookup || null,
+          fulfilled_at: nowIso
+        });
+        logSupabaseError("Fulfillment payments.insert", payInsErr);
+      }
     } catch (e) { }
 
     // 3. Find Book & Author
     const ebooks = loadEbooks();
     let book = ebooks.find((b: any) => b.id === bookId);
-    if (!book) {
+    if (!book && isUuid(bookId)) {
       try {
-        const { data: dbBook } = await supabase.from("books").select("*").eq("id", bookId).maybeSingle();
+        const { data: dbBook, error: dbBookErr } = await supabase.from("books").select("*").eq("id", bookId).maybeSingle();
+        logSupabaseError("Fulfillment books.select", dbBookErr);
         if (dbBook) book = dbBook;
       } catch (e) { }
     }
@@ -12149,7 +13059,8 @@ async function processBookPurchaseFulfillment({
     // 4. Get Platform Settings Commission Rate (default 15%)
     let commissionRate = 15;
     try {
-      const { data: settingsData } = await supabase.from("platform_settings").select("*").eq("id", "default_settings").maybeSingle();
+      const { data: settingsData, error: settingsErr } = await supabase.from("platform_settings").select("*").eq("id", "default_settings").maybeSingle();
+      logSupabaseError("Fulfillment platform_settings", settingsErr);
       if (settingsData) {
         if (settingsData.platform_commission_rate !== undefined && settingsData.platform_commission_rate !== null) {
           commissionRate = Number(settingsData.platform_commission_rate);
@@ -12165,13 +13076,15 @@ async function processBookPurchaseFulfillment({
 
       if (!targetAuthorId && book.author_name) {
         try {
-          const { data: authorProf } = await supabase.from("profiles").select("id").ilike("full_name", `%${book.author_name}%`).maybeSingle();
+          const { data: authorProf, error: authorLookupErr } = await supabase.from("profiles").select("id").ilike("full_name", `%${book.author_name}%`).maybeSingle();
+          logSupabaseError("Fulfillment author profiles.select", authorLookupErr);
           if (authorProf) targetAuthorId = authorProf.id;
         } catch (e) { }
       }
 
-      if (targetAuthorId) {
-        const { data: authorProfile } = await supabase.from("profiles").select("id, role, wallet_balance, full_name").eq("id", targetAuthorId).maybeSingle();
+      if (targetAuthorId && isUuid(targetAuthorId)) {
+        const { data: authorProfile, error: authorProfErr } = await supabase.from("profiles").select("id, role, wallet_balance, full_name").eq("id", targetAuthorId).maybeSingle();
+        logSupabaseError("Fulfillment targetAuthor profiles.select", authorProfErr);
 
         const isAuthorAdmin = authorProfile?.role === "admin";
         // Admin gets 100% of price (0% commission). Instructor gets price - (price * commissionRate / 100)
@@ -12182,22 +13095,27 @@ async function processBookPurchaseFulfillment({
         const currentBal = Number(authorProfile?.wallet_balance) || 0;
         const newBal = currentBal + netEarnings;
 
-        await supabase.from("profiles").update({ wallet_balance: newBal }).eq("id", targetAuthorId);
+        const { error: authorUpdErr } = await supabase.from("profiles").update({ wallet_balance: newBal }).eq("id", targetAuthorId);
+        logSupabaseError("Fulfillment author profiles.update", authorUpdErr);
 
-        await supabase.from("wallet_transactions").insert({
+        const { error: authorTxErr } = await supabase.from("wallet_transactions").insert({
           user_id: targetAuthorId,
           transaction_type: "sale",
           amount: netEarnings,
           balance_after: newBal,
+          book_id: bookId,
           description: `أرباح بيع مقرر "${book.title || 'مقرر'}" عبر (${gateway.toUpperCase()}) - صافي الربح بعد خصم عمولة المنصة (${effectiveCommissionRate}%)`,
           reference_id: ref
         });
+        logSupabaseError("Fulfillment author wallet_transactions.insert", authorTxErr);
 
         console.log(`[Commission Settlement] Book: "${book.title}" | Price: ${amountPaid} | Comm (${effectiveCommissionRate}%): ${commissionAmount} | Net: ${netEarnings} -> Author ${targetAuthorId}`);
       }
     }
+    return { alreadyFulfilled: false };
   } catch (settleErr) {
     console.error("[Payment Settlement Error]:", settleErr);
+    return { alreadyFulfilled: false };
   }
 }
 
@@ -12211,14 +13129,22 @@ app.post("/api/payment/wallet/pay", async (req, res) => {
     }
 
     // Fetch user balance
-    const { data: profile } = await supabase.from("profiles").select("id, wallet_balance, role").eq("id", userId).maybeSingle();
-    const currentBal = Number(profile?.wallet_balance) || 0;
+    let currentBal = 0;
+    if (isUuid(userId)) {
+      const { data: profile, error: profErr } = await supabase.from("profiles").select("id, wallet_balance, role").eq("id", userId).maybeSingle();
+      if (profErr) {
+        logSupabaseError("Wallet Pay profiles.select", profErr);
+        return res.status(500).json({ success: false, message: "تعذر قراءة رصيد المحفظة: " + profErr.message });
+      }
+      currentBal = Number(profile?.wallet_balance) || 0;
+    }
 
     // Fetch book price
     const ebooks = loadEbooks();
     let book = ebooks.find((b: any) => b.id === bookId);
-    if (!book) {
-      const { data: dbBook } = await supabase.from("books").select("*").eq("id", bookId).maybeSingle();
+    if (!book && isUuid(bookId)) {
+      const { data: dbBook, error: bookErr } = await supabase.from("books").select("*").eq("id", bookId).maybeSingle();
+      logSupabaseError("Wallet Pay books.select", bookErr);
       if (dbBook) book = dbBook;
     }
 
@@ -12231,19 +13157,27 @@ app.post("/api/payment/wallet/pay", async (req, res) => {
       });
     }
 
-    // Deduct from student's wallet balance
+    // Deduct from student's wallet balance (critical financial mutation)
     const newStudentBalance = currentBal - bookPrice;
-    await supabase.from("profiles").update({ wallet_balance: newStudentBalance }).eq("id", userId);
+    if (isUuid(userId)) {
+      const { error: balUpdErr } = await supabase.from("profiles").update({ wallet_balance: newStudentBalance }).eq("id", userId);
+      if (balUpdErr) {
+        logSupabaseError("Wallet Pay profiles.update", balUpdErr);
+        return res.status(500).json({ success: false, message: "فشل خصم المبلغ من المحفظة: " + balUpdErr.message });
+      }
 
-    // Record student transaction
-    await supabase.from("wallet_transactions").insert({
-      user_id: userId,
-      transaction_type: "purchase",
-      amount: -bookPrice,
-      balance_after: newStudentBalance,
-      description: `شراء مباشر لمقرر "${book?.title || 'مقرر دراسي'}" من رصيد المحفظة`,
-      reference_id: `WLP-${Date.now()}`
-    });
+      // Record student transaction
+      const { error: wtErr } = await supabase.from("wallet_transactions").insert({
+        user_id: userId,
+        transaction_type: "purchase",
+        amount: -bookPrice,
+        balance_after: newStudentBalance,
+        book_id: bookId,
+        description: `شراء مباشر لمقرر "${book?.title || 'مقرر دراسي'}" من رصيد المحفظة`,
+        reference_id: `WLP-${Date.now()}`
+      });
+      logSupabaseError("Wallet Pay wallet_transactions.insert", wtErr);
+    }
 
     // Fulfill book and credit author with commission split
     await processBookPurchaseFulfillment({
@@ -12310,7 +13244,7 @@ app.post("/api/payment/paymob/initiate", async (req, res) => {
     // Persist pending payment metadata in Supabase so callback always has bookId/userId
     try {
       const { error: payInitErr } = await supabase.from("payments").insert({
-        user_id: userId || null,
+        user_id: isUuid(userId) ? userId : null,
         user_email: userEmail || "student@osera.ai",
         book_id: bookId || "wallet_topup",
         amount: amountCents / 100,
@@ -12413,31 +13347,89 @@ app.all("/api/payment/paymob/callback", async (req, res) => {
       let bookId = extra?.book_id || req.query?.book_id;
       let userId = extra?.user_id || req.query?.user_id;
       let userEmail = extra?.user_email || req.query?.user_email;
+      let existingStatus = "";
+      let existingAmount = 0;
 
-      if ((!bookId || !userId) && orderId) {
+      if (orderId) {
         try {
-          const { data: pendingPay } = await supabase
+          const { data: pendingPay, error: payLookupErr } = await supabase
             .from("payments")
-            .select("book_id, user_id, user_email")
+            .select("book_id, user_id, user_email, status, amount")
             .eq("paymob_order_id", String(orderId))
             .maybeSingle();
+          logSupabaseError("Paymob Callback payments.select", payLookupErr);
           if (pendingPay) {
             bookId = bookId || pendingPay.book_id;
             userId = userId || pendingPay.user_id;
             userEmail = userEmail || pendingPay.user_email;
+            existingStatus = String(pendingPay.status || "");
+            existingAmount = Number(pendingPay.amount) || 0;
           }
         } catch (e) { }
       }
 
-      if (bookId && userId) {
-        await processBookPurchaseFulfillment({
-          userId: String(userId),
-          userEmail: String(userEmail || ""),
-          bookId: String(bookId),
-          amountPaid: amountEgp,
-          gateway: "paymob",
-          paymentRef: String(orderId)
-        });
+      if (existingStatus === "completed") {
+        console.log(`[Paymob Webhook] Order #${orderId} already completed (duplicate callback skipped).`);
+      } else if (bookId && userId) {
+        const routeType = resolvePaymobCallbackRoute(bookId);
+        if (routeType === "wallet_topup") {
+          const creditAmount = amountEgp > 0 ? amountEgp : existingAmount;
+          const nowIso = new Date().toISOString();
+          if (isUuid(String(userId)) && creditAmount > 0) {
+            const { data: prof, error: profErr } = await supabase
+              .from("profiles")
+              .select("wallet_balance")
+              .eq("id", String(userId))
+              .maybeSingle();
+            if (profErr) {
+              logSupabaseError("Paymob Wallet Topup profiles.select", profErr);
+              if (isPost) return res.status(500).json({ error: profErr.message });
+      } else {
+              const curBal = Number(prof?.wallet_balance) || 0;
+              const newBal = Math.round((curBal + creditAmount) * 100) / 100;
+              const { error: updErr } = await supabase
+                .from("profiles")
+                .update({ wallet_balance: newBal })
+                .eq("id", String(userId));
+              if (updErr) {
+                logSupabaseError("Paymob Wallet Topup profiles.update", updErr);
+                if (isPost) return res.status(500).json({ error: updErr.message });
+      } else {
+                const { error: wtErr } = await supabase.from("wallet_transactions").insert({
+                  user_id: String(userId),
+                  transaction_type: "deposit",
+                  amount: creditAmount,
+                  balance_after: newBal,
+                  description: `شحن محفظة عبر Paymob (طلب #${orderId || ""})`,
+                  reference_id: orderId ? String(orderId) : `PMB-${Date.now()}`
+                });
+                logSupabaseError("Paymob Wallet Topup wallet_transactions.insert", wtErr);
+              }
+            }
+          }
+          if (orderId) {
+            const { error: payDoneErr } = await supabase
+              .from("payments")
+              .update({
+                status: "completed",
+                transaction_ref: String(orderId),
+                fulfilled_at: nowIso,
+                updated_at: nowIso
+              })
+              .eq("paymob_order_id", String(orderId));
+            logSupabaseError("Paymob Wallet Topup payments.update", payDoneErr);
+          }
+      } else {
+          await processBookPurchaseFulfillment({
+            userId: String(userId),
+            userEmail: String(userEmail || ""),
+            bookId: String(bookId),
+            amountPaid: amountEgp > 0 ? amountEgp : existingAmount,
+            gateway: "paymob",
+            paymentRef: orderId ? String(orderId) : undefined,
+            paymobOrderId: orderId ? String(orderId) : undefined
+          });
+        }
       }
     }
 
@@ -12570,18 +13562,27 @@ app.get("/api/payment/paypal/return", async (req, res) => {
         // Instructor / User Wallet Recharge
         try {
           const egpEquivalent = Math.round(amount * 48);
-          const { data: profile } = await supabase.from("profiles").select("wallet_balance").eq("id", userId).maybeSingle();
-          const currentBal = Number(profile?.wallet_balance) || 0;
-          const newBal = currentBal + egpEquivalent;
-          await supabase.from("profiles").update({ wallet_balance: newBal }).eq("id", userId);
-          await supabase.from("wallet_transactions").insert({
-            user_id: userId,
-            transaction_type: "deposit",
-            amount: egpEquivalent,
-            balance_after: newBal,
-            description: `شحن محفظة دولي عبر PayPal ($${amount} USD ≈ ${egpEquivalent} ج.م)`,
-            reference_id: token
-          });
+          if (isUuid(userId)) {
+            const { data: profile, error: profErr } = await supabase.from("profiles").select("wallet_balance").eq("id", userId).maybeSingle();
+            logSupabaseError("PayPal Recharge profiles.select", profErr);
+            if (!profErr) {
+              const currentBal = Number(profile?.wallet_balance) || 0;
+              const newBal = currentBal + egpEquivalent;
+              const { error: updErr } = await supabase.from("profiles").update({ wallet_balance: newBal }).eq("id", userId);
+              logSupabaseError("PayPal Recharge profiles.update", updErr);
+              if (!updErr) {
+                const { error: wtErr } = await supabase.from("wallet_transactions").insert({
+                  user_id: userId,
+                  transaction_type: "deposit",
+                  amount: egpEquivalent,
+                  balance_after: newBal,
+                  description: `شحن محفظة دولي عبر PayPal ($${amount} USD ≈ ${egpEquivalent} ج.م)`,
+                  reference_id: token
+                });
+                logSupabaseError("PayPal Recharge wallet_transactions.insert", wtErr);
+              }
+            }
+          }
         } catch (wErr) {
           console.error("Wallet recharge error on PayPal return:", wErr);
         }
@@ -12675,8 +13676,9 @@ app.post("/api/vouchers/redeem", async (req, res) => {
     // Check Supabase if not in local memory
     if (!voucher) {
       try {
-        const { data } = await supabase.from("vouchers").select("*").eq("code", cleanCode).single();
-        if (data) voucher = data;
+        const { data, error: vFetchErr } = await supabase.from("vouchers").select("*").eq("code", cleanCode).maybeSingle();
+        logSupabaseError("Vouchers Redeem vouchers.select", vFetchErr);
+        if (!vFetchErr && data) voucher = data;
       } catch (e) { }
     }
 
@@ -12684,14 +13686,17 @@ app.post("/api/vouchers/redeem", async (req, res) => {
       // Dynamic pattern acceptance for validly formatted student center cards
       if (cleanCode.startsWith("SMP-") && cleanCode.length >= 10) {
         const targetBookId = bookId;
+        const nowIso = new Date().toISOString();
         const newRedeemed = {
           code: cleanCode,
-          book_id: targetBookId,
+          book_id: isUuid(targetBookId) ? targetBookId : null,
           voucher_type: 'book_access',
           is_used: true,
           used_by: userEmail || userId || "طالب معتمد",
-          used_at: new Date().toISOString(),
-          created_at: new Date().toISOString()
+          used_by_user_id: isUuid(userId) ? userId : null,
+          current_uses: 1,
+          used_at: nowIso,
+          created_at: nowIso
         };
         vouchers.push(newRedeemed);
         saveVouchers(vouchers);
@@ -12717,41 +13722,50 @@ app.post("/api/vouchers/redeem", async (req, res) => {
       return res.status(404).json({ success: false, message: "كود الكارت غير صحيح أو غير مسجل بالنظام." });
     }
 
-    if (voucher.is_used) {
-      return res.status(400).json({ success: false, message: "هذا الكارت تم استخدامه وتفعيله مسبقاً." });
+    const validation = validateVoucherForRedemption(voucher, bookId);
+    if (!validation.valid) {
+      return res.status(validation.status).json({ success: false, message: validation.message });
     }
 
-    // Check if voucher is locked to a different course
-    if (voucher.voucher_type === 'book_access' && voucher.book_id && bookId && voucher.book_id !== bookId) {
-      return res.status(400).json({
-        success: false,
-        message: "هذا الكارت مخصص لمقرر دراسي آخر في السنتر وليس لهذا المقرر."
-      });
-    }
+    const nowIso = new Date().toISOString();
+    const nextUses = (Number(voucher.current_uses) || 0) + 1;
 
     // Mark as used in memory & DB
     voucher.is_used = true;
     voucher.used_by = userEmail || userId || "student";
-    voucher.used_at = new Date().toISOString();
+    voucher.used_by_user_id = isUuid(userId) ? userId : null;
+    voucher.current_uses = nextUses;
+    voucher.used_at = nowIso;
     saveVouchers(vouchers);
 
     try {
-      await supabase.from("vouchers").update({
+      const { error: vUpdErr } = await supabase.from("vouchers").update({
         is_used: true,
-        used_by: userEmail || userId,
-        used_at: new Date().toISOString()
+        used_by: userEmail || userId || "student",
+        used_by_user_id: isUuid(userId) ? userId : null,
+        current_uses: nextUses,
+        used_at: nowIso
       }).eq("code", cleanCode);
+      logSupabaseError("Vouchers Redeem vouchers.update", vUpdErr);
     } catch (e) { }
 
     // If wallet credit voucher
     if (voucher.voucher_type === 'wallet_credit') {
       const creditAmt = Number(voucher.credit_amount || 100);
-      if (userId) {
-        const { data: prof } = await supabase.from("profiles").select("wallet_balance").eq("id", userId).maybeSingle();
+      if (userId && isUuid(userId)) {
+        const { data: prof, error: profErr } = await supabase.from("profiles").select("wallet_balance").eq("id", userId).maybeSingle();
+        if (profErr) {
+          logSupabaseError("Vouchers Redeem wallet_credit profiles.select", profErr);
+          return res.status(500).json({ success: false, message: "تعذر قراءة رصيد المحفظة: " + profErr.message });
+        }
         const cur = Number(prof?.wallet_balance) || 0;
         const nxt = cur + creditAmt;
-        await supabase.from("profiles").update({ wallet_balance: nxt }).eq("id", userId);
-        await supabase.from("wallet_transactions").insert({
+        const { error: balErr } = await supabase.from("profiles").update({ wallet_balance: nxt }).eq("id", userId);
+        if (balErr) {
+          logSupabaseError("Vouchers Redeem wallet_credit profiles.update", balErr);
+          return res.status(500).json({ success: false, message: "تعذر تحديث رصيد المحفظة: " + balErr.message });
+        }
+        const { error: wtErr } = await supabase.from("wallet_transactions").insert({
           user_id: userId,
           transaction_type: "deposit",
           amount: creditAmt,
@@ -12759,6 +13773,7 @@ app.post("/api/vouchers/redeem", async (req, res) => {
           description: `شحن محفظة عبر كارت سنتر: ${cleanCode}`,
           reference_id: cleanCode
         });
+        logSupabaseError("Vouchers Redeem wallet_transactions.insert", wtErr);
       }
 
       return res.json({
@@ -12776,7 +13791,7 @@ app.post("/api/vouchers/redeem", async (req, res) => {
         userId,
         userEmail,
         bookId: targetBookId,
-        amountPaid: Number(voucher.price || 150),
+        amountPaid: validation.pricePrinted,
         gateway: "voucher",
         paymentRef: cleanCode
       });
@@ -12828,11 +13843,15 @@ app.post("/api/withdrawals/request", async (req, res) => {
     if (!userId || withdrawAmount <= 0) {
       return res.status(400).json({ success: false, message: "مبلغ السحب غير صحيح." });
     }
+    if (!isUuid(userId)) {
+      return res.status(400).json({ success: false, message: "معرّف المستخدم غير صالح." });
+    }
 
     // Fetch minimum withdrawal setting
     let minWithdrawal = 100;
     try {
-      const { data: st } = await supabase.from("platform_settings").select("*").eq("id", "default_settings").maybeSingle();
+      const { data: st, error: stErr } = await supabase.from("platform_settings").select("*").eq("id", "default_settings").maybeSingle();
+      logSupabaseError("Withdrawals Request platform_settings", stErr);
       if (st?.min_withdrawal_amount !== undefined && st?.min_withdrawal_amount !== null) minWithdrawal = Number(st.min_withdrawal_amount);
       else if (st?.features?.minWithdrawalAmount !== undefined) minWithdrawal = Number(st.features.minWithdrawalAmount);
     } catch (e) { }
@@ -12844,7 +13863,11 @@ app.post("/api/withdrawals/request", async (req, res) => {
       });
     }
 
-    const { data: prof } = await supabase.from("profiles").select("wallet_balance, full_name, email").eq("id", userId).maybeSingle();
+    const { data: prof, error: profErr } = await supabase.from("profiles").select("wallet_balance, full_name, email").eq("id", userId).maybeSingle();
+    if (profErr) {
+      logSupabaseError("Withdrawals Request profiles.select", profErr);
+      return res.status(500).json({ success: false, message: "تعذر قراءة رصيد المحفظة: " + profErr.message });
+    }
     const currentBal = Number(prof?.wallet_balance) || 0;
 
     if (currentBal < withdrawAmount) {
@@ -12856,8 +13879,12 @@ app.post("/api/withdrawals/request", async (req, res) => {
 
     const newBalance = Math.round((currentBal - withdrawAmount) * 100) / 100;
 
-    // Deduct from profile balance
-    await supabase.from("profiles").update({ wallet_balance: newBalance }).eq("id", userId);
+    // Deduct from profile balance (critical financial mutation)
+    const { error: balErr } = await supabase.from("profiles").update({ wallet_balance: newBalance }).eq("id", userId);
+    if (balErr) {
+      logSupabaseError("Withdrawals Request profiles.update", balErr);
+      return res.status(500).json({ success: false, message: "فشل خصم الرصيد من المحفظة: " + balErr.message });
+    }
 
     const refId = `WD-${Date.now()}`;
     const nowIso = new Date().toISOString();
@@ -12887,7 +13914,7 @@ app.post("/api/withdrawals/request", async (req, res) => {
 
     // Record wallet transaction
     try {
-      await supabase.from("wallet_transactions").insert({
+      const { error: wtErr } = await supabase.from("wallet_transactions").insert({
         user_id: userId,
         transaction_type: "withdrawal",
         amount: -withdrawAmount,
@@ -12895,11 +13922,12 @@ app.post("/api/withdrawals/request", async (req, res) => {
         description: `طلب سحب أرباح (${payoutMethod === 'vodafone_cash' ? 'فودافون كاش' : payoutMethod === 'instapay' ? 'إنستاباي' : 'تحويل بنكي'}) - تفاصيل: ${payoutDetails}`,
         reference_id: refId
       });
+      logSupabaseError("Withdrawals Request wallet_transactions.insert", wtErr);
     } catch (e) { }
 
     // Record in Supabase withdrawals table
     try {
-      await supabase.from("withdrawals").insert({
+      const { error: wdInsErr } = await supabase.from("withdrawals").insert({
         user_id: userId,
         user_name: prof?.full_name || "معلم",
         user_email: prof?.email || "",
@@ -12910,6 +13938,7 @@ app.post("/api/withdrawals/request", async (req, res) => {
         reference_number: refId,
         created_at: nowIso
       });
+      logSupabaseError("Withdrawals Request withdrawals.insert", wdInsErr);
     } catch (e) { }
 
     res.json({
@@ -12933,10 +13962,11 @@ app.get("/api/withdrawals/list", async (req, res) => {
     let dbWithdrawals: any[] = [];
     try {
       let query = supabase.from("withdrawals").select("*, profiles:user_id(full_name, email, role)").order("created_at", { ascending: false });
-      if (role !== "admin" && userId) {
+      if (role !== "admin" && userId && isUuid(String(userId))) {
         query = query.eq("user_id", String(userId));
       }
       const { data, error } = await query;
+      logSupabaseError("Withdrawals List withdrawals.select", error);
       if (!error && data) {
         dbWithdrawals = data;
       }
@@ -13006,19 +14036,21 @@ app.post("/api/withdrawals/approve", async (req, res) => {
 
     // 2. Update in Supabase
     try {
-      const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(cleanId);
       let wdDb: any = null;
 
-      if (isUuid) {
-        const { data } = await supabase.from("withdrawals").select("*").eq("id", cleanId).maybeSingle();
+      if (isUuid(cleanId)) {
+        const { data, error } = await supabase.from("withdrawals").select("*").eq("id", cleanId).maybeSingle();
+        logSupabaseError("Withdrawals Approve select by id", error);
         wdDb = data;
       }
       if (!wdDb) {
-        const { data } = await supabase.from("withdrawals").select("*").eq("reference_number", cleanId).maybeSingle();
+        const { data, error } = await supabase.from("withdrawals").select("*").eq("reference_number", cleanId).maybeSingle();
+        logSupabaseError("Withdrawals Approve select by ref", error);
         wdDb = data;
       }
       if (!wdDb) {
-        const { data } = await supabase.from("withdrawals").select("*").ilike("reference_number", `%${cleanId}%`).maybeSingle();
+        const { data, error } = await supabase.from("withdrawals").select("*").ilike("reference_number", `%${cleanId}%`).maybeSingle();
+        logSupabaseError("Withdrawals Approve select by ilike ref", error);
         wdDb = data;
       }
 
@@ -13027,13 +14059,14 @@ app.post("/api/withdrawals/approve", async (req, res) => {
         if (wdDb.status === "completed" || wdDb.status === "approved") {
           return res.status(400).json({ success: false, message: "تم اعتماد وتحويل هذا الطلب مسبقاً!" });
         }
-        await supabase.from("withdrawals").update({
+        const { error: wdUpdErr } = await supabase.from("withdrawals").update({
           status: "completed",
           reference_number: finalRef,
           admin_notes: finalNote,
           processed_at: nowIso,
           updated_at: nowIso
         }).eq("id", wdDb.id);
+        logSupabaseError("Withdrawals Approve withdrawals.update", wdUpdErr);
       }
     } catch (dbErr) {
       console.warn("Supabase withdrawal approve update notice:", dbErr);
@@ -13041,9 +14074,10 @@ app.post("/api/withdrawals/approve", async (req, res) => {
 
     // 3. Update in wallet_transactions if matching reference
     try {
-      await supabase.from("wallet_transactions").update({
+      const { error: wtUpdErr } = await supabase.from("wallet_transactions").update({
         description: `تم تحويل واعتماد السحب (مرجع: ${finalRef})`
       }).ilike("reference_id", `%${cleanId}%`);
+      logSupabaseError("Withdrawals Approve wallet_transactions.update", wtUpdErr);
     } catch (e) { }
 
     res.json({
@@ -13087,19 +14121,21 @@ app.post("/api/withdrawals/reject", async (req, res) => {
 
     // 2. Find and update in Supabase
     try {
-      const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(cleanId);
       let wdDb: any = null;
 
-      if (isUuid) {
-        const { data } = await supabase.from("withdrawals").select("*").eq("id", cleanId).maybeSingle();
+      if (isUuid(cleanId)) {
+        const { data, error } = await supabase.from("withdrawals").select("*").eq("id", cleanId).maybeSingle();
+        logSupabaseError("Withdrawals Reject select by id", error);
         wdDb = data;
       }
       if (!wdDb) {
-        const { data } = await supabase.from("withdrawals").select("*").eq("reference_number", cleanId).maybeSingle();
+        const { data, error } = await supabase.from("withdrawals").select("*").eq("reference_number", cleanId).maybeSingle();
+        logSupabaseError("Withdrawals Reject select by ref", error);
         wdDb = data;
       }
       if (!wdDb) {
-        const { data } = await supabase.from("withdrawals").select("*").ilike("reference_number", `%${cleanId}%`).maybeSingle();
+        const { data, error } = await supabase.from("withdrawals").select("*").ilike("reference_number", `%${cleanId}%`).maybeSingle();
+        logSupabaseError("Withdrawals Reject select by ilike ref", error);
         wdDb = data;
       }
 
@@ -13114,35 +14150,41 @@ app.post("/api/withdrawals/reject", async (req, res) => {
           return res.status(400).json({ success: false, message: "تم رفض هذا الطلب مسبقاً!" });
         }
 
-        await supabase.from("withdrawals").update({
+        const { error: wdRejErr } = await supabase.from("withdrawals").update({
           status: "rejected",
           admin_notes: reasonText,
           processed_at: nowIso,
           updated_at: nowIso
         }).eq("id", wdDb.id);
+        logSupabaseError("Withdrawals Reject withdrawals.update", wdRejErr);
       }
     } catch (dbErr) {
       console.warn("Supabase withdrawal reject update notice:", dbErr);
     }
 
     // 3. Refund amount back to user's wallet
-    if (targetUserId && amountToRefund > 0) {
+    if (targetUserId && isUuid(targetUserId) && amountToRefund > 0) {
       try {
-        const { data: prof } = await supabase.from("profiles").select("wallet_balance").eq("id", targetUserId).maybeSingle();
-        const curBal = Number(prof?.wallet_balance) || 0;
-        const refundedBal = Math.round((curBal + amountToRefund) * 100) / 100;
+        const { data: prof, error: profErr } = await supabase.from("profiles").select("wallet_balance").eq("id", targetUserId).maybeSingle();
+        logSupabaseError("Withdrawals Reject profiles.select", profErr);
+        if (!profErr) {
+          const curBal = Number(prof?.wallet_balance) || 0;
+          const refundedBal = Math.round((curBal + amountToRefund) * 100) / 100;
 
-        await supabase.from("profiles").update({ wallet_balance: refundedBal }).eq("id", targetUserId);
+          const { error: profUpdErr } = await supabase.from("profiles").update({ wallet_balance: refundedBal }).eq("id", targetUserId);
+          logSupabaseError("Withdrawals Reject profiles.update", profUpdErr);
 
-        // Record refund transaction
-        await supabase.from("wallet_transactions").insert({
-          user_id: targetUserId,
-          transaction_type: "refund",
-          amount: amountToRefund,
-          balance_after: refundedBal,
-          description: `استرداد طلب سحب مرفوض: ${reasonText}`,
-          reference_id: `REF-${cleanId}`
-        });
+          // Record refund transaction
+          const { error: wtErr } = await supabase.from("wallet_transactions").insert({
+            user_id: targetUserId,
+            transaction_type: "refund",
+            amount: amountToRefund,
+            balance_after: refundedBal,
+            description: `استرداد طلب سحب مرفوض: ${reasonText}`,
+            reference_id: `REF-${cleanId}`
+          });
+          logSupabaseError("Withdrawals Reject wallet_transactions.insert", wtErr);
+        }
       } catch (e) {
         console.warn("Refund balance update notice:", e);
       }
@@ -13168,11 +14210,13 @@ app.post("/api/admin/wallet/adjust", async (req, res) => {
     }
 
     let targetProfile = null;
-    if (targetUserId) {
-      const { data } = await supabase.from("profiles").select("*").eq("id", targetUserId).maybeSingle();
+    if (targetUserId && isUuid(targetUserId)) {
+      const { data, error } = await supabase.from("profiles").select("*").eq("id", targetUserId).maybeSingle();
+      logSupabaseError("Admin Wallet Adjust profiles.select by id", error);
       targetProfile = data;
     } else if (targetEmail) {
-      const { data } = await supabase.from("profiles").select("*").eq("email", targetEmail.trim().toLowerCase()).maybeSingle();
+      const { data, error } = await supabase.from("profiles").select("*").eq("email", targetEmail.trim().toLowerCase()).maybeSingle();
+      logSupabaseError("Admin Wallet Adjust profiles.select by email", error);
       targetProfile = data;
     }
 
@@ -13184,9 +14228,13 @@ app.post("/api/admin/wallet/adjust", async (req, res) => {
     const delta = type === "credit" ? numAmount : -numAmount;
     const newBal = Math.max(0, cur + delta);
 
-    await supabase.from("profiles").update({ wallet_balance: newBal }).eq("id", targetProfile.id);
+    const { error: balErr } = await supabase.from("profiles").update({ wallet_balance: newBal }).eq("id", targetProfile.id);
+    if (balErr) {
+      logSupabaseError("Admin Wallet Adjust profiles.update", balErr);
+      return res.status(500).json({ success: false, message: "فشل تحديث رصيد المستخدم: " + balErr.message });
+    }
 
-    await supabase.from("wallet_transactions").insert({
+    const { error: wtErr } = await supabase.from("wallet_transactions").insert({
       user_id: targetProfile.id,
       transaction_type: type === "credit" ? "deposit" : "adjustment",
       amount: delta,
@@ -13194,6 +14242,7 @@ app.post("/api/admin/wallet/adjust", async (req, res) => {
       description: `تعديل رصيد يدوي بواسطة إدارة المنصة: ${reason}`,
       reference_id: `ADM-${Date.now()}`
     });
+    logSupabaseError("Admin Wallet Adjust wallet_transactions.insert", wtErr);
 
     res.json({
       success: true,
@@ -13248,36 +14297,41 @@ app.get("/api/admin/users-detailed", async (req, res) => {
     // 1. Fetch profiles from Supabase
     let profiles: any[] = [];
     try {
-      const { data } = await supabase.from("profiles").select("*").order("created_at", { ascending: false });
-      if (data) profiles = data;
+      const { data, error } = await supabase.from("profiles").select("*").order("created_at", { ascending: false });
+      logSupabaseError("Admin Users Detailed profiles.select", error);
+      if (!error && data) profiles = data;
     } catch (e) { }
 
     // 2. Fetch purchases from Supabase
     let purchases: any[] = [];
     try {
-      const { data } = await supabase.from("purchases").select("*").order("created_at", { ascending: false });
-      if (data) purchases = data;
+      const { data, error } = await supabase.from("purchases").select("*").order("created_at", { ascending: false });
+      logSupabaseError("Admin Users Detailed purchases.select", error);
+      if (!error && data) purchases = data;
     } catch (e) { }
 
     // 3. Fetch quiz attempts
     let quizzes: any[] = [];
     try {
-      const { data } = await supabase.from("quiz_attempts").select("*").order("completed_at", { ascending: false });
-      if (data) quizzes = data;
+      const { data, error } = await supabase.from("quiz_attempts").select("*").order("completed_at", { ascending: false });
+      logSupabaseError("Admin Users Detailed quiz_attempts.select", error);
+      if (!error && data) quizzes = data;
     } catch (e) { }
 
     // 4. Fetch wallet transactions
     let transactions: any[] = [];
     try {
-      const { data } = await supabase.from("wallet_transactions").select("*").order("created_at", { ascending: false });
-      if (data) transactions = data;
+      const { data, error } = await supabase.from("wallet_transactions").select("*").order("created_at", { ascending: false });
+      logSupabaseError("Admin Users Detailed wallet_transactions.select", error);
+      if (!error && data) transactions = data;
     } catch (e) { }
 
     // 5. Fetch vouchers
     let vouchers: any[] = [];
     try {
-      const { data } = await supabase.from("vouchers").select("*").order("created_at", { ascending: false });
-      if (data) vouchers = data;
+      const { data, error } = await supabase.from("vouchers").select("*").order("created_at", { ascending: false });
+      logSupabaseError("Admin Users Detailed vouchers.select", error);
+      if (!error && data) vouchers = data;
     } catch (e) { }
 
     const blockedUsersDb = loadBlockedUsersFile();
@@ -13292,7 +14346,12 @@ app.get("/api/admin/users-detailed", async (req, res) => {
       const userPurchases = purchases.filter(p => p.user_id === profile.id || p.user_email === profile.email);
       const userQuizzes = quizzes.filter(q => q.user_id === profile.id || q.user_email === profile.email);
       const userTransactions = transactions.filter(t => t.user_id === profile.id);
-      const userRedeemedVouchers = vouchers.filter(v => v.used_by_user_id === profile.id || v.used_by_user_email === profile.email);
+      const userRedeemedVouchers = vouchers.filter(v =>
+        v.used_by_user_id === profile.id ||
+        v.used_by === profile.email ||
+        v.used_by === profile.id ||
+        v.used_by_user_email === profile.email
+      );
 
       const purchasedBooks = userPurchases.map(p => {
         const matchingBook = ebooks.find(b => b.id === p.book_id);
@@ -13337,9 +14396,9 @@ app.get("/api/admin/users-detailed", async (req, res) => {
       // Last active timestamp
       const timestamps = [
         profile.created_at,
-        profile.updated_at,
+        profile.last_active_date || profile.last_study_date,
         userPurchases[0]?.created_at,
-        userQuizzes[0]?.created_at,
+        userQuizzes[0]?.completed_at,
         userTransactions[0]?.created_at
       ].filter(Boolean);
 
@@ -13363,7 +14422,7 @@ app.get("/api/admin/users-detailed", async (req, res) => {
           score: Number(q.score) || 0,
           totalQuestions: Number(q.total_questions) || 10,
           passed: q.score >= 50,
-          date: q.created_at
+          date: q.completed_at
         })),
         transactions: userTransactions.map(t => ({
           id: t.id,
@@ -13407,9 +14466,12 @@ app.post("/api/admin/users/:userId/toggle-block", async (req, res) => {
     saveBlockedUsersFile(blockedDb);
 
     // 2. Update in Supabase
-    try {
-      await supabase.from("profiles").update({ is_blocked: !!isBlocked }).eq("id", userId);
-    } catch (e) { }
+    if (isUuid(userId)) {
+      try {
+        const { error } = await supabase.from("profiles").update({ is_blocked: !!isBlocked }).eq("id", userId);
+        logSupabaseError("Admin Toggle Block User", error);
+      } catch (e) { }
+    }
 
     res.json({
       success: true,
@@ -13431,9 +14493,12 @@ app.post("/api/admin/users/:userId/change-role", async (req, res) => {
       return res.status(400).json({ success: false, message: "الرتبة المحددة غير صالحة." });
     }
 
-    try {
-      await supabase.from("profiles").update({ role }).eq("id", userId);
-    } catch (e) { }
+    if (isUuid(userId)) {
+      try {
+        const { error } = await supabase.from("profiles").update({ role }).eq("id", userId);
+        logSupabaseError("Admin Change User Role", error);
+      } catch (e) { }
+    }
 
     res.json({
       success: true,
@@ -13471,12 +14536,15 @@ app.post("/api/admin/books/:bookId/toggle-block", async (req, res) => {
     saveBlockedBooksFile(blockedBooksDb);
 
     // 3. Update Supabase
-    try {
-      await supabase.from("books").update({
-        is_blocked_by_admin: !!isBlocked,
-        is_published: isBlocked ? false : true
-      }).eq("id", bookId);
-    } catch (e) { }
+    if (isUuid(bookId)) {
+      try {
+        const { error } = await supabase.from("books").update({
+          is_blocked_by_admin: !!isBlocked,
+          is_published: isBlocked ? false : true
+        }).eq("id", bookId);
+        logSupabaseError("Admin Toggle Block Book", error);
+      } catch (e) { }
+    }
 
     res.json({
       success: true,
@@ -13601,12 +14669,15 @@ async function getUserAiQuotaInfo(userId?: string, userRole?: string) {
 
   // Fetch teacher's live wallet balance
   let walletBalance = 0;
-  try {
-    const { data: prof } = await supabase.from("profiles").select("wallet_balance, role").eq("id", userId).maybeSingle();
-    if (prof) {
-      walletBalance = Number(prof.wallet_balance) || 0;
-    }
-  } catch (e) { }
+  if (isUuid(userId)) {
+    try {
+      const { data: prof, error: profErr } = await supabase.from("profiles").select("wallet_balance, role").eq("id", userId).maybeSingle();
+      logSupabaseError("getUserAiQuotaInfo profiles.select", profErr);
+      if (!profErr && prof) {
+        walletBalance = Number(prof.wallet_balance) || 0;
+      }
+    } catch (e) { }
+  }
 
   const usageDb = loadTeacherAiUsageFile();
   const userUsage = usageDb[userId] || { usedCount: 0, history: [] };
@@ -13644,6 +14715,7 @@ app.get("/api/platform/settings", async (req, res) => {
     const local = loadPlatformSettingsFile();
     try {
       const { data: st, error } = await supabase.from("platform_settings").select("*").eq("id", "default_settings").maybeSingle();
+      logSupabaseError("GET /api/platform/settings", error);
       if (!error && st) {
         return res.json({
           success: true,
@@ -13802,7 +14874,9 @@ app.post("/api/platform/upload-logo", async (req, res) => {
           upsert: true
         });
 
-      if (!uploadErr) {
+      if (uploadErr) {
+        logSupabaseError("Upload Logo storage", uploadErr);
+      } else {
         const { data: urlData } = supabase.storage
           .from("book-covers")
           .getPublicUrl(`branding/${cleanFileName}`);
@@ -13928,7 +15002,7 @@ app.post("/api/support/tickets", async (req, res) => {
 
     // Also attempt saving to Supabase if table exists
     try {
-      await supabase.from("support_tickets").insert({
+      const { error: stInsErr } = await supabase.from("support_tickets").insert({
         id: newTicket.id,
         full_name: newTicket.full_name,
         email: newTicket.email,
@@ -13943,6 +15017,7 @@ app.post("/api/support/tickets", async (req, res) => {
         status: newTicket.status,
         created_at: newTicket.created_at
       });
+      logSupabaseError("Support Ticket Insert", stInsErr);
     } catch (dbErr) {
       console.warn("Supabase support ticket insert notice:", dbErr);
     }
@@ -13970,6 +15045,7 @@ app.get("/api/admin/support/tickets", async (req, res) => {
         .select("*")
         .order("created_at", { ascending: false });
 
+      logSupabaseError("Support Tickets List", error);
       if (!error && data && data.length > 0) {
         const map = new Map<string, SupportTicket>();
         tickets.forEach(t => map.set(t.id, t));
@@ -14029,12 +15105,13 @@ app.post("/api/admin/support/tickets/:id/status", async (req, res) => {
     saveSupportTicketsFile(tickets);
 
     try {
-      await supabase.from("support_tickets").update({
+      const { error: stStatusErr } = await supabase.from("support_tickets").update({
         status: ticket.status,
         admin_notes: ticket.admin_notes || null,
         admin_reply: ticket.admin_reply || null,
         resolved_at: ticket.resolved_at || null
       }).eq("id", id);
+      logSupabaseError("Support Ticket Status Update", stStatusErr);
     } catch (e) { }
 
     res.json({
@@ -14075,11 +15152,12 @@ app.post("/api/admin/support/tickets/:id/reply", async (req, res) => {
     saveSupportTicketsFile(tickets);
 
     try {
-      await supabase.from("support_tickets").update({
+      const { error: stReplyErr } = await supabase.from("support_tickets").update({
         admin_reply: ticket.admin_reply,
         status: ticket.status,
         resolved_at: ticket.resolved_at || null
       }).eq("id", id);
+      logSupabaseError("Support Ticket Reply Update", stReplyErr);
     } catch (e) { }
 
     res.json({

@@ -455,5 +455,232 @@
     "used_by": "student@example.com",
     "used_at": "2026-11-24T01:13:55.075Z",
     "created_at": "2026-11-24T01:13:55.075Z"
+  },
+  {
+    "code": "SMP-STEM-1795503267074",
+    "book_id": "book-physics-101",
+    "voucher_type": "book_access",
+    "is_used": true,
+    "used_by": "student@example.com",
+    "used_at": "2026-11-24T06:54:27.303Z",
+    "created_at": "2026-11-24T06:54:27.303Z"
+  },
+  {
+    "code": "SMP-STEM-1795510251493",
+    "book_id": "book-physics-101",
+    "voucher_type": "book_access",
+    "is_used": true,
+    "used_by": "student@example.com",
+    "used_at": "2026-11-24T08:50:53.371Z",
+    "created_at": "2026-11-24T08:50:53.371Z"
+  },
+  {
+    "code": "SMP-STEM-1795512005846",
+    "book_id": "book-physics-101",
+    "voucher_type": "book_access",
+    "is_used": true,
+    "used_by": "student@example.com",
+    "used_at": "2026-11-24T09:20:07.535Z",
+    "created_at": "2026-11-24T09:20:07.535Z"
+  },
+  {
+    "code": "SMP-STEM-1795512546009",
+    "book_id": "book-physics-101",
+    "voucher_type": "book_access",
+    "is_used": true,
+    "used_by": "student@example.com",
+    "used_at": "2026-11-24T09:29:08.402Z",
+    "created_at": "2026-11-24T09:29:08.402Z"
+  },
+  {
+    "code": "SMP-STEM-1795515932044",
+    "book_id": "book-physics-101",
+    "voucher_type": "book_access",
+    "is_used": true,
+    "used_by": "student@example.com",
+    "used_at": "2026-11-24T10:25:35.890Z",
+    "created_at": "2026-11-24T10:25:35.890Z"
+  },
+  {
+    "code": "SMP-STEM-1795517107362",
+    "book_id": "book-physics-101",
+    "voucher_type": "book_access",
+    "is_used": true,
+    "used_by": "student@example.com",
+    "used_at": "2026-11-24T10:45:09.659Z",
+    "created_at": "2026-11-24T10:45:09.659Z"
+  },
+  {
+    "code": "SMP-STEM-1795517199407",
+    "book_id": "book-physics-101",
+    "voucher_type": "book_access",
+    "is_used": true,
+    "used_by": "student@example.com",
+    "used_at": "2026-11-24T10:46:41.541Z",
+    "created_at": "2026-11-24T10:46:41.541Z"
+  },
+  {
+    "code": "SMP-STEM-1795518057139",
+    "book_id": "book-physics-101",
+    "voucher_type": "book_access",
+    "is_used": true,
+    "used_by": "student@example.com",
+    "used_at": "2026-11-24T11:00:58.609Z",
+    "created_at": "2026-11-24T11:00:58.609Z"
+  },
+  {
+    "code": "SMP-STEM-1795518290446",
+    "book_id": "book-physics-101",
+    "voucher_type": "book_access",
+    "is_used": true,
+    "used_by": "student@example.com",
+    "used_at": "2026-11-24T11:04:54.929Z",
+    "created_at": "2026-11-24T11:04:54.929Z"
+  },
+  {
+    "code": "SMP-STEM-1795518459176",
+    "book_id": "book-physics-101",
+    "voucher_type": "book_access",
+    "is_used": true,
+    "used_by": "student@example.com",
+    "used_at": "2026-11-24T11:07:43.902Z",
+    "created_at": "2026-11-24T11:07:43.902Z"
+  },
+  {
+    "code": "SMP-STEM-1795521921812",
+    "book_id": "book-physics-101",
+    "voucher_type": "book_access",
+    "is_used": true,
+    "used_by": "student@example.com",
+    "used_at": "2026-11-24T12:05:24.608Z",
+    "created_at": "2026-11-24T12:05:24.608Z"
+  },
+  {
+    "code": "SMP-STEM-1795521970337",
+    "book_id": "book-physics-101",
+    "voucher_type": "book_access",
+    "is_used": true,
+    "used_by": "student@example.com",
+    "used_at": "2026-11-24T12:06:12.794Z",
+    "created_at": "2026-11-24T12:06:12.794Z"
+  },
+  {
+    "code": "SMP-STEM-1795522499789",
+    "book_id": "book-physics-101",
+    "voucher_type": "book_access",
+    "is_used": true,
+    "used_by": "student@example.com",
+    "used_at": "2026-11-24T12:15:01.858Z",
+    "created_at": "2026-11-24T12:15:01.858Z"
+  },
+  {
+    "code": "SMP-STEM-1795522527714",
+    "book_id": "book-physics-101",
+    "voucher_type": "book_access",
+    "is_used": true,
+    "used_by": "student@example.com",
+    "used_at": "2026-11-24T12:15:32.410Z",
+    "created_at": "2026-11-24T12:15:32.410Z"
+  },
+  {
+    "code": "SMP-STEM-1795522680924",
+    "book_id": "book-physics-101",
+    "voucher_type": "book_access",
+    "is_used": true,
+    "used_by": "student@example.com",
+    "used_at": "2026-11-24T12:18:08.622Z",
+    "created_at": "2026-11-24T12:18:08.622Z"
+  },
+  {
+    "code": "SMP-STEM-1795522874179",
+    "book_id": "book-physics-101",
+    "voucher_type": "book_access",
+    "is_used": true,
+    "used_by": "student@example.com",
+    "used_at": "2026-11-24T12:21:16.637Z",
+    "created_at": "2026-11-24T12:21:16.637Z"
+  },
+  {
+    "code": "SMP-STEM-1795522915304",
+    "book_id": "book-physics-101",
+    "voucher_type": "book_access",
+    "is_used": true,
+    "used_by": "student@example.com",
+    "used_at": "2026-11-24T12:21:57.414Z",
+    "created_at": "2026-11-24T12:21:57.414Z"
+  },
+  {
+    "code": "SMP-STEM-1795524348129",
+    "book_id": "book-physics-101",
+    "voucher_type": "book_access",
+    "is_used": true,
+    "used_by": "student@example.com",
+    "used_at": "2026-11-24T12:45:51.474Z",
+    "created_at": "2026-11-24T12:45:51.474Z"
+  },
+  {
+    "code": "SMP-STEM-1795524971817",
+    "book_id": "book-physics-101",
+    "voucher_type": "book_access",
+    "is_used": true,
+    "used_by": "student@example.com",
+    "used_at": "2026-11-24T12:56:15.117Z",
+    "created_at": "2026-11-24T12:56:15.117Z"
+  },
+  {
+    "code": "SMP-STEM-1795525950794",
+    "book_id": "book-physics-101",
+    "voucher_type": "book_access",
+    "is_used": true,
+    "used_by": "student@example.com",
+    "used_at": "2026-11-24T13:12:32.713Z",
+    "created_at": "2026-11-24T13:12:32.713Z"
+  },
+  {
+    "code": "SMP-STEM-1795526322351",
+    "book_id": "book-physics-101",
+    "voucher_type": "book_access",
+    "is_used": true,
+    "used_by": "student@example.com",
+    "used_at": "2026-11-24T13:18:44.133Z",
+    "created_at": "2026-11-24T13:18:44.133Z"
+  },
+  {
+    "code": "SMP-STEM-1795526558158",
+    "book_id": "book-physics-101",
+    "voucher_type": "book_access",
+    "is_used": true,
+    "used_by": "student@example.com",
+    "used_at": "2026-11-24T13:22:41.762Z",
+    "created_at": "2026-11-24T13:22:41.762Z"
+  },
+  {
+    "code": "SMP-STEM-1795527867359",
+    "book_id": "book-physics-101",
+    "voucher_type": "book_access",
+    "is_used": true,
+    "used_by": "student@example.com",
+    "used_at": "2026-11-24T13:44:31.415Z",
+    "created_at": "2026-11-24T13:44:31.415Z"
+  },
+  {
+    "code": "SMP-STEM-1796285159180",
+    "book_id": "book-physics-101",
+    "voucher_type": "book_access",
+    "is_used": true,
+    "used_by": "student@example.com",
+    "used_at": "2026-12-03T08:05:59.355Z",
+    "created_at": "2026-12-03T08:05:59.355Z"
+  },
+  {
+    "code": "SMP-STEM-1796303816898",
+    "book_id": null,
+    "voucher_type": "book_access",
+    "is_used": true,
+    "used_by": "student@example.com",
+    "used_by_user_id": null,
+    "current_uses": 1,
+    "used_at": "2026-12-03T13:16:57.691Z",
+    "created_at": "2026-12-03T13:16:57.691Z"
   }
 ]

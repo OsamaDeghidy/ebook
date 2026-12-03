@@ -104,13 +104,16 @@ export const AdminInstructorHub: React.FC<AdminInstructorHubProps> = ({
   const reloadWalletAndData = async () => {
     setIsLoadingDb(true);
     try {
-      const { data: purchases } = await supabase.from('purchases').select('*');
+      const { data: purchases, error: pErr } = await supabase.from('purchases').select('*');
+      if (pErr) console.warn('Purchases fetch notice:', pErr.message);
       if (purchases) setDbPurchases(purchases);
 
-      const { data: quizzes } = await supabase.from('quiz_attempts').select('*');
+      const { data: quizzes, error: qErr } = await supabase.from('quiz_attempts').select('*');
+      if (qErr) console.warn('Quiz attempts fetch notice:', qErr.message);
       if (quizzes) setDbQuizAttempts(quizzes);
 
-      const { data: profiles } = await supabase.from('profiles').select('*');
+      const { data: profiles, error: prErr } = await supabase.from('profiles').select('*');
+      if (prErr) console.warn('Profiles fetch notice:', prErr.message);
       if (profiles) setDbProfiles(profiles);
 
       // Load Wallet
@@ -138,10 +141,11 @@ export const AdminInstructorHub: React.FC<AdminInstructorHubProps> = ({
     try {
       setIsLoadingCockpit(true);
       const instructorId = currentUser?.id || 'inst-1';
+      const roleParam = encodeURIComponent(isAdmin ? 'admin' : userRole);
       const [resCockpit, resTickets, resWallet] = await Promise.all([
-        fetch(`/api/instructor/analytics?instructorId=${encodeURIComponent(instructorId)}`),
-        fetch(`/api/helpdesk/tickets?instructorId=${encodeURIComponent(instructorId)}`),
-        fetch(`/api/instructor/wallet?instructorId=${encodeURIComponent(instructorId)}`)
+        fetch(`/api/instructor/analytics?instructorId=${encodeURIComponent(instructorId)}&role=${roleParam}`),
+        fetch(`/api/helpdesk/tickets?instructorId=${encodeURIComponent(instructorId)}&role=${roleParam}`),
+        fetch(`/api/instructor/wallet?instructorId=${encodeURIComponent(instructorId)}&role=${roleParam}`)
       ]);
 
       if (resCockpit.ok) {
@@ -293,12 +297,14 @@ export const AdminInstructorHub: React.FC<AdminInstructorHubProps> = ({
           const data = await res.json();
           if (data.vouchers) setGeneratedVouchers(data.vouchers);
         } else {
-          const { data } = await supabase.from('vouchers').select('*');
+          const { data, error: vErr } = await supabase.from('vouchers').select('*');
+          if (vErr) console.warn('Vouchers fallback select notice:', vErr.message);
           if (data) setGeneratedVouchers(data);
         }
       } catch (e) {
         try {
-          const { data } = await supabase.from('vouchers').select('*');
+          const { data, error: vErr2 } = await supabase.from('vouchers').select('*');
+          if (vErr2) console.warn('Vouchers catch select notice:', vErr2.message);
           if (data) setGeneratedVouchers(data);
         } catch (dbE) {}
       }

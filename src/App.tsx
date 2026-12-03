@@ -103,7 +103,7 @@ function AppContent() {
             book_id: book.id,
             access_type: 'lifetime',
             granted_at: new Date().toISOString()
-          });
+          }, { onConflict: 'user_id,book_id' });
           if (upErr) {
             console.warn("Purchase database sync notice:", upErr.message);
           }
@@ -123,7 +123,9 @@ function AppContent() {
         .select('book_id')
         .eq('user_id', userId);
 
-      if (!error && data && data.length > 0) {
+      if (error) {
+        console.warn("User purchases fetch notice:", error.message);
+      } else if (data && data.length > 0) {
         const ids = data.map((item: any) => item.book_id).filter(Boolean);
         setPurchasedBookIds(prev => {
           const combined = Array.from(new Set([...prev, ...ids]));
@@ -214,11 +216,15 @@ function AppContent() {
   const fetchUserProfile = async (userId: string, authUser?: any) => {
     try {
       // 1. Check Supabase profiles table by ID
-      const { data: profile } = await supabase
+      const { data: profile, error: profByIdErr } = await supabase
         .from('profiles')
         .select('*')
         .eq('id', userId)
         .maybeSingle();
+
+      if (profByIdErr) {
+        console.warn('Profile fetch by ID notice:', profByIdErr.message);
+      }
 
       if (profile && profile.role) {
         const role = profile.role as UserRole;
@@ -231,11 +237,15 @@ function AppContent() {
 
       // 2. Check Supabase profiles table by Email
       if (authUser?.email) {
-        const { data: profileByEmail } = await supabase
+        const { data: profileByEmail, error: profByEmailErr } = await supabase
           .from('profiles')
           .select('*')
           .eq('email', authUser.email)
           .maybeSingle();
+
+        if (profByEmailErr) {
+          console.warn('Profile fetch by email notice:', profByEmailErr.message);
+        }
 
         if (profileByEmail && profileByEmail.role) {
           const role = profileByEmail.role as UserRole;
@@ -256,12 +266,15 @@ function AppContent() {
 
       // Auto-upsert profile to Supabase so it's permanently saved in DB
       try {
-        await supabase.from('profiles').upsert({
+        const { error: profUpsertErr } = await supabase.from('profiles').upsert({
           id: userId,
           email: authUser?.email || '',
           full_name: authUser?.user_metadata?.full_name || authUser?.email?.split('@')[0] || '',
           role: metaRole
         });
+        if (profUpsertErr) {
+          console.warn('Profile auto-create DB notice:', profUpsertErr.message);
+        }
       } catch (e) {
         console.warn('Profile auto-create notice:', e);
       }
@@ -279,6 +292,10 @@ function AppContent() {
         .from('books')
         .select('id, title, description, author_name, category, subcategory, education_level, academic_system, grade_level, semester, academic_year, price, is_external, external_url, preview_video_url, is_published, thumbnail_url, rating, reviews_count, created_at, tags, source_file_url, blueprint')
         .order('created_at', { ascending: false });
+
+      if (error) {
+        console.warn('Catalog Supabase fetch notice:', error.message);
+      }
       
       if (!error && data) {
         const formatted: MarketplaceBook[] = data.map((b: any) => {
@@ -359,7 +376,11 @@ function AppContent() {
     const newPublished = !target.is_published;
     setEbooks(prev => prev.map(b => b.id === bookId ? { ...b, is_published: newPublished } : b));
     try {
-      await supabase.from('books').update({ is_published: newPublished }).eq('id', bookId);
+      const { error } = await supabase.from('books').update({ is_published: newPublished }).eq('id', bookId);
+      if (error) {
+        console.warn("Publish toggle DB notice:", error.message);
+        setEbooks(prev => prev.map(b => b.id === bookId ? { ...b, is_published: target.is_published } : b));
+      }
     } catch (e) {
       console.warn("Publish toggle error:", e);
     }
@@ -370,14 +391,16 @@ function AppContent() {
     
     // 1. Delete associated reels from Supabase
     try {
-      await supabase.from('reels').delete().eq('book_id', bookId);
+      const { error: reelsErr } = await supabase.from('reels').delete().eq('book_id', bookId);
+      if (reelsErr) console.warn("Supabase reels delete notice:", reelsErr.message);
     } catch (e) {
       console.warn("Supabase reels delete error:", e);
     }
 
     // 2. Delete book from Supabase
     try {
-      await supabase.from('books').delete().eq('id', bookId);
+      const { error: bookErr } = await supabase.from('books').delete().eq('id', bookId);
+      if (bookErr) console.warn("Supabase delete notice:", bookErr.message);
     } catch (e) {
       console.warn("Supabase delete error:", e);
     }
@@ -487,7 +510,10 @@ function AppContent() {
 
       if (err1) {
         console.warn("Retrying external book upsert with standard schema:", err1);
-        await supabase.from('books').upsert(basePayload);
+        const { error: err2 } = await supabase.from('books').upsert(basePayload);
+        if (err2) {
+          console.error("Supabase external book fallback upsert error:", err2.message);
+        }
       }
     } catch (e) {
       console.warn("Supabase external book insert error:", e);

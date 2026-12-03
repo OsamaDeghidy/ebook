@@ -27,6 +27,8 @@ export const InstructorDashboard: React.FC<InstructorDashboardProps> = ({
   // Voucher Generator State
   const [voucherCount, setVoucherCount] = useState(25);
   const [generatedVouchers, setGeneratedVouchers] = useState<string[]>([]);
+  const [isGeneratingVouchers, setIsGeneratingVouchers] = useState(false);
+  const [voucherError, setVoucherError] = useState<string | null>(null);
   const [copiedAll, setCopiedAll] = useState(false);
 
   // Student Roster State
@@ -77,15 +79,34 @@ export const InstructorDashboard: React.FC<InstructorDashboardProps> = ({
     window.print();
   };
 
-  // Handle generating batch of center voucher codes
-  const handleGenerateVouchers = () => {
-    const list: string[] = [];
-    for (let i = 0; i < voucherCount; i++) {
-      const randStr = Math.random().toString(36).substring(2, 6).toUpperCase();
-      const randNum = Math.floor(1000 + Math.random() * 9000);
-      list.push(`SMP-${randStr}-${randNum}`);
+  // Handle generating batch of center voucher codes via backend API
+  const handleGenerateVouchers = async () => {
+    setIsGeneratingVouchers(true);
+    setVoucherError(null);
+    try {
+      const res = await fetch('/api/vouchers/generate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          count: voucherCount,
+          bookId: selectedBookId || null,
+          voucherType: 'book_access',
+          pricePrinted: 150
+        })
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        setVoucherError(data.message || data.error || 'تعذر توليد الكروت من الخادم.');
+        return;
+      }
+      const codes = Array.isArray(data.vouchers) ? data.vouchers.map((v: any) => v.code).filter(Boolean) : [];
+      setGeneratedVouchers(codes);
+    } catch (err: any) {
+      console.warn('Voucher generation request failed:', err);
+      setVoucherError('تعذر الاتصال بالخادم لتوليد الكروت.');
+    } finally {
+      setIsGeneratingVouchers(false);
     }
-    setGeneratedVouchers(list);
   };
 
   const handleCopyVouchers = () => {
@@ -444,10 +465,11 @@ export const InstructorDashboard: React.FC<InstructorDashboardProps> = ({
 
               <button
                 onClick={handleGenerateVouchers}
-                className="mt-5 px-6 py-2.5 bg-rose-600 hover:bg-rose-500 text-white font-black text-xs rounded-xl shadow-md transition active:scale-95 cursor-pointer flex items-center gap-2"
+                disabled={isGeneratingVouchers}
+                className="mt-5 px-6 py-2.5 bg-rose-600 hover:bg-rose-500 text-white font-black text-xs rounded-xl shadow-md transition active:scale-95 cursor-pointer flex items-center gap-2 disabled:opacity-60"
               >
                 <Ticket className="w-4 h-4" />
-                <span>إصدار وتوليد الأكواد الآن</span>
+                <span>{isGeneratingVouchers ? 'جاري الإصدار...' : 'إصدار وتوليد الأكواد الآن'}</span>
               </button>
 
               {generatedVouchers.length > 0 && (
@@ -460,6 +482,12 @@ export const InstructorDashboard: React.FC<InstructorDashboardProps> = ({
                 </button>
               )}
             </div>
+
+            {voucherError && (
+              <div className="p-3 bg-rose-50 border border-rose-200 text-rose-700 rounded-xl text-xs font-bold">
+                {voucherError}
+              </div>
+            )}
           </div>
 
           {/* GENERATED CODES GRID */}

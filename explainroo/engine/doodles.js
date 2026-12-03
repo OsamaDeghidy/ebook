@@ -16,8 +16,7 @@ export const DOODLES = {
       { d: 'M 36 14 L 64 14 M 40 14 L 40 38 L 22 82 Q 20 88 28 88 L 72 88 Q 80 88 78 82 L 60 38 L 60 14', color: 'ink' },
       { d: 'M 28 66 Q 50 60 72 66 L 76 82 Q 77 86 71 86 L 29 86 Q 23 86 24 82 Z', fill: 'teal', color: 'teal' },
       { d: 'M 45 50 m -3 0 a 3 3 0 1 0 6 0 a 3 3 0 1 0 -6 0', color: 'orange' },
-      { d: 'M 56 42 m -2.5 0 a 2.5 2.5 0 1 0 5 0 a 2.5 2.5 0 1 0 -5 0', color: 'orange' },
-      { d: 'M 49 28 m -2 0 a 2 2 0 1 0 4 0 a 2 2 0 1 0 -4 0', color: 'orange' }
+      { d: 'M 56 42 m -2.5 0 a 2.5 2.5 0 1 0 5 0 a 2.5 2.5 0 1 0 -5 0', color: 'orange' }
     ]
   },
   balance_scale: {
@@ -52,10 +51,8 @@ export const DOODLES = {
     paths: [
       { d: 'M 28 28 L 72 28 L 72 72 L 28 72 Z', fill: 'teal', color: 'ink' },
       { d: 'M 40 40 L 60 40 L 60 60 L 40 60 Z', color: 'orange' },
-      { d: 'M 38 14 L 38 28 M 50 14 L 50 28 M 62 14 L 62 28', color: 'ink' },
-      { d: 'M 38 72 L 38 86 M 50 72 L 50 86 M 62 72 L 62 86', color: 'ink' },
-      { d: 'M 14 38 L 28 38 M 14 50 L 28 50 M 14 62 L 28 62', color: 'ink' },
-      { d: 'M 72 38 L 86 38 M 72 50 L 86 50 M 72 62 L 86 62', color: 'ink' }
+      { d: 'M 38 14 L 38 28 M 50 14 L 50 28 M 62 14 L 62 28 M 38 72 L 38 86 M 50 72 L 50 86 M 62 72 L 62 86', color: 'ink' },
+      { d: 'M 14 38 L 28 38 M 14 50 L 28 50 M 14 62 L 28 62 M 72 38 L 86 38 M 72 50 L 86 50 M 72 62 L 86 62', color: 'ink' }
     ]
   },
   dna_helix: {
@@ -139,10 +136,131 @@ export const DOODLES = {
       { d: 'M 22 66 L 34 66 L 34 78', color: 'orange' },
       { d: 'M 36 52 Q 48 56 50 78', color: 'teal' }
     ]
+  },
+  microscope: {
+    label: 'مجهر وفحص',
+    paths: [
+      { d: 'M 36 20 L 52 14 L 62 42 L 46 48 Z', fill: 'teal', color: 'ink' },
+      { d: 'M 54 38 C 72 44 74 68 58 78 L 26 78 L 76 78', color: 'ink' },
+      { d: 'M 30 62 L 56 62', color: 'orange' }
+    ]
+  },
+  magnifying_glass: {
+    label: 'تحليل وبحث',
+    paths: [
+      { d: 'M 42 42 m -22 0 a 22 22 0 1 0 44 0 a 22 22 0 1 0 -44 0', color: 'teal' },
+      { d: 'M 58 58 L 84 84', color: 'orange' },
+      { d: 'M 34 36 Q 40 28 50 30', color: 'ink' }
+    ]
+  },
+  thermometer: {
+    label: 'حرارة وطاقة',
+    paths: [
+      { d: 'M 44 16 L 56 16 L 56 64 A 14 14 0 1 1 44 64 Z', color: 'ink' },
+      { d: 'M 50 74 m -7 0 a 7 7 0 1 0 14 0 a 7 7 0 1 0 -14 0', fill: 'orange', color: 'orange' },
+      { d: 'M 50 36 L 50 70', color: 'orange' }
+    ]
+  },
+  water_drop: {
+    label: 'الماء والسوائل',
+    paths: [
+      { d: 'M 50 14 C 66 38 76 52 76 66 A 26 26 0 1 1 24 66 C 24 52 34 38 50 14 Z', fill: 'teal', color: 'ink' },
+      { d: 'M 38 62 Q 40 72 48 76', color: 'ink' }
+    ]
+  },
+  leaf_plant: {
+    label: 'بيئة ونبات',
+    paths: [
+      { d: 'M 22 78 C 22 40 50 20 82 20 C 82 54 62 78 22 78 Z', fill: 'teal', color: 'ink' },
+      { d: 'M 18 82 L 68 32', color: 'ink' }
+    ]
+  },
+  solar_panel: {
+    label: 'طاقة متجددة',
+    paths: [
+      { d: 'M 22 36 L 78 36 L 88 74 L 12 74 Z', fill: 'teal', color: 'ink' },
+      { d: 'M 50 36 L 50 74 M 18 55 L 82 55', color: 'ink' },
+      { d: 'M 24 18 m -8 0 a 8 8 0 1 0 16 0 a 8 8 0 1 0 -16 0', fill: 'yellow', color: 'orange' }
+    ]
+  },
+  battery_power: {
+    label: 'طاقة وشحن',
+    paths: [
+      { d: 'M 20 32 L 76 32 L 76 68 L 20 68 Z', color: 'ink' },
+      { d: 'M 76 42 L 84 42 L 84 58 L 76 58 Z', fill: 'ink', color: 'ink' },
+      { d: 'M 48 38 L 40 50 L 50 50 L 44 62', color: 'orange' }
+    ]
+  },
+  cloud_data: {
+    label: 'سحابة وشبكة',
+    paths: [
+      { d: 'M 28 68 L 74 68 A 14 14 0 0 0 74 42 A 20 20 0 0 0 36 36 A 14 14 0 0 0 28 68 Z', fill: 'teal', color: 'ink' },
+      { d: 'M 50 68 L 50 86 M 34 86 L 66 86', color: 'orange' }
+    ]
+  },
+  robot_bot: {
+    label: 'روبوت وذكاء اصطناعي',
+    paths: [
+      { d: 'M 26 30 L 74 30 L 74 74 L 26 74 Z', fill: 'teal', color: 'ink' },
+      { d: 'M 50 16 L 50 30 M 50 12 m -4 0 a 4 4 0 1 0 8 0 a 4 4 0 1 0 -8 0', color: 'orange' },
+      { d: 'M 38 46 m -4 0 a 4 4 0 1 0 8 0 a 4 4 0 1 0 -8 0 M 62 46 m -4 0 a 4 4 0 1 0 8 0 a 4 4 0 1 0 -8 0', color: 'ink' },
+      { d: 'M 38 62 L 62 62', color: 'ink' }
+    ]
+  },
+  car_sensor: {
+    label: 'مركبة ومستشعرات',
+    paths: [
+      { d: 'M 16 58 L 24 38 L 72 38 L 84 58 L 84 72 L 16 72 Z', fill: 'teal', color: 'ink' },
+      { d: 'M 30 74 m -7 0 a 7 7 0 1 0 14 0 a 7 7 0 1 0 -14 0 M 70 74 m -7 0 a 7 7 0 1 0 14 0 a 7 7 0 1 0 -14 0', fill: 'orange', color: 'ink' },
+      { d: 'M 50 24 A 14 14 0 0 1 64 24 M 44 18 A 22 22 0 0 1 70 18', color: 'orange' }
+    ]
+  },
+  brain_ai: {
+    label: 'تفكير وذكاء',
+    paths: [
+      { d: 'M 50 22 C 30 22 20 36 22 54 C 24 68 34 76 50 76 C 66 76 76 68 78 54 C 80 36 70 22 50 22 Z', fill: 'purple', color: 'ink' },
+      { d: 'M 50 24 L 50 74 M 34 42 Q 42 50 34 58 M 66 42 Q 58 50 66 58', color: 'ink' }
+    ]
+  },
+  shield_lock: {
+    label: 'حماية وأمان',
+    paths: [
+      { d: 'M 50 14 L 80 26 L 80 52 C 80 70 66 82 50 88 C 34 82 20 70 20 52 L 20 26 Z', fill: 'teal', color: 'ink' },
+      { d: 'M 38 52 L 46 60 L 64 42', color: 'orange' }
+    ]
+  },
+  flask_lab: {
+    label: 'معمل وتجربة',
+    paths: [
+      { d: 'M 40 16 L 60 16 M 44 16 L 44 46 L 26 80 L 74 80 L 56 46 L 56 16', color: 'ink' },
+      { d: 'M 32 66 L 68 66 L 72 78 L 28 78 Z', fill: 'purple', color: 'purple' }
+    ]
+  },
+  pendulum: {
+    label: 'حركة وتذبذب',
+    paths: [
+      { d: 'M 22 18 L 78 18', color: 'ink' },
+      { d: 'M 50 18 L 68 68', color: 'ink' },
+      { d: 'M 70 72 m -10 0 a 10 10 0 1 0 20 0 a 10 10 0 1 0 -20 0', fill: 'orange', color: 'ink' },
+      { d: 'M 32 68 Q 50 82 68 68', color: 'teal' }
+    ]
+  },
+  wave_signal: {
+    label: 'موجات وإشارات',
+    paths: [
+      { d: 'M 10 50 Q 25 20 40 50 T 70 50 T 90 50', color: 'teal' },
+      { d: 'M 10 50 L 90 50', color: 'ink' }
+    ]
+  },
+  checklist_board: {
+    label: 'خطوات وقائمة',
+    paths: [
+      { d: 'M 24 18 L 76 18 L 76 84 L 24 84 Z', color: 'ink' },
+      { d: 'M 34 38 L 40 44 L 50 32 M 56 38 L 68 38 M 34 58 L 40 64 L 50 52 M 56 58 L 68 58', color: 'teal' }
+    ]
   }
 };
 
-// Parametric Stickman Rig (0..100 coordinate space) with named educational poses
 export const STICKMAN_POSES = {
   idle: {
     head: [50, 22, 11],
@@ -203,5 +321,101 @@ export const STICKMAN_POSES = {
     arms: 'M 50 40 L 28 24 L 22 14 M 50 40 L 72 24 L 78 14',
     legs: 'M 50 62 L 34 88 M 50 62 L 66 88',
     extra: [{ d: 'M 20 8 L 24 12 M 80 8 L 76 12 M 50 4 L 50 9', color: 'teal' }]
+  },
+  walk: {
+    head: [54, 21, 11],
+    eyes: 'M 51 19 L 51 21 M 58 19 L 58 21',
+    mouth: 'M 51 26 Q 55 29 59 26',
+    spine: 'M 52 32 L 48 62',
+    arms: 'M 51 40 L 36 52 L 28 46 M 51 40 L 66 50 L 74 42',
+    legs: 'M 48 62 L 34 86 M 48 62 L 64 86'
+  },
+  write_board: {
+    head: [46, 22, 11],
+    eyes: 'M 48 20 L 48 22 M 54 20 L 54 22',
+    mouth: 'M 46 27 Q 50 29 53 27',
+    spine: 'M 46 33 L 46 62',
+    arms: 'M 46 40 L 66 36 L 80 28 M 46 40 L 34 54 L 38 64',
+    legs: 'M 46 62 L 36 88 M 46 62 L 56 88'
+  },
+  present: {
+    head: [50, 22, 11],
+    eyes: 'M 46 20 L 46 22 M 54 20 L 54 22',
+    mouth: 'M 46 27 Q 50 31 54 27',
+    spine: 'M 50 33 L 50 62',
+    arms: 'M 50 40 L 28 40 L 20 30 M 50 40 L 72 40 L 80 30',
+    legs: 'M 50 62 L 40 88 M 50 62 L 60 88'
+  },
+  question: {
+    head: [50, 22, 11],
+    eyes: 'M 46 19 L 46 22 M 54 19 L 54 22',
+    mouth: 'M 48 28 m -2 0 a 2 2 0 1 0 4 0 a 2 2 0 1 0 -4 0',
+    spine: 'M 50 33 L 50 62',
+    arms: 'M 50 40 L 32 34 L 26 22 M 50 40 L 66 52 L 60 62',
+    legs: 'M 50 62 L 40 88 M 50 62 L 60 88',
+    extra: [{ d: 'M 20 12 Q 26 8 26 14 Q 26 17 22 19 L 22 21', color: 'orange' }]
+  },
+  shocked: {
+    head: [50, 20, 11],
+    eyes: 'M 46 18 m -1.5 0 a 1.5 1.5 0 1 0 3 0 a 1.5 1.5 0 1 0 -3 0 M 54 18 m -1.5 0 a 1.5 1.5 0 1 0 3 0 a 1.5 1.5 0 1 0 -3 0',
+    mouth: 'M 50 26 m -3 0 a 3 3 0 1 0 6 0 a 3 3 0 1 0 -6 0',
+    spine: 'M 50 31 L 50 61',
+    arms: 'M 50 38 L 32 32 L 36 18 M 50 38 L 68 32 L 64 18',
+    legs: 'M 50 61 L 36 88 M 50 61 L 64 88'
+  },
+  read_book: {
+    head: [50, 24, 11],
+    eyes: 'M 46 23 L 48 25 M 52 25 L 54 23',
+    mouth: 'M 47 29 L 53 29',
+    spine: 'M 50 35 L 50 64',
+    arms: 'M 50 42 L 38 52 L 48 54 M 50 42 L 62 52 L 52 54',
+    legs: 'M 50 64 L 40 88 M 50 64 L 60 88',
+    extra: [{ d: 'M 38 48 L 50 52 L 62 48 L 62 58 L 50 60 L 38 58 Z', color: 'teal' }]
+  },
+  wave: {
+    head: [50, 22, 11],
+    eyes: 'M 46 20 Q 47 18 48 20 M 52 20 Q 53 18 54 20',
+    mouth: 'M 46 27 Q 50 31 54 27',
+    spine: 'M 50 33 L 50 62',
+    arms: 'M 50 40 L 28 28 L 22 14 M 50 40 L 66 54 L 68 64',
+    legs: 'M 50 62 L 40 88 M 50 62 L 60 88'
+  },
+  compare: {
+    head: [50, 22, 11],
+    eyes: 'M 46 20 L 46 22 M 54 20 L 54 22',
+    mouth: 'M 46 28 L 54 28',
+    spine: 'M 50 33 L 50 62',
+    arms: 'M 50 40 L 26 36 L 18 36 M 50 40 L 74 44 L 82 44',
+    legs: 'M 50 62 L 38 88 M 50 62 L 62 88'
+  },
+  focus_alert: {
+    head: [50, 22, 11],
+    eyes: 'M 46 20 L 46 22 M 54 20 L 54 22',
+    mouth: 'M 46 28 Q 50 26 54 28',
+    spine: 'M 50 33 L 50 62',
+    arms: 'M 50 40 L 30 32 L 22 22 M 50 40 L 68 48 L 64 58',
+    legs: 'M 50 62 L 38 88 M 50 62 L 62 88',
+    extra: [{ d: 'M 72 16 L 72 26 M 72 30 m -1.5 0 a 1.5 1.5 0 1 0 3 0 a 1.5 1.5 0 1 0 -3 0', color: 'orange' }]
   }
 };
+
+export function resolveDoodle(name) {
+  const keys = Object.keys(DOODLES);
+  const raw = String(name || '').toLowerCase().trim();
+  if (DOODLES[raw]) return { key: raw, def: DOODLES[raw] };
+  const fuzzy = keys.find(k => k.includes(raw) || raw.includes(k.split('_')[0]));
+  if (fuzzy) return { key: fuzzy, def: DOODLES[fuzzy] };
+  let h = 0;
+  for (let i = 0; i < raw.length; i++) h = (h * 31 + raw.charCodeAt(i)) >>> 0;
+  const fallbackKey = keys[h % keys.length];
+  return { key: fallbackKey, def: DOODLES[fallbackKey] };
+}
+
+export function resolveStickmanPose(pose) {
+  const keys = Object.keys(STICKMAN_POSES);
+  const raw = String(pose || '').toLowerCase().trim();
+  if (STICKMAN_POSES[raw]) return { key: raw, rig: STICKMAN_POSES[raw] };
+  const fuzzy = keys.find(k => k.includes(raw) || raw.includes(k.split('_')[0]));
+  if (fuzzy) return { key: fuzzy, rig: STICKMAN_POSES[fuzzy] };
+  return { key: 'explain_left', rig: STICKMAN_POSES.explain_left };
+}

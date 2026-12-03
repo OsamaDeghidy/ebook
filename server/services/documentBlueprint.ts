@@ -105,6 +105,70 @@ function normalizeForSearch(text: string): string {
     .toLowerCase();
 }
 
+function normalizeWithMap(text: string): { normalized: string; indexMap: number[] } {
+  if (!text) return { normalized: "", indexMap: [] };
+  const chars: string[] = [];
+  const indexMap: number[] = [];
+  let prevSpace = true;
+
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (/[\u064B-\u065F\u0670]/.test(ch)) continue;
+    if (/\s/.test(ch)) {
+      if (!prevSpace) {
+        chars.push(" ");
+        indexMap.push(i);
+        prevSpace = true;
+      }
+      continue;
+    }
+    prevSpace = false;
+    let mapped = ch.toLowerCase();
+    if (mapped === "أ" || mapped === "إ" || mapped === "آ") mapped = "ا";
+    else if (mapped === "ة") mapped = "ه";
+    else if (mapped === "ى") mapped = "ي";
+    chars.push(mapped);
+    indexMap.push(i);
+  }
+
+  if (chars.length > 0 && chars[chars.length - 1] === " ") {
+    chars.pop();
+    indexMap.pop();
+  }
+  return { normalized: chars.join(""), indexMap };
+}
+
+function findNormalizedInRaw(
+  normData: { normalized: string; indexMap: number[] },
+  needle: string,
+  rawStartOffset: number
+): { start: number; end: number } | null {
+  const nNeedle = normalizeForSearch(needle);
+  if (!nNeedle || normData.indexMap.length === 0) return null;
+
+  // Binary search first normalized index whose raw position >= rawStartOffset
+  let lo = 0;
+  let hi = normData.indexMap.length - 1;
+  let normStart = normData.indexMap.length;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    if (normData.indexMap[mid] >= rawStartOffset) {
+      normStart = mid;
+      hi = mid - 1;
+    } else {
+      lo = mid + 1;
+    }
+  }
+  if (normStart >= normData.normalized.length) return null;
+
+  const nIdx = normData.normalized.indexOf(nNeedle, normStart);
+  if (nIdx === -1) return null;
+  const rawStart = normData.indexMap[nIdx];
+  const lastNormIdx = Math.min(normData.indexMap.length - 1, nIdx + nNeedle.length - 1);
+  const rawEnd = normData.indexMap[lastNormIdx] + 1;
+  return { start: rawStart, end: rawEnd };
+}
+
 /**
  * Detects if the first few thousand characters represent a Table of Contents (الفهرس / المحتويات)
  * and returns the offset after the TOC where body content actually starts.
@@ -137,7 +201,7 @@ function detectTocBoundary(text: string): number {
 function findLessonStartPosition(
   lesson: any,
   extractedText: string,
-  normalizedDoc: string,
+  normData: { normalized: string; indexMap: number[] },
   searchOffset: number,
   tocBoundary: number
 ): number {
@@ -154,12 +218,9 @@ function findLessonStartPosition(
     const shortIdx = extractedText.indexOf(shortAnchor, effectiveOffset);
     if (shortIdx !== -1) return shortIdx;
 
-    // Try normalized anchor
-    const normAnchor = normalizeForSearch(anchor);
-    if (normAnchor.length >= 6) {
-      const normIdx = normalizedDoc.indexOf(normAnchor, effectiveOffset);
-      if (normIdx !== -1) return normIdx;
-    }
+    // Try normalized anchor mapped back to raw extractedText index
+    const normMatch = findNormalizedInRaw(normData, anchor, effectiveOffset);
+    if (normMatch) return normMatch.start;
   }
 
   // 2. Try lesson_title (Exact or Normalized)
@@ -176,9 +237,8 @@ function findLessonStartPosition(
       const cleanIdx = extractedText.indexOf(cleanTitle, effectiveOffset);
       if (cleanIdx !== -1) return cleanIdx;
 
-      const normClean = normalizeForSearch(cleanTitle);
-      const normCleanIdx = normalizedDoc.indexOf(normClean, effectiveOffset);
-      if (normCleanIdx !== -1) return normCleanIdx;
+      const normCleanMatch = findNormalizedInRaw(normData, cleanTitle, effectiveOffset);
+      if (normCleanMatch) return normCleanMatch.start;
     }
   }
 
@@ -327,7 +387,7 @@ ${previewText}
     const parsed = JSON.parse(response.text || "{}");
     const rawLessons: any[] = Array.isArray(parsed.lessons) && parsed.lessons.length > 0 ? parsed.lessons : [];
 
-    const normalizedDoc = normalizeForSearch(extractedText);
+    const normData = normalizeWithMap(extractedText);
     const tocBoundary = Math.max(detectTocBoundary(extractedText), 0);
 
     // Step 1: Chronological Monotonic Location (Preserve Canonical Curriculum Order)
@@ -341,7 +401,7 @@ ${previewText}
     for (let i = 0; i < rawLessons.length; i++) {
       const l = rawLessons[i];
       // Search forward from current monotonic cursor to prevent matching prior reviews or TOC mentions
-      let pos = findLessonStartPosition(l, extractedText, normalizedDoc, monotonicCursor, tocBoundary);
+      let pos = findLessonStartPosition(l, extractedText, normData, monotonicCursor, tocBoundary);
       
       // If not found ahead of cursor, check if it occurs after tocBoundary (without rolling back before current lesson)
       if (pos === -1 || pos < monotonicCursor) {
@@ -356,8 +416,8 @@ ${previewText}
         startOffset: pos
       });
 
-      // Advance cursor monotonically for the next lesson
-      monotonicCursor = Math.max(monotonicCursor, pos + 250);
+      // Advance cursor monotonically for the next lesson (skip just past current title/start)
+      monotonicCursor = Math.max(monotonicCursor, pos + 20);
     }
 
     // Step 2: Slice contiguous, complete raw text slices for each lesson in STRICT CANONICAL ORDER
@@ -365,14 +425,31 @@ ${previewText}
       const l = item.raw;
       const startPos = Math.max(0, item.startOffset);
       const nextItem = locatedLessons[idx + 1];
-      const endPos = nextItem && nextItem.startOffset > startPos 
+      let endPos = nextItem && nextItem.startOffset > startPos 
         ? nextItem.startOffset 
         : (idx === locatedLessons.length - 1 ? extractedText.length : Math.min(extractedText.length, startPos + 5000));
 
+      let hasEndingAnchor = false;
+      // Honor ending_text_anchor if provided so lesson does not bleed into the next lesson
+      if (l.ending_text_anchor && String(l.ending_text_anchor).trim().length >= 6) {
+        const endAnchor = String(l.ending_text_anchor).trim();
+        const exactEndIdx = extractedText.indexOf(endAnchor, startPos);
+        if (exactEndIdx !== -1) {
+          endPos = Math.min(endPos, exactEndIdx + endAnchor.length);
+          hasEndingAnchor = true;
+        } else {
+          const normEndMatch = findNormalizedInRaw(normData, endAnchor, startPos);
+          if (normEndMatch) {
+            endPos = Math.min(endPos, normEndMatch.end);
+            hasEndingAnchor = true;
+          }
+        }
+      }
+
       let lessonRawText = extractedText.substring(startPos, endPos).trim();
 
-      // Ensure snippet is sufficiently comprehensive (at least 200 chars or proportional slice)
-      if (lessonRawText.length < 200) {
+      // Ensure snippet is sufficiently comprehensive (at least 200 chars or proportional slice) unless bounded by ending_text_anchor
+      if (!hasEndingAnchor && lessonRawText.length < 200) {
         const sliceSize = Math.floor(extractedText.length / Math.max(1, locatedLessons.length));
         const pStart = idx * sliceSize;
         const pEnd = idx === locatedLessons.length - 1 ? extractedText.length : (idx + 1) * sliceSize;

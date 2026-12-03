@@ -1648,6 +1648,7 @@ export default function BookDetailsRoute({
                 isInstructorOrAdmin={isInstructorOrAdmin}
                 isEditMode={isTeacherEditMode}
                 onSaveChapter={handleSaveChapter}
+                onOpenExercises={() => setActiveTab('practice')}
                 initialTab="interleaved"
               />
             </div>

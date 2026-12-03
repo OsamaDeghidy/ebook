@@ -476,7 +476,7 @@ export async function extractPdfPageRange(
     });
 
     const res = await generateFn({
-      contents: [{ parts }],
+      contents: parts,
       config: {
         temperature: 0.1,
       },
@@ -503,11 +503,20 @@ export async function extractVisualSyllabusFromToc(
 ): Promise<any> {
   let pdfParser: PDFParse | null = null;
   try {
+    // Render TOC candidate pages (leading 1..12 AND trailing 6 pages if totalPages > 12)
+    const detectedTotal = await getPdfTotalPages(buffer);
+    const totalPages = detectedTotal > 0 ? detectedTotal : 12;
     const uint8Data = toSafeUint8Array(buffer);
     pdfParser = new PDFParse(uint8Data as any);
 
-    // Render TOC candidate pages (1 to 12)
-    const tocPages = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
+    const tocSet = new Set<number>([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
+    if (totalPages > 12) {
+      const tailStart = Math.max(13, totalPages - 5);
+      for (let p = tailStart; p <= totalPages; p++) {
+        tocSet.add(p);
+      }
+    }
+    const tocPages = Array.from(tocSet).filter((p) => p <= totalPages).sort((a, b) => a - b);
     const shotResult = await withSilencedPdfWarnings(() =>
       pdfParser!.getScreenshot({
         partial: tocPages,
@@ -563,7 +572,7 @@ export async function extractVisualSyllabusFromToc(
     });
 
     const res = await generateFn({
-      contents: [{ parts }],
+      contents: parts,
       config: {
         temperature: 0.1,
         responseMimeType: "application/json"
@@ -591,6 +600,7 @@ export async function extractVisualSyllabusFromToc(
 
 export interface RenderedPageImage {
   pageNumber: number;
+  physicalPageNumber?: number;
   dataUrl: string;
   pageType: 'study' | 'exercise';
 }
@@ -989,11 +999,12 @@ export async function renderPdfPagesToImages(
   buffer: Buffer,
   startPage: number,
   endPage: number,
-  pageOffset: number = 0
+  pageOffset: number = 0,
+  visionClassifyFn?: (params: any) => Promise<any>
 ): Promise<RenderedPageImage[]> {
   const offset = Number(pageOffset) || 0;
   const safeLogicalStart = Math.max(1, startPage);
-  const safeLogicalEnd = Math.max(safeLogicalStart, Math.min(endPage, safeLogicalStart + 11));
+  const safeLogicalEnd = Math.max(safeLogicalStart, Math.min(endPage, safeLogicalStart + 29));
 
   // Compute physical pages in the PDF file
   const physicalStart = calculatePhysicalPage(safeLogicalStart, offset);
@@ -1055,9 +1066,28 @@ export async function renderPdfPagesToImages(
       }
       if (dataUrl) {
         const pageText = pageTextsMap.get(physPageNum) || "";
-        const detectedType = classifyPageType(pageText);
-        results.push({ 
-          pageNumber: logicalPageNum, 
+        let detectedType = classifyPageType(pageText);
+        // Vision thumbnail classification fallback when pageText is empty/garbled (scanned PDFs)
+        if ((!pageText || pageText.trim().length < 20) && visionClassifyFn) {
+          try {
+            const base64Img = dataUrl.replace(/^data:image\/\w+;base64,/, "");
+            const vRes = await visionClassifyFn({
+              contents: [{
+                parts: [
+                  { inlineData: { mimeType: "image/png", data: base64Img } },
+                  { text: "Classify this textbook page thumbnail as exactly one word: 'exercise' (if it is primarily questions/exercises/worksheet/exam) or 'study' (if it is lesson explanation/concepts)." }
+                ]
+              }]
+            });
+            const vText = String(vRes?.text || "").toLowerCase();
+            if (vText.includes("exercise")) detectedType = "exercise";
+          } catch {
+            // Non-blocking fallback
+          }
+        }
+        results.push({
+          pageNumber: logicalPageNum,
+          physicalPageNumber: physPageNum,
           dataUrl,
           pageType: detectedType
         });
