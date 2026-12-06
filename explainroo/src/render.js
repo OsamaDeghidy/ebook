@@ -21,6 +21,19 @@ export function renderOutput(project, opts = {}) {
   return outputPath(project, opts.draft ? 'draft' : 'video', `.${format}`, opts.out);
 }
 
+// Frames per page.evaluate round-trip. More cores and fewer workers (so more
+// of the box is free for the browser) allow a bigger batch; motion blur
+// (samples > 1) draws each frame several times, so it uses a smaller batch to
+// keep one response from holding too much at once. The frame count and the
+// output quality never change, only how many frames travel in one payload.
+export function renderBatch(cpus = os.cpus().length, workers = 1, samples = 1) {
+  const cores = Math.max(1, Math.floor(cpus));
+  const perWorker = cores / Math.max(1, workers);
+  const base = Math.round(perWorker * 4);
+  const blurFactor = samples > 1 ? 0.75 : 1;
+  return Math.max(6, Math.min(24, Math.round(base * blurFactor)));
+}
+
 export async function render(project, opts = {}) {
   const log = opts.log || (() => {});
   const format = renderFormat(opts);
@@ -45,11 +58,17 @@ export async function render(project, opts = {}) {
   const quality = draft ? 0.82 : 0.93;
   // Final renders get motion blur. Drafts, GIFs and transparent videos skip it.
   const samples = draft || format === 'gif' || transparent || project.config.motionBlur === false ? 1 : 6;
+  // Frames per page.evaluate round-trip. A bigger batch means fewer, larger
+  // payloads across the Playwright bridge and fewer IPC round-trips, which
+  // matters most when the loop is starved. It adapts to the machine: a fast,
+  // many-core box can afford a bigger batch, a small container stays modest so
+  // one response never grows into a memory spike. Quality is unchanged.
+  const batch = renderBatch(os.cpus().length, workers, samples);
   const segDir = path.join(project.paths.build, 'segments');
   fs.rmSync(segDir, { recursive: true, force: true });
   fs.mkdirSync(segDir, { recursive: true });
   fs.mkdirSync(path.dirname(out), { recursive: true });
-  log(`rendering ${((to - from) / fps).toFixed(1)}s (${to - from} frames at ${fps} fps, ${Math.round(project.config.width * scale)}x${Math.round(project.config.height * scale)}) with ${workers} worker${workers > 1 ? 's' : ''}`);
+  log(`rendering ${((to - from) / fps).toFixed(1)}s (${to - from} frames at ${fps} fps, ${Math.round(project.config.width * scale)}x${Math.round(project.config.height * scale)}) with ${workers} worker${workers > 1 ? 's' : ''}, ${batch} frames per batch`);
 
   const mix = path.join(project.paths.build, 'mix.wav');
   const mixNorm = path.join(project.paths.build, 'mix-norm.wav');
@@ -76,22 +95,28 @@ export async function render(project, opts = {}) {
         if (a >= b) return;
         const enc = frameEncoder({ fps, out: path.join(segDir, `seg-${String(k).padStart(2, '0')}.${segmentFormat}`), draft, format: segmentFormat, transparent });
         encoders.push(enc);
-        const batch = 6;
         for (let f = a; f < b; f += batch) {
           const frames = [];
           for (let i = f; i < Math.min(b, f + batch); i++) frames.push(i);
+          // One round-trip renders the whole batch; the page loops over the
+          // frames itself, so asset decoding already done at boot is reused and
+          // no per-frame IPC is paid. Each jpeg is base64 in one array.
           const jpegs = await page.evaluate(([l, q, n]) => window.explainroo.frames(l, q, n), [frames, quality, samples]);
           for (const j of jpegs) await enc.write(Buffer.from(j, 'base64'));
           done += frames.length;
           if (Date.now() - lastLog > 3000) {
             lastLog = Date.now();
-            const rate = done / ((Date.now() - tf) / 1000);
-            log(`frames ${done}/${to - from} (${rate.toFixed(1)} fps, about ${Math.ceil((to - from - done) / rate)}s left)`);
+            const elapsed = (Date.now() - tf) / 1000;
+            const rate = done / elapsed;
+            log(`frames ${done}/${to - from} (${((done / (to - from)) * 100).toFixed(1)}%, ${rate.toFixed(1)} fps, about ${Math.ceil((to - from - done) / rate)}s left)`);
           }
         }
         await enc.close();
       }));
-      log(`frames done in ${((Date.now() - tf) / 1000).toFixed(1)}s`);
+      {
+        const elapsed = (Date.now() - tf) / 1000;
+        log(`frames done in ${elapsed.toFixed(1)}s (${(done / elapsed).toFixed(1)} fps)`);
+      }
       await norm;
     });
   } catch (e) {

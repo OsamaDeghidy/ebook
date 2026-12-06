@@ -2,6 +2,7 @@
 // the page (rendered audio, stills and sheets). Binds to 127.0.0.1 only.
 import http from 'node:http';
 import fs from 'node:fs';
+import { pipeline } from 'node:stream/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
@@ -39,6 +40,22 @@ const TYPES = {
 function resolveModule(spec) {
   return fileURLToPath(import.meta.resolve(spec));
 }
+
+// The render server runs on the same event loop as the frame encoder, so the
+// loopback connections a busy page keeps open must survive a starved loop.
+// Backlog lets the kernel hold connections that arrive while Node is busy;
+// the timeouts are generous so a long asset, formula or 8 MB upload request is
+// never dropped mid-flight, while a truly dead connection is still reaped.
+const ONCE = 0;
+const KEEP_ALIVE_MS = 120000;
+const HEADERS_TIMEOUT_MS = 300000;
+const REQUEST_TIMEOUT_MS = ONCE;
+const SOCKET_TIMEOUT_MS = 300000;
+const BACKLOG = 511;
+const MAX_CONNECTIONS = 1024;
+// The server is reachable only on loopback. Binding the literal address (not
+// "localhost") avoids a DNS/IPv6 detour that can hang under load.
+const HOST = '127.0.0.1';
 
 function safeJoin(base, rel) {
   const p = path.resolve(base, '.' + path.sep + rel);
@@ -156,7 +173,13 @@ export async function startServer({ projectDir, getState, port = 0, log = () => 
   const fonts = new Map(['ja', 'zh'].flatMap(languageFonts).map(f => [`/language-fonts/${f.file}`, f.path]));
   const roughPath = resolveModule('roughjs/bundled/rough.esm.js');
   const clips = new Map();
-  const server = http.createServer(async (req, res) => {
+  const server = http.createServer({
+    keepAlive: true,
+    keepAliveTimeout: KEEP_ALIVE_MS,
+    headersTimeout: HEADERS_TIMEOUT_MS,
+    requestTimeout: REQUEST_TIMEOUT_MS,
+    connectionsCheckingInterval: 30000,
+  }, async (req, res) => {
     try {
       // Only answer requests addressed to this machine. A web page on another
       // site that points its own domain at 127.0.0.1 (DNS rebinding) sends a
@@ -188,9 +211,6 @@ export async function startServer({ projectDir, getState, port = 0, log = () => 
         const rel = url.searchParams.get('path') || '';
         const dest = uploadFile(projectDir, rel);
         if (!dest) return send(res, 400, 'uploads go to build/ or out/');
-        const chunks = [];
-        for await (const c of req) chunks.push(c);
-        const body = Buffer.concat(chunks);
         // Chunked upload (engine/upload.js): the pieces of one upload carry its
         // random id and their byte offset, and are assembled in
         // "<dest>.<id>.part" next to the target, which replaces the target only
@@ -199,29 +219,49 @@ export async function startServer({ projectDir, getState, port = 0, log = () => 
         // the real name, and a new upload of the same file (offset 0) removes
         // older partial uploads, so a stale or competing upload fails instead
         // of mixing bytes into the result.
+        //
+        // The body is streamed straight to disk (never buffered whole in
+        // memory) so an 8 MB piece and a long soundtrack put no pressure on the
+        // event loop, and a client that falls behind applies backpressure to
+        // the socket instead of growing a buffer.
+        let file;
         if (url.searchParams.has('offset')) {
           const rawOffset = url.searchParams.get('offset');
           const offset = Number(rawOffset);
-          if (!/^\d+$/.test(rawOffset) || !Number.isSafeInteger(offset)) return send(res, 400, 'offset must be a non-negative integer');
+          if (!/^\d+$/.test(rawOffset) || !Number.isSafeInteger(offset)) {
+            req.resume();
+            return send(res, 400, 'offset must be a non-negative integer');
+          }
           const id = url.searchParams.get('upload') || '';
-          if (!/^[0-9a-f]{16,64}$/.test(id)) return send(res, 400, 'upload must be a hexadecimal upload id');
+          if (!/^[0-9a-f]{16,64}$/.test(id)) {
+            req.resume();
+            return send(res, 400, 'upload must be a hexadecimal upload id');
+          }
           const part = `${dest}.${id}.part`;
-          if (isSymlink(part)) return send(res, 400, 'uploads go to build/ or out/');
+          if (isSymlink(part)) {
+            req.resume();
+            return send(res, 400, 'uploads go to build/ or out/');
+          }
           if (offset === 0) {
             const stale = new RegExp(`^${path.basename(dest).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\.[0-9a-f]{16,64}\\.part$`);
             for (const name of fs.readdirSync(path.dirname(dest))) {
               if (stale.test(name)) fs.rmSync(path.join(path.dirname(dest), name), { force: true });
             }
-            fs.writeFileSync(part, body);
           } else {
             const have = fs.existsSync(part) ? fs.statSync(part).size : null;
-            if (have !== offset) return send(res, 409, `upload piece out of order: expected offset ${have ?? 0}, got ${offset}`);
-            fs.appendFileSync(part, body);
+            if (have !== offset) {
+              req.resume();
+              return send(res, 409, `upload piece out of order: expected offset ${have ?? 0}, got ${offset}`);
+            }
           }
-          if (url.searchParams.get('last') === '1') fs.renameSync(part, dest);
+          const last = url.searchParams.get('last') === '1';
+          file = fs.createWriteStream(part, offset === 0 ? {} : { flags: 'a' });
+          await streamBody(req, file);
+          if (last) fs.renameSync(part, dest);
           return send(res, 200, 'ok');
         }
-        fs.writeFileSync(dest, body);
+        file = fs.createWriteStream(dest, { flags: 'w' });
+        await streamBody(req, file);
         return send(res, 200, 'ok');
       }
       if (req.method !== 'GET' && req.method !== 'HEAD') return send(res, 405, 'method not allowed');
@@ -275,11 +315,28 @@ export async function startServer({ projectDir, getState, port = 0, log = () => 
   });
   return new Promise((resolve, reject) => {
     server.once('error', reject);
-    server.listen(port, '127.0.0.1', () => {
+    // A statically alive socket so a long asset, formula or upload request is
+    // never dropped while a burst of CPU-bound frame encoding starves the
+    // loop; a socket with no traffic for SOCKET_TIMEOUT_MS is still closed.
+    server.setTimeout(SOCKET_TIMEOUT_MS);
+    server.maxConnections = MAX_CONNECTIONS;
+    server.listen({ port, host: HOST, backlog: BACKLOG, ipv6Only: false }, () => {
       const { port: actual } = server.address();
-      resolve({ url: `http://127.0.0.1:${actual}`, port: actual, close: () => new Promise((r) => { server.closeAllConnections(); server.close(() => r()); }) });
+      resolve({ url: `http://127.0.0.1:${actual}`, port: actual, host: HOST, close: () => new Promise((r) => { server.closeAllConnections(); server.close(() => r()); }) });
     });
   });
+}
+
+// Streams a request body to a writable file with backpressure, so a large
+// upload never grows a buffer in memory and fs write speed throttles the
+// socket. A body that errors still closes the file and leaves what arrived.
+async function streamBody(req, file) {
+  try {
+    await pipeline(req, file);
+  } catch (e) {
+    file.destroy();
+    throw e;
+  }
 }
 
 function send(res, code, body, type = 'text/plain; charset=utf-8') {

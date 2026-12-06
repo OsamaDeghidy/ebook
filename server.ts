@@ -2519,19 +2519,52 @@ app.post("/api/explainroo/render", async (req, res) => {
 
 // 🔒 Priority Lock & Preemption for Video Rendering
 let activeInteractiveRendersCount = 0;
+const interactiveRenderQueue: Array<() => void> = [];
+
+// Real concurrency limiter: a render spawns headless Chromium pages + ffmpeg and
+// on a small container more than one concurrent render starves the instance
+// (Cloud Run then reports 408 / ERR_CONNECTION_RESET on loopback fetches).
+// Limit = 1 on small instances, configurable with EXPLAINROO_MAX_RENDER_SLOTS.
+function resolveMaxRenderSlots(): number {
+  const override = Number(process.env.EXPLAINROO_MAX_RENDER_SLOTS);
+  if (Number.isFinite(override) && override > 0) return Math.min(override, 4);
+  const cpuCount = (typeof os.availableParallelism === "function"
+    ? os.availableParallelism()
+    : os.cpus()?.length) || 2;
+  const totalMemGB = os.totalmem() / (1024 * 1024 * 1024);
+  // Small containers (<= 2 vCPU or <= 3 GiB) must serialize renders.
+  if (cpuCount <= 2 || totalMemGB <= 3) return 1;
+  return Math.max(1, Math.min(cpuCount - 1, Math.floor(totalMemGB / 1.5), 4));
+}
+
+const MAX_INTERACTIVE_RENDER_SLOTS = resolveMaxRenderSlots();
+console.log(`[Video Priority Lock] Max concurrent interactive render slots: ${MAX_INTERACTIVE_RENDER_SLOTS}`);
 
 function isInteractiveRenderingActive(): boolean {
   return activeInteractiveRendersCount > 0;
 }
 
-function acquireInteractiveRenderSlot(): void {
+/**
+ * Acquire a render slot. Resolves immediately when a slot is free, otherwise
+ * QUEUES the caller until an active render releases its slot. Must be awaited.
+ */
+async function acquireInteractiveRenderSlot(): Promise<void> {
+  if (activeInteractiveRendersCount < MAX_INTERACTIVE_RENDER_SLOTS) {
+    activeInteractiveRendersCount++;
+    console.log(`[Video Priority Lock] Interactive render slot acquired. Total active: ${activeInteractiveRendersCount}/${MAX_INTERACTIVE_RENDER_SLOTS}`);
+    return;
+  }
+  console.log(`[Video Priority Lock] Render slots full (${activeInteractiveRendersCount}/${MAX_INTERACTIVE_RENDER_SLOTS}). Queueing render job...`);
+  await new Promise<void>((resolve) => interactiveRenderQueue.push(resolve));
   activeInteractiveRendersCount++;
-  console.log(`[Video Priority Lock] Interactive render slot acquired. Total active: ${activeInteractiveRendersCount}`);
+  console.log(`[Video Priority Lock] Queued render slot granted. Total active: ${activeInteractiveRendersCount}/${MAX_INTERACTIVE_RENDER_SLOTS}`);
 }
 
 function releaseInteractiveRenderSlot(): void {
   activeInteractiveRendersCount = Math.max(0, activeInteractiveRendersCount - 1);
-  console.log(`[Video Priority Lock] Interactive render slot released. Total active: ${activeInteractiveRendersCount}`);
+  console.log(`[Video Priority Lock] Interactive render slot released. Total active: ${activeInteractiveRendersCount}/${MAX_INTERACTIVE_RENDER_SLOTS}, queued: ${interactiveRenderQueue.length}`);
+  const next = interactiveRenderQueue.shift();
+  if (next) next();
 }
 
 let _ambientConfigSupported: boolean | null = null;
@@ -5551,7 +5584,29 @@ async function generateLessonVideoCore(params: {
     fs.mkdirSync(path.join(projDir, "out"), { recursive: true });
 
     const sizeFlag = isVertical ? "--size 9:16" : "--size 16:9";
-    const workerCount = Math.max(2, Math.min(os.cpus()?.length || 4, 4));
+
+    // 🧠 CPU/Memory-aware worker resolution.
+    // Chromium render pages are CPU-bound: each headless page effectively needs a
+    // whole core. On a small container (e.g. Cloud Run --cpu 2 --memory 2Gi) four
+    // concurrent pages starve the instance and its loopback render server stops
+    // answering, which Cloud Run reports as 408 / ERR_CONNECTION_RESET.
+    // Formula: reserve one core for Node itself, then bound by memory (1.5 GiB per
+    // render worker) and a hard ceiling of 4. Never below 1.
+    const cpuCount = (typeof os.availableParallelism === "function"
+      ? os.availableParallelism()
+      : os.cpus()?.length) || 2;
+    const totalMemGB = os.totalmem() / (1024 * 1024 * 1024);
+    const envOverride = Number(process.env.EXPLAINROO_WORKERS);
+    const memoryBound = Math.floor(totalMemGB / 1.5);
+    const workerCount = Number.isFinite(envOverride) && envOverride > 0
+      ? Math.max(1, Math.min(envOverride, 4))
+      : Math.max(1, Math.min(cpuCount - 1, memoryBound, 4));
+    console.log(
+      `[Explainroo Workers] Detected ${cpuCount} vCPU / ${totalMemGB.toFixed(1)} GB RAM on this container; ` +
+      `selected ${workerCount} render worker(s) ` +
+      `${envOverride > 0 ? `(EXPLAINROO_WORKERS=${envOverride} override) ` : `(cpu-1=${cpuCount - 1}, mem/1.5=${memoryBound}, cap=4) `}` +
+      `for chapter ${cleanChapterId}.`
+    );
 
     await runAsyncExplainrooRender(
       explainrooPath,
@@ -5714,7 +5769,7 @@ app.post("/api/explainroo/generate-lesson-video", async (req, res) => {
 
   // Asynchronous execution in the background (fire-and-forget)
   (async () => {
-    acquireInteractiveRenderSlot();
+    await acquireInteractiveRenderSlot();
     const job = videoJobs.get(jobId);
     if (job) {
       job.status = "running";

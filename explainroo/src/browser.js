@@ -72,7 +72,18 @@ function hookExit() {
 export async function launch() {
   const { chromium } = await import('playwright-core');
   hookExit();
-  const args = ['--no-sandbox', '--disable-dev-shm-usage', '--hide-scrollbars', '--mute-audio', '--autoplay-policy=no-user-gesture-required', '--font-render-hinting=none'];
+  // Bounded V8 heap so a small container cannot let a render page balloon into OOM.
+  const maxOldSpace = Number(process.env.EXPLAINROO_MAX_OLD_SPACE_MB) || 512;
+  const args = [
+    '--no-sandbox',
+    '--disable-dev-shm-usage',
+    '--disable-gpu',
+    `--js-flags=--max-old-space-size=${maxOldSpace}`,
+    '--hide-scrollbars',
+    '--mute-audio',
+    '--autoplay-policy=no-user-gesture-required',
+    '--font-render-hinting=none',
+  ];
   const browser = await chromium.launch({ executablePath: findChrome(), headless: true, args });
   open.add(browser);
   const origClose = browser.close.bind(browser);
@@ -83,9 +94,41 @@ export async function launch() {
   return browser;
 }
 
+// Network errors a starved container produces while its loopback render server
+// briefly stops answering. These are worth retrying with backoff before failing.
+const RETRYABLE_NETWORK = /(\b408\b|ERR_CONNECTION_RESET|ERR_CONNECTION_REFUSED|ERR_CONNECTION_CLOSED|ECONNRESET|ECONNREFUSED|Failed to fetch|ERR_EMPTY_RESPONSE|ERR_NETWORK_CHANGED)/i;
+
+function isRetryableNetworkError(err) {
+  if (!err) return false;
+  if (RETRYABLE_NETWORK.test(String(err.message || err))) return true;
+  const cause = err.cause && String(err.cause.message || err.cause);
+  return cause ? RETRYABLE_NETWORK.test(cause) : false;
+}
+
+const delay = (ms) => new Promise((r) => setTimeout(r, ms));
+
 // Opens the render page and waits until the engine has loaded fonts, icons,
 // images and the scenes module. Throws with the page's error if boot fails.
+// A starved container may drop the loopback connection (408 / ERR_CONNECTION_RESET
+// / "Failed to fetch"), so those are retried 3 more times with backoff.
 export async function openEngine(browser, serverUrl, { scale = 1, transparent = false, onConsole, timeout = 30000 } = {}) {
+  const MAX_NETWORK_ATTEMPTS = 4;
+  let lastNetworkError;
+  for (let netAttempt = 1; netAttempt <= MAX_NETWORK_ATTEMPTS; netAttempt++) {
+    try {
+      return await openEngineOnce(browser, serverUrl, { scale, transparent, onConsole, timeout });
+    } catch (e) {
+      if (!isRetryableNetworkError(e) || netAttempt === MAX_NETWORK_ATTEMPTS) throw e;
+      lastNetworkError = e;
+      const backoff = Math.min(8000, 1000 * 2 ** (netAttempt - 1));
+      if (onConsole) onConsole('log', `[explainroo] engine connection failed (${e.message}); retry ${netAttempt}/${MAX_NETWORK_ATTEMPTS - 1} in ${backoff}ms`);
+      await delay(backoff);
+    }
+  }
+  throw lastNetworkError;
+}
+
+async function openEngineOnce(browser, serverUrl, { scale = 1, transparent = false, onConsole, timeout = 30000 } = {}) {
   let page;
   let errors;
   // A busy machine sometimes leaves the first page load hanging, or loads
