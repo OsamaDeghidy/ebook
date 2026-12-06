@@ -1,5 +1,6 @@
 import { GoogleGenAI } from "@google/genai";
 import { GoogleAuth } from "google-auth-library";
+import { safeJson } from "./http-json";
 
 export type TaskType = "heavy" | "creative" | "fast" | "voice_video";
 
@@ -281,6 +282,11 @@ async function generateWithVertex(options: {
 
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), options.timeoutMs);
+  // Combine our timeout with a hard AbortSignal.timeout guard so a hanging
+  // upstream can never leave the request pending indefinitely.
+  const signal = AbortSignal.any
+    ? AbortSignal.any([controller.signal, AbortSignal.timeout(options.timeoutMs)])
+    : controller.signal;
 
   try {
     const res = await fetch(url, {
@@ -290,24 +296,10 @@ async function generateWithVertex(options: {
         "Content-Type": "application/json",
       },
       body: JSON.stringify(reqBody),
-      signal: controller.signal,
+      signal,
     });
 
-    if (!res.ok) {
-      const errText = await res.text();
-      let errJson: any;
-      try {
-        errJson = JSON.parse(errText);
-      } catch {
-        errJson = { message: errText };
-      }
-      const err: any = new Error(errJson?.error?.message || `Vertex HTTP ${res.status}: ${errText}`);
-      err.status = res.status;
-      err.code = errJson?.error?.code || res.status;
-      throw err;
-    }
-
-    const data: any = await res.json();
+    const data: any = await safeJson(res);
     const candidate = data.candidates?.[0];
     const textPart = candidate?.content?.parts?.find((p: any) => p.text !== undefined);
     const text = textPart ? textPart.text : candidate?.content?.parts?.[0]?.text || "";

@@ -407,8 +407,6 @@ export const ExplainrooStudioView: React.FC<ExplainrooStudioViewProps> = ({
     const target = targetChapter || chapter;
     if (!target) return;
 
-    const targetCleanId = String(target.id || 'chapter').replace(/[^a-zA-Z0-9_-]/g, '_');
-    
     setIsGeneratingLesson(true);
     setCurrentGeneratingChapterId(target.id);
     setGenerationError(null);
@@ -434,28 +432,58 @@ export const ExplainrooStudioView: React.FC<ExplainrooStudioViewProps> = ({
 
     const computedType = videoTopicOption === 'shakhbata' ? 'shakhbata' : videoTopicOption === 'reels' ? 'reels' : videoTopicOption === 'exercises' ? 'solutions' : 'explainer';
 
-    // Poll isolated to this clientRunId
-    const pollInterval = setInterval(async () => {
-      try {
-        const statusRes = await fetch(`/api/explainroo/chapter-status/${targetCleanId}?runId=${clientRunId}`);
-        if (statusRes.ok) {
+    // 🔁 Resilient polling of the async video job — safe against non-JSON / upstream-timeout responses
+    let pollInterval: ReturnType<typeof setInterval> | null = null;
+    const stopPolling = () => {
+      if (pollInterval) { clearInterval(pollInterval); pollInterval = null; }
+    };
+
+    const handleJobComplete = async (videoUrl: string, sizeMb: number) => {
+      stopPolling();
+      setLessonVideoUrl(videoUrl + '?t=' + Date.now());
+      setLessonVideoSizeMb(sizeMb || 0);
+      setLessonProgress(100);
+      setGenerationStep('اكتمل توليد فيديو الحصة بنجاح! 🎉');
+      setIsGeneratingLesson(false);
+      setCurrentGeneratingChapterId(null);
+      await fetchChapterVideos(target.id);
+      await fetchBatchStatus();
+    };
+
+    const handleJobFailed = (message: string) => {
+      stopPolling();
+      setGenerationError(message || 'تعذر توليد الفيديو، يرجى المحاولة مرة أخرى.');
+      setGenerationStep('حدث خطأ أثناء العملية.');
+      setIsGeneratingLesson(false);
+      setCurrentGeneratingChapterId(null);
+    };
+
+    // Poll the dedicated async job endpoint (NOT a single long-blocking request)
+    const pollJob = async (jobId: string) => {
+      const pollIntervalId = setInterval(async () => {
+        try {
+          const statusRes = await fetch(`/api/video-jobs/${encodeURIComponent(jobId)}`);
+          // 🛡️ Never JSON.parse a non-JSON / proxied error page
+          const contentType = statusRes.headers.get('content-type') || '';
+          if (!statusRes.ok || !contentType.includes('application/json')) return;
           const statusData = await statusRes.json();
-          if (statusData.step) setGenerationStep(statusData.step);
+          if (!statusData || typeof statusData !== 'object') return;
+
+          if (typeof statusData.step === 'string' && statusData.step) setGenerationStep(statusData.step);
           if (typeof statusData.progress === 'number' && statusData.progress > 0) {
             setLessonProgress(statusData.progress);
           }
-          if (statusData.status === 'ready' && statusData.progress === 100 && statusData.videoUrl) {
-            setLessonVideoUrl(statusData.videoUrl + '?t=' + Date.now());
-            setLessonVideoSizeMb(statusData.sizeMb || 0);
-            setIsGeneratingLesson(false);
-            setCurrentGeneratingChapterId(null);
-            clearInterval(pollInterval);
-            await fetchChapterVideos(target.id);
-            await fetchBatchStatus();
+          if (statusData.status === 'completed' && statusData.videoUrl) {
+            await handleJobComplete(statusData.videoUrl, statusData.sizeMb);
+          } else if (statusData.status === 'failed') {
+            handleJobFailed(statusData.error || statusData.step);
           }
+        } catch (pollErr) {
+          // Transient network/proxy hiccup — keep polling, never crash
         }
-      } catch (err) {}
-    }, 2500);
+      }, 2500);
+      pollInterval = pollIntervalId;
+    };
 
     try {
       const response = await fetch('/api/explainroo/generate-lesson-video', {
@@ -482,24 +510,32 @@ export const ExplainrooStudioView: React.FC<ExplainrooStudioViewProps> = ({
         })
       });
 
-      const data = await response.json();
-      clearInterval(pollInterval);
-
-      if (response.ok && data.success && data.videoUrl) {
-        setLessonVideoUrl(data.videoUrl + '?t=' + Date.now());
-        setLessonProgress(100);
-        setGenerationStep('اكتمل توليد فيديو الحصة بنجاح! 🎉');
-        await fetchChapterVideos(target.id);
-        await fetchBatchStatus();
-      } else {
-        setGenerationError(data.error || 'تعذر توليد الفيديو، يرجى المحاولة مرة أخرى.');
-        setGenerationStep('حدث خطأ أثناء العملية.');
+      // 🛡️ Guard: only parse JSON when the server actually returned JSON
+      const respContentType = response.headers.get('content-type') || '';
+      if (!response.ok || !respContentType.includes('application/json')) {
+        handleJobFailed('تعذر بدء توليد الفيديو على الخادم، يرجى المحاولة مرة أخرى.');
+        return;
       }
+
+      const data = await response.json();
+
+      // Legacy synchronous shape (defensive fallback): server returned the finished video directly
+      if (data && data.success && data.videoUrl) {
+        await handleJobComplete(data.videoUrl, data.video?.sizeMb || 0);
+        return;
+      }
+
+      // Async job shape: { jobId } was returned immediately → begin polling
+      if (data && data.jobId) {
+        await pollJob(data.jobId);
+        return;
+      }
+
+      handleJobFailed((data && data.error) || 'تعذر توليد الفيديو، يرجى المحاولة مرة أخرى.');
     } catch (err: any) {
-      clearInterval(pollInterval);
-      setGenerationError(err.message || 'تعذر الاتصال بالخادم.');
+      stopPolling();
+      setGenerationError(err?.message || 'تعذر الاتصال بالخادم.');
       setGenerationStep('فشل الاتصال.');
-    } finally {
       setIsGeneratingLesson(false);
       setCurrentGeneratingChapterId(null);
     }

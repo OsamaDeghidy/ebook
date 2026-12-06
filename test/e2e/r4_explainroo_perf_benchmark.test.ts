@@ -410,19 +410,36 @@ describe('R4 Explainroo Performance, Worker Scaling, Polling & Benchmark E2E Sui
           isDraft: false,
         }),
       });
-      assert.strictEqual(genRes.status, 200);
-      const genJson = await genRes.json();
+      // ⚡ Async job transport: the POST returns 202 + { jobId } immediately, then we poll.
+      assert.strictEqual(genRes.status, 202);
+      const { jobId } = await genRes.json();
+      assert.ok(jobId, 'Async video generation must return a jobId');
+
+      let genJson: any = null;
+      const pollDeadline = Date.now() + VID_YJXT_BASELINE.full1080pEndToEndMin * 60 * 1000;
+      while (Date.now() < pollDeadline) {
+        const statusRes = await fetch(`${serverInstance.baseUrl}/api/video-jobs/${encodeURIComponent(jobId)}`);
+        if (statusRes.ok) {
+          const statusJson = await statusRes.json();
+          if (statusJson.status === 'completed') { genJson = statusJson; break; }
+          if (statusJson.status === 'failed') {
+            throw new Error(`Video job failed: ${statusJson.error || statusJson.step}`);
+          }
+        }
+        await new Promise((r) => setTimeout(r, 5000));
+      }
       const totalSec = Number(((performance.now() - tStart) / 1000).toFixed(1));
       t.diagnostic(
         JSON.stringify({
           live_00cb70e8_benchmark: {
             baselineEndToEndMin: VID_YJXT_BASELINE.full1080pEndToEndMin,
             measuredTotalSec: totalSec,
-            videoUrl: genJson.videoUrl,
+            videoUrl: genJson?.videoUrl,
           },
         })
       );
-      assert.ok(genJson.success, 'Live video generation must succeed');
+      assert.ok(genJson?.success !== false, 'Live video generation must succeed');
+      assert.ok(genJson?.videoUrl, 'Live video generation must return a videoUrl');
       assert.ok(
         totalSec < VID_YJXT_BASELINE.full1080pEndToEndMin * 60,
         `Measured live total (${totalSec}s) must improve substantially over ~15m (${VID_YJXT_BASELINE.full1080pEndToEndMin * 60}s) baseline`

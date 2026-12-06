@@ -20,7 +20,8 @@ async function testShakhbataVideo() {
   };
 
   const startTime = Date.now();
-  
+  let jobId = null;
+
   // Start polling in parallel to monitor live progress
   const cleanChapterId = "ch_26063f08_d19e_493b_bf11_b2cce33447a1_2";
   let done = false;
@@ -28,12 +29,14 @@ async function testShakhbataVideo() {
     while (!done) {
       await new Promise(r => setTimeout(r, 3000));
       try {
-        const statusRes = await fetch(`http://localhost:3000/api/explainroo/chapter-status/${cleanChapterId}?runId=${runId}`);
+        const statusRes = jobId
+          ? await fetch(`http://localhost:3000/api/video-jobs/${encodeURIComponent(jobId)}`)
+          : await fetch(`http://localhost:3000/api/explainroo/chapter-status/${cleanChapterId}?runId=${runId}`);
         if (statusRes.ok) {
           const s = await statusRes.json();
           const elapsed = Math.round((Date.now() - startTime) / 1000);
           console.log(`[${elapsed}s] Progress: ${s.progress || 0}% | Status: ${s.status || ''} | Step: ${s.step || ''}`);
-          if (s.status === 'ready' || (s.progress === 100 && s.videoUrl)) {
+          if (s.status === 'completed' || s.status === 'ready' || (s.progress === 100 && s.videoUrl)) {
             break;
           }
         }
@@ -51,6 +54,7 @@ async function testShakhbataVideo() {
 
     console.log('Response status:', res.status);
     const result = await res.json();
+    jobId = result.jobId;
     done = true;
     await poller;
 

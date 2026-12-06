@@ -1424,6 +1424,36 @@ interface ConversionJob {
 
 let conversionJobs: Record<string, ConversionJob> = {};
 
+// Async video generation jobs store (mirrors the conversion-job pattern for Cloud Run async + polling)
+interface VideoJob {
+  id: string;
+  status: "queued" | "running" | "completed" | "failed";
+  progress: number;
+  step: string;
+  chapterId?: string;
+  runId?: string;
+  videoUrl?: string;
+  sizeMb?: number;
+  result?: any;
+  error?: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
+const videoJobs: Map<string, VideoJob> = new Map();
+const VIDEO_JOB_TTL_MS = 60 * 60 * 1000; // 1 hour retention in memory
+
+// 🧹 Periodic TTL cleanup to prevent unbounded in-memory job growth on long-lived instances
+const videoJobsCleanupTimer = setInterval(() => {
+  const now = Date.now();
+  for (const [id, job] of videoJobs.entries()) {
+    if (now - job.updatedAt > VIDEO_JOB_TTL_MS) videoJobs.delete(id);
+  }
+}, 10 * 60 * 1000);
+if (typeof (videoJobsCleanupTimer as any).unref === "function") {
+  (videoJobsCleanupTimer as any).unref();
+}
+
 // Helper to construct a schema for Gemini to respond with structured Ebooks
 const ebookResponseSchema = {
   type: Type.OBJECT,
@@ -5649,17 +5679,102 @@ async function generateLessonVideoCore(params: {
 }
 
 // 🎬 Explainroo Arabized Lesson Video Generator (Interactive VIP Route)
+// ⚡ ASYNC JOB TRANSPORT: Returns { jobId } immediately, renders in the background.
+// This prevents Cloud Run's request timeout (300s) from producing a non-JSON 'upstream request timeout' response.
 app.post("/api/explainroo/generate-lesson-video", async (req, res) => {
-  acquireInteractiveRenderSlot();
-  try {
-    const result = await generateLessonVideoCore(req.body);
-    return res.json(result);
-  } catch (err: any) {
-    console.error("[Explainroo Route Error]:", err);
-    return res.status(500).json({ error: err.message || "حدث خطأ أثناء توليد فيديو الشرح." });
-  } finally {
-    releaseInteractiveRenderSlot();
+  const body = req.body || {};
+  const cleanChapterId = String(body.chapterId || body.chapter_id || "chapter").replace(/[^a-zA-Z0-9_-]/g, "_");
+  const runId = body.runId || `run_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
+  const jobId = "vjob-" + Date.now() + "-" + Math.random().toString(36).substring(2, 7);
+
+  console.log(`[Video Task Dispatcher] Initiating lesson video job: ${jobId} (chapter ${cleanChapterId}, run ${runId}).`);
+
+  const now = Date.now();
+  videoJobs.set(jobId, {
+    id: jobId,
+    status: "queued",
+    progress: 5,
+    step: "تم استلام طلب التوليد، جاري تهيئة طابور الريندر...",
+    chapterId: cleanChapterId,
+    runId,
+    createdAt: now,
+    updatedAt: now
+  });
+
+  // 🚀 INSTANT ACKNOWLEDGEMENT: return BEFORE rendering so the client never blocks on a long HTTP request.
+  res.status(202).json({
+    success: true,
+    async: true,
+    jobId,
+    chapterId: cleanChapterId,
+    runId,
+    status: "queued",
+    message: "Video generation dispatched to background worker"
+  });
+
+  // Asynchronous execution in the background (fire-and-forget)
+  (async () => {
+    acquireInteractiveRenderSlot();
+    const job = videoJobs.get(jobId);
+    if (job) {
+      job.status = "running";
+      job.progress = 10;
+      job.step = "جاري تحليل الدرس وتأليف الشرح البصري والسبورة...";
+      job.updatedAt = Date.now();
+    }
+    try {
+      const result = await generateLessonVideoCore({ ...body, chapterId: body.chapterId || body.chapter_id, runId });
+      const done = videoJobs.get(jobId);
+      if (done) {
+        done.status = "completed";
+        done.progress = 100;
+        done.step = "اكتمل توليد الفيديو وحفظه في مكتبة وسائط الدرس بنجاح! 🎉";
+        done.videoUrl = result?.videoUrl;
+        done.sizeMb = result?.video?.sizeMb || 0;
+        done.result = result;
+        done.updatedAt = Date.now();
+      }
+      console.log(`[Video Task Dispatcher] Job ${jobId} finished successfully.`);
+    } catch (err: any) {
+      console.error(`[Video Task Dispatcher] Job ${jobId} failed:`, err);
+      const failed = videoJobs.get(jobId);
+      if (failed) {
+        failed.status = "failed";
+        failed.progress = 0;
+        failed.step = "فشل توليد الفيديو: " + (err?.message || "خطأ غير متوقع");
+        failed.error = err?.message || "حدث خطأ أثناء توليد فيديو الشرح.";
+        failed.updatedAt = Date.now();
+      }
+    } finally {
+      releaseInteractiveRenderSlot();
+    }
+  })();
+});
+
+// 🎬 Async video job status polling endpoint (mirrors /api/ebooks/tasks/:jobId)
+app.get("/api/video-jobs/:id", (req, res) => {
+  const job = videoJobs.get(req.params.id);
+  if (!job) {
+    return res.status(404).json({ error: "Video job not found." });
   }
+  // Also expose the live chapter progress map for granular step telemetry when available
+  const live = explainrooProgressMap.get(job.chapterId || "");
+  return res.json({
+    success: true,
+    id: job.id,
+    jobId: job.id,
+    status: job.status,
+    progress: job.status === "completed" ? 100 : (live?.progress ?? job.progress),
+    step: live?.step || job.step,
+    chapterId: job.chapterId,
+    runId: job.runId,
+    videoUrl: job.videoUrl || null,
+    sizeMb: job.sizeMb || 0,
+    error: job.error,
+    result: job.result,
+    createdAt: job.createdAt,
+    updatedAt: job.updatedAt
+  });
 });
 
 // 🎬 Background Video Manager & Priority Batch Queue Architecture
