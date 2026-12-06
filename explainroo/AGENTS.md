@@ -1157,11 +1157,16 @@ s.line([[200, 800], [900, 700]], { color: 'accent', at: 2 });
 s.path('M0 0 C 200 -150 400 150 600 0', { x: 660, y: 540, at: 3 });
 ```
 
-`s.box(label, options)` is a card that fits its label. Options: `w`, `h`,
-`minW`, `minH`, `size`, `font`, `icon`, `iconSize`, `iconColor`, `color`
-(outline and a light fill), `fill`, `stroke`, `width`, `dashed`,
-`border: false`, `radius`, `shape: 'ellipse'`, `textColor`, `fillStyle`
-(hand-drawn looks: `solid`, `hachure`, `cross-hatch`, `zigzag`, `dots`).
+`s.box(label, options)` is a card that fits its label. A card whose
+label carries a small icon shows the icon ON THE SAME ROW as the text, to
+its left, with a small gap (`iconInline: true`, the default; `iconSide:
+'right'` puts it on the right). An icon much larger than the text (more than
+about twice the `size`) reads as a header and stacks above the words instead.
+Options: `w`, `h`, `minW`, `minH`, `size`, `font`, `icon`, `iconSize`,
+`iconColor`, `iconInline`, `iconSide`, `color` (outline and a light fill),
+`fill`, `stroke`, `width`, `dashed`, `border: false`, `radius`,
+`shape: 'ellipse'`, `textColor`, `fillStyle` (hand-drawn looks: `solid`,
+`hachure`, `cross-hatch`, `zigzag`, `dots`).
 `s.circle({ r, label })` takes the same options.
 
 `s.line(points, options)` and `s.path(d, options)` take `color`, `width`,

@@ -7,6 +7,7 @@ import {
 } from 'lucide-react';
 import { EduReel, EduReelStyle } from '../../types';
 import { EduReelPlayer } from './EduReelPlayer';
+import { ErrorBoundary } from '../ErrorBoundary';
 import { useLanguage } from '../../i18n/LanguageContext';
 import { 
   getGamificationState, 
@@ -241,15 +242,17 @@ export const EduReelsFeedView: React.FC<EduReelsFeedViewProps> = ({
         ) : (
           <div className="w-full flex items-center justify-center">
             {activeReel && (
-              <EduReelPlayer
-                key={activeReel.id}
-                reel={activeReel}
-                isActive={true}
-                currentUser={currentUser}
-                onOpenBook={onOpenBook}
-                onNextReel={handleNext}
-                onPrevReel={handlePrev}
-              />
+              <ErrorBoundary compact title="تعذر تشغيل هذا الريل التعليمي">
+                <EduReelPlayer
+                  key={activeReel.id}
+                  reel={activeReel}
+                  isActive={true}
+                  currentUser={currentUser}
+                  onOpenBook={onOpenBook}
+                  onNextReel={handleNext}
+                  onPrevReel={handlePrev}
+                />
+              </ErrorBoundary>
             )}
           </div>
         )}

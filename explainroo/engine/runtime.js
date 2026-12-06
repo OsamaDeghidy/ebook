@@ -12,6 +12,8 @@ import { loadClips, ClipFrames } from './clips.js';
 import { UI } from './ui.js';
 import { playbackTextIssue } from './readability.js';
 import { planCamera, cameraAt, cameraMoving, continues, frameRect, backgroundShot } from './director.js';
+import { planVideoAmbient, drawAmbient, DEFAULT_INTERVAL } from './ambient.js';
+import { safeTopMargin } from './layout.js';
 
 Stage.UI = UI;
 
@@ -85,6 +87,16 @@ export class Engine {
     this.transparent = transparent;
     this.theme = getTheme(config.theme, config.look);
     this.pen = new Pen({ rough, theme: this.theme });
+    // Ambient motion: a studied beat at least every `ambientInterval` ms so a
+    // viewer never watches dead air. On by default, so it works even when the
+    // generated scenes never mention it. `config.ambient === false` turns it
+    // off; `config.ambientInterval` is in milliseconds (default 3000).
+    this.ambient = config.ambient !== false;
+    this.ambientInterval = Number(config.ambientInterval) > 0 ? Number(config.ambientInterval) : DEFAULT_INTERVAL;
+    // The hard keep-clear line at the top of the frame: no ambient mark, and
+    // no header content that asks for help, may draw above it.
+    this.safeTop = safeTopMargin(this.W, this.H, this.H > this.W ? 88 : 104);
+    this.ambientStats = { injected: 0, maxGap: 0, perScene: [] };
     this.icons = icons;
     this.iconCache = new Map();
     this.mathCache = new Map();
@@ -299,6 +311,16 @@ export class Engine {
       this.scenesModule[sc.id](api);
       const ink = raw?.box();
       if (ink) this.layoutLog.push({ kind: 'ink', at: 0, out: Infinity, box: ink });
+      // The ambient motion layer draws on top of the scene, inside the same
+      // camera transform. It is skipped while the camera is planned, so it
+      // never disturbs the layout, and skipped while drawing the low
+      // resolution scratch passes that only collect events or text.
+      if (this.ambient && !this.planning && !this.recorder && !this.textLog) {
+        const plan = this.ambientPlans?.get(index);
+        if (plan) {
+          drawAmbient(ctx, plan, t, { theme: this.theme, W: this.W, H: this.H, safeTop: this.safeTop, pen: this.pen });
+        }
+      }
     } catch (e) {
       const err = e instanceof Error ? e : new Error(String(e));
       err.scene = sc.id;
@@ -318,7 +340,6 @@ export class Engine {
   planCameras() {
     this.cameraPlans = new Map();
     this.continued = new Set();
-    if (this.config.camera === 'still') return;
     const scratch = document.createElement('canvas');
     scratch.width = 16;
     scratch.height = 16;
@@ -329,6 +350,8 @@ export class Engine {
     const usable = { x0: 0, y0: 0, x1: this.W, y1: this.H };
     if (this.appArea) Object.assign(usable, { x0: this.appArea.left, y0: this.appArea.top, x1: this.appArea.right, y1: this.appArea.bottom });
     if (this.captionBand) usable.y1 = Math.min(usable.y1, this.captionBand.top);
+    // Measure each scene once. The ambient layer plans from the same layout,
+    // so it still works when a scene keeps a still camera.
     const layouts = this.timeline.scenes.map((sc) => {
       this.layoutLog = [];
       this.planning = true;
@@ -343,6 +366,20 @@ export class Engine {
         this.planning = false;
       }
     });
+    this.ambientLayouts = layouts;
+    if (this.ambient) {
+      const { plans, stats } = planVideoAmbient(layouts, this.timeline.scenes, { interval: this.ambientInterval });
+      this.ambientPlans = plans;
+      this.ambientStats = stats;
+      if (this.config.debug || (typeof globalThis !== 'undefined' && globalThis.explainrooDebug)) {
+        for (const row of stats.perScene) console.log(`ambient: scene "${row.scene}" -> ${row.beats} beats, longest dead air ${row.maxGap}s`);
+        console.log(`ambient: ${stats.injected} beats total, longest dead air ${Math.round(stats.maxGap * 100) / 100}s (interval ${this.ambientInterval}ms)`);
+      }
+    } else {
+      this.ambientPlans = new Map();
+      this.ambientStats = { injected: 0, maxGap: 0, perScene: [] };
+    }
+    if (this.config.camera === 'still') return;
     this.timeline.scenes.forEach((sc, i) => {
       if (!layouts[i]) return;
       const prev = i > 0 ? this.cameraPlans.get(i - 1) : null;

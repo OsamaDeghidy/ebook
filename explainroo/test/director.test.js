@@ -314,3 +314,12 @@ test("an arrow's label does not count on its own when a scene continues the one 
   const one = [card(200), card(780), arrow(470)].map((e) => ({ ...e, at: -1 }));
   assert.ok(continues(two, one, { x0: 0, y0: 0, x1: 1920, y1: 1080 }));
 });
+
+test('scene title banner and lower-third branding bar do not abort camera zoom into center content', () => {
+  // Title banner at y: 105 (w: 1200), center content card, and lower-third at y: 1025
+  const titleBanner = { kind: 'text', at: 0, out: Infinity, box: { x: 960, y: 105, w: 1200, h: 50 } };
+  const centerCard = { kind: 'shape', at: 1.5, out: Infinity, box: { x: 960, y: 540, w: 400, h: 220 } };
+  const lowerThird = { kind: 'text', at: 0, out: Infinity, box: { x: 960, y: 1025, w: 800, h: 40 } };
+  const shot = compose([centerCard], [titleBanner, centerCard, lowerThird], view, frame);
+  assert.ok(shot.z > 1.2, `expected zoom > 1.2 on center card, got ${shot.z}`);
+});

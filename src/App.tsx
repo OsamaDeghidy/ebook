@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, Suspense } from 'react';
 import { BrowserRouter, Routes, Route, useNavigate, useParams, Link, useLocation, Navigate } from 'react-router-dom';
 import ReactMarkdown from 'react-markdown';
 import {
@@ -16,19 +16,24 @@ import { MarketplaceView } from './components/MarketplaceView';
 import { LandingPageView } from './components/LandingPageView';
 import { AuthModal } from './components/AuthModal';
 import { AddExternalBookModal } from './components/AddExternalBookModal';
-import { AdminInstructorHub } from './components/admin/AdminInstructorHub';
-import { EduReelsFeedView } from './components/reels/EduReelsFeedView';
 import { FaqPageView } from './components/FaqPageView';
 import { AboutPageView } from './components/AboutPageView';
-import BookDetailsRoute from './routes/BookDetailsRoute';
-import InstructorProfileRoute from './routes/InstructorProfileRoute';
 import { SupportModal } from './components/support/SupportModal';
 import { ToastContainer, showToast } from './components/common/Toast';
 import { supabase } from './lib/supabase';
 import { ErrorBoundary } from './components/ErrorBoundary';
+import { RouteLoadingFallback } from './components/common/RouteLoadingFallback';
 import { getPlatformConfig, syncPlatformConfigWithServer, PlatformConfig } from './services/platformConfigService';
 import { LanguageProvider, useLanguage } from './i18n/LanguageContext';
 import { LanguageSelector } from './components/common/LanguageSelector';
+
+// 🚀 Route Code-Splitting: Lazy-loaded heavy route chunks & interactive modules
+const AdminInstructorHub = React.lazy(() => import('./components/admin/AdminInstructorHub'));
+const BookDetailsRoute = React.lazy(() => import('./routes/BookDetailsRoute'));
+const EduReelsFeedView = React.lazy(() => import('./components/reels/EduReelsFeedView'));
+const InstructorProfileRoute = React.lazy(() => import('./routes/InstructorProfileRoute'));
+const DynamicDomainSandbox = React.lazy(() => import('./components/DynamicDomainSandbox'));
+const InteractiveLabView = React.lazy(() => import('./components/InteractiveLabView'));
 
 function AppContent() {
   const { t, language, dir } = useLanguage();
@@ -559,17 +564,61 @@ function AppContent() {
       const data = await res.json();
       let generatedEbook: any = data.ebook || null;
       if (!generatedEbook && data.jobId) {
+        let attempts = 0;
+        const maxAttempts = 200; // ~12-14 minutes maximum polling time
+        const maxDurationMs = 12 * 60 * 1000; // 12 minutes hard threshold (prevents false timeouts during 4-6 min generations)
+        const pollStartTime = Date.now();
+        let delayMs = 2500;
+        let consecutiveFailures = 0;
+        const maxConsecutiveFailures = 10; // Tolerate transient network or server glitches
+
         while (!generatedEbook) {
-          await new Promise(r => setTimeout(r, 2000));
-          const pollRes = await fetch(`/api/ebooks/tasks/${data.jobId}`);
-          if (pollRes.ok) {
-            const jobData = await pollRes.json();
-            setProgressPercent(jobData.progressPercent);
-            setProgressStep(jobData.progressStep);
-            if (jobData.status === 'completed') {
-              generatedEbook = jobData.result;
-            } else if (jobData.status === 'failed') {
-              throw new Error(jobData.error || "فشل التوليد");
+          attempts++;
+          const elapsedMs = Date.now() - pollStartTime;
+          if (attempts > maxAttempts || elapsedMs > maxDurationMs) {
+            throw new Error("استغرق إنشاء الكتاب وقتاً أطول من المتوقع. يرجى إعادة المحاولة لاحقاً.");
+          }
+
+          await new Promise(r => setTimeout(r, delayMs));
+          delayMs = Math.min(4000, Math.round(delayMs * 1.05)); // Gentle backoff capped at 4s for responsive progress updates
+
+          try {
+            const pollRes = await fetch(`/api/ebooks/tasks/${data.jobId}`);
+            if (pollRes.status >= 500) {
+              consecutiveFailures++;
+              if (consecutiveFailures >= maxConsecutiveFailures) {
+                throw new Error(`تعذر الاتصال بخادم التوليد (رمز الخطأ: ${pollRes.status}).`);
+              }
+              continue;
+            }
+
+            if (pollRes.ok) {
+              consecutiveFailures = 0;
+              const jobData = await pollRes.json();
+              if (typeof jobData.progressPercent === 'number') {
+                setProgressPercent(jobData.progressPercent);
+              }
+              if (jobData.progressStep) {
+                setProgressStep(jobData.progressStep);
+              }
+              if (jobData.status === 'completed') {
+                generatedEbook = jobData.result;
+              } else if (jobData.status === 'failed') {
+                throw new Error(jobData.error || "فشل التوليد");
+              }
+            } else {
+              consecutiveFailures++;
+              if (consecutiveFailures >= maxConsecutiveFailures) {
+                throw new Error("حدث خطأ متكرر أثناء جلب حالة التوليد.");
+              }
+            }
+          } catch (pollErr: any) {
+            if (pollErr.message && (pollErr.message.includes("تعذر الاتصال") || pollErr.message.includes("فشل التوليد") || pollErr.message.includes("حدث خطأ متكرر"))) {
+              throw pollErr;
+            }
+            consecutiveFailures++;
+            if (consecutiveFailures >= maxConsecutiveFailures) {
+              throw new Error("تعذر جلب حالة المهمة بعد عدة محاولات.");
             }
           }
         }
@@ -1277,18 +1326,22 @@ function AppContent() {
               <Navigate to="/marketplace" replace />
             ) : (
               <div className="p-4 sm:p-6 max-w-7xl mx-auto w-full space-y-6">
-                <AdminInstructorHub
-                  books={ebooks}
-                  userRole={userRole}
-                  isAdminMode={isAdminMode}
-                  currentUser={currentUser}
-                  onBackToMarketplace={() => navigate('/marketplace')}
-                  onLaunchBook={(id) => navigate(`/book/${id}`)}
-                  onTogglePublish={handleTogglePublish}
-                  onDeleteBook={handleDeleteBook}
-                  onOpenCreateModal={() => setIsAiCreateModalOpen(true)}
-                  onOpenExternalModal={() => setIsExternalModalOpen(true)}
-                />
+                <ErrorBoundary title="تعذر تحميل لوحة إدارة المنصة / Admin Hub Error">
+                  <Suspense fallback={<RouteLoadingFallback message="جاري تجهيز لوحة إدارة المنصة المركزية..." />}>
+                    <AdminInstructorHub
+                      books={ebooks}
+                      userRole={userRole}
+                      isAdminMode={isAdminMode}
+                      currentUser={currentUser}
+                      onBackToMarketplace={() => navigate('/marketplace')}
+                      onLaunchBook={(id) => navigate(`/book/${id}`)}
+                      onTogglePublish={handleTogglePublish}
+                      onDeleteBook={handleDeleteBook}
+                      onOpenCreateModal={() => setIsAiCreateModalOpen(true)}
+                      onOpenExternalModal={() => setIsExternalModalOpen(true)}
+                    />
+                  </Suspense>
+                </ErrorBoundary>
               </div>
             )
           } />
@@ -1319,42 +1372,54 @@ function AppContent() {
               </div>
             ) : (
               <div className="p-4 sm:p-6 max-w-7xl mx-auto w-full space-y-6">
-                <AdminInstructorHub
-                  books={ebooks}
-                  userRole={userRole}
-                  isAdminMode={isAdminMode}
-                  currentUser={currentUser}
-                  onBackToMarketplace={() => navigate('/marketplace')}
-                  onLaunchBook={(id) => navigate(`/book/${id}`)}
-                  onTogglePublish={handleTogglePublish}
-                  onDeleteBook={handleDeleteBook}
-                  onOpenCreateModal={() => setIsAiCreateModalOpen(true)}
-                  onOpenExternalModal={() => setIsExternalModalOpen(true)}
-                />
+                <ErrorBoundary title="تعذر تحميل استوديو المعلم / Instructor Studio Error">
+                  <Suspense fallback={<RouteLoadingFallback message="جاري تجهيز استوديو المعلم وإدارة الكروت..." />}>
+                    <AdminInstructorHub
+                      books={ebooks}
+                      userRole={userRole}
+                      isAdminMode={isAdminMode}
+                      currentUser={currentUser}
+                      onBackToMarketplace={() => navigate('/marketplace')}
+                      onLaunchBook={(id) => navigate(`/book/${id}`)}
+                      onTogglePublish={handleTogglePublish}
+                      onDeleteBook={handleDeleteBook}
+                      onOpenCreateModal={() => setIsAiCreateModalOpen(true)}
+                      onOpenExternalModal={() => setIsExternalModalOpen(true)}
+                    />
+                  </Suspense>
+                </ErrorBoundary>
               </div>
             )
           } />
           <Route path="/instructor/:id" element={
-            <InstructorProfileRoute 
-              books={ebooks} 
-              currentUser={currentUser}
-              userRole={userRole}
-              isAdminMode={isAdminMode}
-              onOpenCreateModal={() => setIsAiCreateModalOpen(true)}
-            />
+            <ErrorBoundary title="تعذر تحميل الملف التعريفي للمعلم / Instructor Profile Error">
+              <Suspense fallback={<RouteLoadingFallback message="جاري استدعاء بيانات المعلم ومقرراته..." />}>
+                <InstructorProfileRoute 
+                  books={ebooks} 
+                  currentUser={currentUser}
+                  userRole={userRole}
+                  isAdminMode={isAdminMode}
+                  onOpenCreateModal={() => setIsAiCreateModalOpen(true)}
+                />
+              </Suspense>
+            </ErrorBoundary>
           } />
           <Route path="/book/:id" element={
             <div className="p-4 sm:p-6 max-w-7xl mx-auto w-full space-y-6">
-              <BookDetailsRoute
-                books={ebooks}
-                setEbooks={setEbooks}
-                hasGeminiKey={hasGeminiKey}
-                purchasedBookIds={purchasedBookIds}
-                onPurchaseBook={handlePurchaseBook}
-                userRole={userRole}
-                isAdminMode={isAdminMode}
-                currentUser={currentUser}
-              />
+              <ErrorBoundary title="تعذر تحميل تفاصيل المقرر الدراسي / Book Details Error">
+                <Suspense fallback={<RouteLoadingFallback message="جاري تحضير محتوى المذكرة والدراسة الذكية..." />}>
+                  <BookDetailsRoute
+                    books={ebooks}
+                    setEbooks={setEbooks}
+                    hasGeminiKey={hasGeminiKey}
+                    purchasedBookIds={purchasedBookIds}
+                    onPurchaseBook={handlePurchaseBook}
+                    userRole={userRole}
+                    isAdminMode={isAdminMode}
+                    currentUser={currentUser}
+                  />
+                </Suspense>
+              </ErrorBoundary>
             </div>
           } />
           <Route path="/faq" element={<FaqPageView />} />
@@ -1380,18 +1445,26 @@ function AppContent() {
             </div>
           } />
           <Route path="/reels" element={
-            <EduReelsFeedView
-              currentUser={currentUser}
-              onBack={() => navigate(-1)}
-              onOpenBook={(bookId, chapterId) => navigate(`/book/${bookId}`)}
-            />
+            <ErrorBoundary title="تعذر تحميل منصة الريلز التعليمية / EduReels Error">
+              <Suspense fallback={<RouteLoadingFallback message="جاري تشغيل منصة الريلز التعليمية الذكية..." />}>
+                <EduReelsFeedView
+                  currentUser={currentUser}
+                  onBack={() => navigate(-1)}
+                  onOpenBook={(bookId, chapterId) => navigate(`/book/${bookId}`)}
+                />
+              </Suspense>
+            </ErrorBoundary>
           } />
           <Route path="/book/:bookId/reels" element={
-            <EduReelsFeedView
-              currentUser={currentUser}
-              onBack={() => navigate(-1)}
-              onOpenBook={(bookId, chapterId) => navigate(`/book/${bookId}`)}
-            />
+            <ErrorBoundary title="تعذر تحميل ريلز المذكرة / Book Reels Error">
+              <Suspense fallback={<RouteLoadingFallback message="جاري تحضير فيديوهات وريلز المذكرة..." />}>
+                <EduReelsFeedView
+                  currentUser={currentUser}
+                  onBack={() => navigate(-1)}
+                  onOpenBook={(bookId, chapterId) => navigate(`/book/${bookId}`)}
+                />
+              </Suspense>
+            </ErrorBoundary>
           } />
         </Routes>
       </main>

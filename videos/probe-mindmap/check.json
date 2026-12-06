@@ -1,0 +1,162 @@
+﻿{
+  "issues": [
+    {
+      "level": "error",
+      "scene": "scene1",
+      "t": 16,
+      "message": "\"┘é╪▒╪º╪í╪⌐ ╪º┘ä╪▒╪│┘à ┘à┘å ╪╡┘ü╪¡╪⌐ ╪º┘ä┘à╪░┘â╪▒╪⌐\" overlaps \"┘é╪▒╪º╪í╪⌐ ╪º┘ä╪┤┘â┘ä\""
+    },
+    {
+      "level": "error",
+      "scene": "scene2",
+      "t": 16.25,
+      "message": "\"╪╡┘ü╪¡╪⌐ ╪¼╪»┘è╪»╪⌐: ┘ü┘â╪▒╪⌐ ╪¼╪»┘è╪»╪⌐\" overlaps \"┘é╪▒╪º╪í╪⌐ ╪º┘ä╪┤┘â┘ä\""
+    },
+    {
+      "level": "error",
+      "scene": "scene3",
+      "t": 13.25,
+      "message": "\"╪¬┘å╪¿┘è┘ç ┘ç╪º┘à: ╪¬╪¼┘å╪¿ ╪º┘ä┘ê┘é┘ê╪╣ ┘ü┘è ╪ú╪«╪╖╪º\" overlaps \"╪¬┘ê╪╢┘è╪¡\""
+    },
+    {
+      "level": "warn",
+      "scene": "scene1",
+      "t": null,
+      "message": "the voice check could not confirm \"╪º┘ä╪ú┘ê┘ä┘ë\", \"┘å┘é╪▒╪ú\", \"╪º┘ä╪┤┘â┘ä.\", \"┘å╪│╪¬╪«╪▒╪¼\", \"╪º┘ä╪╣┘ä╪º┘é╪⌐.\", \"╪º┘ä┘å╪¬┘è╪¼╪⌐.\", \"┘å┘ä╪«╪╡.\", \"╪«┘ä╪º╪╡╪⌐.\". It heard: \"Arabic alif, Arabic clam, Arabic kamzata, alif, Arabic wao, Arabic clam, Arabic calif makzura, Arabic noon, Arabic calf, Arabic rot, Arabic kamzata, alif, Arabic alif, Arabic clam, Arabic sheen, Arabi\". If a word is mispronounced, write it as {shown|spoken} in script.md."
+    },
+    {
+      "level": "warn",
+      "scene": "scene2",
+      "t": null,
+      "message": "the voice check could not confirm \"╪º┘ä╪½╪º┘å┘è╪⌐\", \"╪╡┘ü╪¡╪⌐\", \"╪¼╪»┘è╪»╪⌐.\", \"┘é╪▒╪º╪í╪⌐.\", \"╪¬╪¡┘ä┘è┘ä.\", \"┘å╪¬┘è╪¼╪⌐.\", \"╪«┘ä╪º╪╡╪⌐.\", \"╪º┘å╪¬┘ç┘ë.\". It heard: \"Arabic kalif, Arabic clam, Arabic set, Arabic kalif, Arabic noon, Arabic yet, Arabic tetmer Buddha, Arabic sadda, Arabic fat, Arabic yet, Arabic tetmer Buddha, Arabic sheme, Arabic dau, Arabic yet, Ar\". If a word is mispronounced, write it as {shown|spoken} in script.md."
+    },
+    {
+      "level": "warn",
+      "scene": "scene3",
+      "t": null,
+      "message": "the voice check could not confirm \"╪º┘ä╪½╪º┘ä╪½╪⌐\", \"╪¬┘å╪¿┘è┘ç.\", \"╪¬┘ê╪╢┘è╪¡.\", \"┘é╪º╪╣╪»╪⌐.\". It heard: \"Arabic kalif, Arabic clam, Arabic set, Arabic kalif, Arabic clam, Arabic set, Arabic tatmerbouda, Arabic tat, Arabic noon, Arabic ba, Arabic yet, Arabic ha. Arabic fat Arabic cat. Arabic tat arbikwau \". If a word is mispronounced, write it as {shown|spoken} in script.md."
+    },
+    {
+      "level": "warn",
+      "scene": "scene1",
+      "t": 15.75,
+      "message": "\"┘é╪▒╪º╪í╪⌐ ╪º┘ä╪┤┘â┘ä\" is 22px, hard to read (use at least 24px)"
+    },
+    {
+      "level": "warn",
+      "scene": "scene1",
+      "t": 40.25,
+      "message": "\"╪¬╪¡┘ä┘è┘ä\" is 22px, hard to read (use at least 24px)"
+    },
+    {
+      "level": "warn",
+      "scene": "scene1",
+      "t": 40.25,
+      "message": "\"╪¬╪¡┘ä┘è┘ä\" has low contrast against its background (2.2:1); use color: 'ink' (14.3:1)"
+    },
+    {
+      "level": "warn",
+      "scene": "scene1",
+      "t": 43.5,
+      "message": "\"┘è╪▒╪¿╪╖\" is 20px, hard to read (use at least 24px)"
+    },
+    {
+      "level": "warn",
+      "scene": "scene1",
+      "t": 48.5,
+      "message": "\"╪º┘ä┘å╪¬┘è╪¼╪⌐\" is 22px, hard to read (use at least 24px)"
+    },
+    {
+      "level": "warn",
+      "scene": "scene2",
+      "t": 16,
+      "message": "\"┘é╪▒╪º╪í╪⌐ ╪º┘ä╪┤┘â┘ä\" is 22px, hard to read (use at least 24px)"
+    },
+    {
+      "level": "warn",
+      "scene": "scene2",
+      "t": 25,
+      "message": "\"╪¬╪¡┘ä┘è┘ä\" is 22px, hard to read (use at least 24px)"
+    },
+    {
+      "level": "warn",
+      "scene": "scene2",
+      "t": 25,
+      "message": "\"╪¬╪¡┘ä┘è┘ä\" has low contrast against its background (2.2:1); use color: 'ink' (14.3:1)"
+    },
+    {
+      "level": "warn",
+      "scene": "scene2",
+      "t": 29.5,
+      "message": "\"┘è╪▒╪¿╪╖\" is 20px, hard to read (use at least 24px)"
+    },
+    {
+      "level": "warn",
+      "scene": "scene2",
+      "t": 32,
+      "message": "\"╪º┘ä┘å╪¬┘è╪¼╪⌐\" is 22px, hard to read (use at least 24px)"
+    },
+    {
+      "level": "warn",
+      "scene": "scene3",
+      "t": 13,
+      "message": "\"╪¬┘ê╪╢┘è╪¡\" has low contrast against its background (2.2:1); use color: 'ink' (14.3:1)"
+    },
+    {
+      "level": "hint",
+      "scene": "scene1",
+      "t": null,
+      "message": "the narration runs 58s; long scenes are easier to follow when split"
+    },
+    {
+      "level": "hint",
+      "scene": "scene2",
+      "t": null,
+      "message": "the narration runs 42s; long scenes are easier to follow when split"
+    },
+    {
+      "level": "hint",
+      "scene": "scene1",
+      "t": 0.2,
+      "message": "no new element for 15.0s (from 0.2s); consider revealing something on a cue in that stretch"
+    },
+    {
+      "level": "hint",
+      "scene": "scene1",
+      "t": 15.23,
+      "message": "no new element for 11.5s (from 15.2s); consider revealing something on a cue in that stretch"
+    },
+    {
+      "level": "hint",
+      "scene": "scene1",
+      "t": 26.73,
+      "message": "no new element for 12.9s (from 26.7s); consider revealing something on a cue in that stretch"
+    },
+    {
+      "level": "hint",
+      "scene": "scene1",
+      "t": 52.41,
+      "message": "no new element for 6.8s (from 52.4s); consider revealing something on a cue in that stretch"
+    },
+    {
+      "level": "hint",
+      "scene": "scene2",
+      "t": 0.2,
+      "message": "no new element for 15.3s (from 0.2s); consider revealing something on a cue in that stretch"
+    },
+    {
+      "level": "hint",
+      "scene": "scene2",
+      "t": 36.2,
+      "message": "no new element for 6.8s (from 36.2s); consider revealing something on a cue in that stretch"
+    },
+    {
+      "level": "hint",
+      "scene": "scene3",
+      "t": 16.52,
+      "message": "no new element for 6.6s (from 16.5s); consider revealing something on a cue in that stretch"
+    }
+  ],
+  "duration": 125.3,
+  "scenes": 3
+}

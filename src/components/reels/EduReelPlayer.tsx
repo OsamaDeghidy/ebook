@@ -55,7 +55,10 @@ export const EduReelPlayer: React.FC<EduReelPlayerProps> = ({
   const [isDownloadModalOpen, setIsDownloadModalOpen] = useState(false);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const recordedStreamRef = useRef<MediaStream | null>(null);
+  const recordingIntervalRef = useRef<any>(null);
   const recordedChunksRef = useRef<Blob[]>([]);
+  const currentTimeRef = useRef(0);
+  const lastStateUpdateTimeRef = useRef(0);
   
   // Hovered word for interactive dictionary lookup
   const [hoveredWord, setHoveredWord] = useState<string | null>(null);
@@ -180,7 +183,7 @@ export const EduReelPlayer: React.FC<EduReelPlayerProps> = ({
     }
   }, [isMuted]);
 
-  // ⏱️ Ultra-Smooth 60FPS High-Precision Audio Clock & Synchronizer (Zero Lag)
+  // ⏱️ High-Precision Audio Clock & Synchronizer (Throttled React State to Prevent 60-120FPS Re-render Loop)
   useEffect(() => {
     if (!isActive || !isPlaying) return;
 
@@ -189,7 +192,15 @@ export const EduReelPlayer: React.FC<EduReelPlayerProps> = ({
     const syncClock = () => {
       if (audioRef.current && !audioRef.current.paused) {
         const exactTime = audioRef.current.currentTime;
-        setCurrentTimeSec(exactTime);
+        currentTimeRef.current = exactTime;
+
+        // Throttle state updates to ~10-15 FPS (every ~75-100ms) or on loop completion
+        // This decouples 60-120Hz rAF polling from triggering React component tree re-renders
+        const timeSinceLastState = Math.abs(exactTime - lastStateUpdateTimeRef.current);
+        if (timeSinceLastState >= 0.08 || exactTime < lastStateUpdateTimeRef.current) {
+          lastStateUpdateTimeRef.current = exactTime;
+          setCurrentTimeSec(exactTime);
+        }
 
         if (exactTime >= totalDuration && totalDuration > 0) {
           if (audioRef.current) {
@@ -203,6 +214,8 @@ export const EduReelPlayer: React.FC<EduReelPlayerProps> = ({
             body: JSON.stringify({ userId: currentUser?.id, type: 'complete' })
           }).catch(() => {});
 
+          currentTimeRef.current = 0;
+          lastStateUpdateTimeRef.current = 0;
           setCurrentTimeSec(0);
         }
       }
@@ -213,9 +226,45 @@ export const EduReelPlayer: React.FC<EduReelPlayerProps> = ({
     return () => cancelAnimationFrame(animFrameId);
   }, [isActive, isPlaying, totalDuration, reel.id, currentUser]);
 
+  // Global Unmount & Media Cleanup (Prevent MediaStream, Audio & Timer Leaks)
+  useEffect(() => {
+    return () => {
+      if (recordingIntervalRef.current) {
+        clearInterval(recordingIntervalRef.current);
+        recordingIntervalRef.current = null;
+      }
+      if (mediaRecorderRef.current && mediaRecorderRef.current.state === 'recording') {
+        try {
+          mediaRecorderRef.current.stop();
+        } catch (e) {}
+      }
+      if (recordedStreamRef.current) {
+        recordedStreamRef.current.getTracks().forEach((track) => {
+          try {
+            track.stop();
+          } catch (e) {}
+        });
+        recordedStreamRef.current = null;
+      }
+      if (ambientAudioRef.current) {
+        try {
+          ambientAudioRef.current.pause();
+          ambientAudioRef.current.currentTime = 0;
+        } catch (e) {}
+      }
+      if (audioRef.current) {
+        try {
+          audioRef.current.pause();
+        } catch (e) {}
+      }
+    };
+  }, []);
+
   // Reset when becoming active or changing reel
   useEffect(() => {
     if (isActive) {
+      currentTimeRef.current = 0;
+      lastStateUpdateTimeRef.current = 0;
       setCurrentTimeSec(0);
       setIsPlaying(true);
       setIsQuizActive(false);
@@ -426,17 +475,23 @@ export const EduReelPlayer: React.FC<EduReelPlayerProps> = ({
       }
 
       // Automatically finalize when playback finishes
+      if (recordingIntervalRef.current) {
+        clearInterval(recordingIntervalRef.current);
+      }
       const interval = setInterval(() => {
         if (audioRef.current && (audioRef.current.currentTime >= totalDuration - 0.5 || audioRef.current.ended)) {
           clearInterval(interval);
+          recordingIntervalRef.current = null;
           if (mediaRecorderRef.current && mediaRecorderRef.current.state === 'recording') {
             mediaRecorderRef.current.stop();
           }
         }
       }, 300);
+      recordingIntervalRef.current = interval;
 
       stream.getVideoTracks()[0].onended = () => {
         clearInterval(interval);
+        recordingIntervalRef.current = null;
         if (mediaRecorderRef.current && mediaRecorderRef.current.state === 'recording') {
           mediaRecorderRef.current.stop();
         }
@@ -449,11 +504,16 @@ export const EduReelPlayer: React.FC<EduReelPlayerProps> = ({
   };
 
   const stopLiveRecording = () => {
+    if (recordingIntervalRef.current) {
+      clearInterval(recordingIntervalRef.current);
+      recordingIntervalRef.current = null;
+    }
     if (mediaRecorderRef.current && mediaRecorderRef.current.state === 'recording') {
       mediaRecorderRef.current.stop();
     }
     if (recordedStreamRef.current) {
       recordedStreamRef.current.getTracks().forEach(t => t.stop());
+      recordedStreamRef.current = null;
     }
     setIsLiveRecording(false);
   };

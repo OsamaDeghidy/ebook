@@ -682,5 +682,59 @@
     "current_uses": 1,
     "used_at": "2026-12-03T13:16:57.691Z",
     "created_at": "2026-12-03T13:16:57.691Z"
+  },
+  {
+    "code": "SMP-STEM-1796429926810",
+    "book_id": null,
+    "voucher_type": "book_access",
+    "is_used": true,
+    "used_by": "student@example.com",
+    "used_by_user_id": null,
+    "current_uses": 1,
+    "used_at": "2026-12-05T00:18:47.750Z",
+    "created_at": "2026-12-05T00:18:47.750Z"
+  },
+  {
+    "code": "SMP-STEM-1796429986175",
+    "book_id": null,
+    "voucher_type": "book_access",
+    "is_used": true,
+    "used_by": "student@example.com",
+    "used_by_user_id": null,
+    "current_uses": 1,
+    "used_at": "2026-12-05T00:19:46.274Z",
+    "created_at": "2026-12-05T00:19:46.274Z"
+  },
+  {
+    "code": "OSR-4ZMD-2204",
+    "book_id": null,
+    "voucher_type": "book_access",
+    "credit_amount": 0,
+    "price_printed": 150,
+    "commission_rate": 15,
+    "commission_amount": 22.5,
+    "created_by": "e2e-instructor",
+    "created_by_user_id": null,
+    "author_name": "أ. اختبار",
+    "is_used": true,
+    "used_by": "e2e-redeemer@example.com",
+    "used_at": "2026-12-05T03:21:11.511Z",
+    "is_cancelled": false,
+    "cancelled_at": null,
+    "cancellation_deadline": "2026-12-06T03:21:11.002Z",
+    "created_at": "2026-12-05T03:21:11.002Z",
+    "used_by_user_id": null,
+    "current_uses": 1
+  },
+  {
+    "code": "SMP-STEM-1796440872018",
+    "book_id": null,
+    "voucher_type": "book_access",
+    "is_used": true,
+    "used_by": "student@example.com",
+    "used_by_user_id": null,
+    "current_uses": 1,
+    "used_at": "2026-12-05T03:21:12.231Z",
+    "created_at": "2026-12-05T03:21:12.231Z"
   }
 ]

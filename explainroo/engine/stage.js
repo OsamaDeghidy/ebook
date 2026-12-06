@@ -9,6 +9,8 @@ import { layoutText, lineStartX } from './text.js';
 import { clipFrame, clipURL } from './clips.js';
 import { highlightLine, codeTokens, matchTokens, resolveCodeSteps, codeMorphState } from './code.js';
 import { DOODLES, STICKMAN_POSES, resolveDoodle, resolveStickmanPose } from './doodles.js';
+import { kmapGrid, matrixGrid, truthTable, logicGate } from './widgets.js';
+import { drawAmbient } from './ambient.js';
 
 const DEFAULT_DUR = { draw: 0.9, write: 0.8, pop: 0.6, rise: 0.75, fade: 0.6, zoom: 0.75, drop: 0.75, grow: 1.0, none: 0.001, 'slide-left': 0.75, 'slide-right': 0.75, 'slide-up': 0.75, 'slide-down': 0.75 };
 const ENTERS = ['draw', 'write', 'type', 'words', 'sync', 'pop', 'rise', 'fade', 'zoom', 'drop', 'grow', 'none', 'slide-left', 'slide-right', 'slide-up', 'slide-down'];
@@ -58,6 +60,9 @@ export class Stage {
     this._kindSeq = Object.create(null);
     this._suppress = 0;
     this._camMoved = false;
+    // The hard keep-clear line at the top of the frame (engine.safeTop).
+    // Nothing the content layer draws through the helpers below goes above it.
+    this.safeTop = engine.safeTop ?? 0;
   }
 
   // The UI kit for product demos (engine/ui.js): app cards, fields, buttons,
@@ -352,10 +357,11 @@ export class Stage {
   }
 
   // Records an element's place and timing for the automatic camera. x, y is
-  // the center in local coordinates.
-  _logLayout(kind, at, out, x, y, w, h) {
+  // the center in local coordinates. `extra` is attached as-is (an arrow's
+  // real endpoints, for instance).
+  _logLayout(kind, at, out, x, y, w, h, extra = null) {
     if (!this.engine.layoutLog) return;
-    this._attach(kind, at, out, this._designBox(x, y, w, h));
+    this._attach(kind, at, out, this._designBox(x, y, w, h), extra);
   }
 
   // A box inside an element drawn at (ax, ay), in scene coordinates, with
@@ -635,6 +641,41 @@ export class Stage {
     return this.platform ? this.safe.y + this.safe.h * f : this.H * f;
   }
 
+  // ---------- safe top (headers never clip) ----------
+
+  // The lowest y a glyph top may reach before it would touch the top of the
+  // frame. Content placed at or below this never clips its top, even with the
+  // stacked diacritics of Arabic and Devanagari. Use it in place of a fixed
+  // heading y (105 in 16:9, 150 in 9:16 used to clip).
+  top() {
+    return Math.max(this.safe.y, this.safeTop);
+  }
+
+  // A y for a header of `height` px that keeps its top below the safe line.
+  headerY(height = 104, o = {}) {
+    const gap = o.gap ?? Math.round(this.H * 0.02);
+    const top = this.top() + gap;
+    return top + height / 2;
+  }
+
+  // Pushes a y down until a box of `height` px fits below the safe line.
+  reserveTop(y, height = 0) {
+    const min = this.top() + height / 2;
+    return Math.max(y, min);
+  }
+
+  // A layout box (x, y, w, h) nudged down so its top clears the safe line.
+  // Handy when a card is placed by a fixed y.
+  keepBelowTop(box) {
+    const need = this.top() + (box.h ?? 0) / 2;
+    return (box.y ?? 0) >= need ? box : { ...box, y: need };
+  }
+
+  // Whether a point or box top is inside the keep-clear zone.
+  clippedByTop(y) {
+    return y < this.top();
+  }
+
   title(str, o = {}) {
     return this._text(str, { font: 'display', size: 104, y: this._y(0.44), maxWidth: this._w(0.82), lineHeight: 1.12, ...o }, 'title');
   }
@@ -710,7 +751,10 @@ export class Stage {
     const oy = -lay.height / 2;
     const glow = th.stroke.glow && o.glow !== false && kind === 'title' ? th.stroke.glow : 0;
 
+    const arabicRegex = /[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\uFB50-\uFDFF\uFE70-\uFEFF]/;
     const drawWord = (w, lx, ly, alpha = 1, dy = 0) => {
+      ctx.save();
+      ctx.direction = arabicRegex.test(w.text) ? 'rtl' : 'ltr';
       ctx.fillStyle = w.accent ? accent : color;
       if (glow && w.accent) {
         ctx.shadowColor = withAlpha(accent, 0.55);
@@ -721,6 +765,7 @@ export class Stage {
       ctx.fillText(w.text, lx, ly + dy);
       ctx.globalAlpha = prev;
       ctx.shadowBlur = 0;
+      ctx.restore();
     };
 
     if (life.enter === 'write') {
@@ -732,24 +777,40 @@ export class Stage {
         const show = Math.min(line.width, reveal);
         reveal -= line.width;
         if (show <= 0) return;
-        ctx.save();
-        ctx.beginPath();
         if (line.isRtl) {
-          ctx.rect(lx0 + line.width - show, oy + line.y - lay.ascent - size * 0.3, show + size, lay.lineHeight + size * 0.5);
+          // For RTL Arabic text: do NOT use sliding rect clip that slices cursive glyphs in half!
+          // Replace with whole-word smooth reveal to preserve connected cursive ligatures
+          const numWords = line.words.length;
+          if (numWords > 0) {
+            const lineP = clamp(show / Math.max(1, line.width));
+            line.words.forEach((w, i) => {
+              const wStart = i / numWords;
+              const wEnd = (i + 1) / numWords;
+              if (lineP < wStart) return;
+              const wp = clamp((lineP - wStart) / (wEnd - wStart));
+              const alpha = ease.out(wp);
+              const dy = (1 - alpha) * 4;
+              drawWord(w, lx0 + w.x, oy + line.y, alpha, dy);
+            });
+          } else {
+            const alpha = clamp(show / Math.max(1, line.width));
+            ctx.save();
+            ctx.direction = 'rtl';
+            ctx.fillStyle = color;
+            ctx.textAlign = align;
+            const tx = align === 'center' ? (ox + lay.width / 2) : align === 'right' ? (ox + lay.width) : lx0;
+            ctx.globalAlpha = ctx.globalAlpha * alpha;
+            ctx.fillText(line.text, tx, oy + line.y);
+            ctx.restore();
+          }
         } else {
+          ctx.save();
+          ctx.beginPath();
           ctx.rect(lx0 - size, oy + line.y - lay.ascent - size * 0.3, show + size, lay.lineHeight + size * 0.5);
-        }
-        ctx.clip();
-        if (line.isRtl && !line.words.some((w) => w.accent)) {
-          ctx.fillStyle = color;
-          ctx.textAlign = align;
-          const tx = align === 'center' ? (ox + lay.width / 2) : align === 'right' ? (ox + lay.width) : lx0;
-          ctx.fillText(line.text, tx, oy + line.y);
-          ctx.textAlign = 'left';
-        } else {
+          ctx.clip();
           for (const w of line.words) drawWord(w, lx0 + w.x, oy + line.y);
+          ctx.restore();
         }
-        ctx.restore();
       });
     } else if (life.enter === 'type') {
       let chars = Math.floor(plain.length * clamp(life.local / Math.max(0.01, life.dur)) + 1e-6);
@@ -776,6 +837,8 @@ export class Stage {
       lay.lines.forEach((line) => {
         const lx0 = ox + lineStartX(line, lay.width, align);
         if (line.isRtl && !line.words.some((w) => w.accent)) {
+          ctx.save();
+          ctx.direction = 'rtl';
           ctx.fillStyle = color;
           if (glow && kind === 'title') {
             ctx.shadowColor = withAlpha(color, 0.55);
@@ -788,7 +851,7 @@ export class Stage {
           ctx.fillText(line.text, tx, oy + line.y);
           ctx.globalAlpha = prev;
           ctx.shadowBlur = 0;
-          ctx.textAlign = 'left';
+          ctx.restore();
         } else {
           for (const w of line.words) drawWord(w, lx0 + w.x, oy + line.y, a);
         }
@@ -869,9 +932,18 @@ export class Stage {
     const maxW = o.w ? o.w - pad * 2 : o.maxWidth ?? 560;
     const lay = label !== undefined && label !== null && label !== '' ? layoutText(ctx, { str: String(label), font, size, maxWidth: maxW, lineHeight: 1.15 }) : null;
     const iconSize = o.icon ? o.iconSize ?? size * 1.55 : 0;
-    const gapIL = lay && o.icon ? size * 0.35 : 0;
-    const contentH = (lay ? lay.height : 0) + iconSize + gapIL;
-    const w = o.w ?? Math.max(o.minW ?? 0, (lay ? lay.width : 0) + pad * 2, iconSize + pad * 2);
+    // Two icon+label compositions share this draw:
+    //  - inline (o.iconInline): the badge sits on the SAME row as the label,
+    //    to its left (or right for o.iconSide === 'right'), with a small gap.
+    //  - stacked (default): the badge sits on its own line above the label.
+    // Inline when a label carries an icon that is a normal badge; an icon much
+    // larger than the text (iconSize > size * 2.1) is an intentional header and
+    // stays stacked above the words. `o.iconInline` overrides either way.
+    const inline = !!(lay && iconSize) && (o.iconInline ?? (iconSize <= size * 2.1));
+    const gapIL = lay && o.icon ? (inline ? size * 0.5 : size * 0.35) : 0;
+    const contentH = inline ? Math.max(lay.height, iconSize) : (lay ? lay.height : 0) + iconSize + gapIL;
+    const contentW = inline ? iconSize + gapIL + lay.width : (lay ? lay.width : 0);
+    const w = o.w ?? Math.max(o.minW ?? 0, contentW + pad * 2, iconSize + pad * 2);
     const h = o.h ?? Math.max(o.minH ?? 0, contentH + pad * 1.4);
     const x = o.x ?? this.cx;
     const y = o.y ?? this.cy;
@@ -893,28 +965,40 @@ export class Stage {
     const top = -contentH / 2;
     const prevA = ctx.globalAlpha;
     ctx.globalAlpha = prevA * prog.text;
-    if (o.icon) this._iconAt(o.icon, 0, top + iconSize / 2, iconSize, colorOf(th, o.iconColor ?? o.color, 'ink'), 1, this._seed('boxicon', o, o.icon), o.iconWeight);
+    // Inline: badge and words on one row (badge to the left, vertically centered
+    // with the text). Stacked: badge on its own line above the words.
+    // The group (badge + gap + words) is centered as one unit, so a long label
+    // never runs into the box edge on the badge side.
+    const iconX = inline ? (o.iconSide === 'right' ? lay.width / 2 + gapIL + iconSize / 2 : -(gapIL + lay.width) / 2) : 0;
+    const textShift = inline ? (o.iconSide === 'right' ? -(gapIL + iconSize) / 2 : (gapIL + iconSize) / 2) : 0;
+    const iconY = inline ? 0 : top + iconSize / 2;
+    if (o.icon) this._iconAt(o.icon, iconX, iconY, iconSize, colorOf(th, o.iconColor ?? o.color, 'ink'), 1, this._seed('boxicon', o, o.icon), o.iconWeight);
     if (lay) {
       ctx.font = font;
       ctx.textBaseline = 'alphabetic';
       ctx.textAlign = 'left';
-      const ty = top + iconSize + gapIL;
+      const ty = inline ? -lay.height / 2 : top + iconSize + gapIL;
       const accent = colorOf(th, o.mark ?? 'accent');
       for (const line of lay.lines) {
-        const lx = -lay.width / 2 + (lay.width - line.width) / 2;
+        const lx = -lay.width / 2 + (lay.width - line.width) / 2 + textShift;
         if (line.isRtl && !line.words.some((w) => w.accent)) {
+          ctx.save();
+          ctx.direction = 'rtl';
           ctx.fillStyle = textColor;
           ctx.textAlign = 'center';
-          ctx.fillText(line.text, 0, ty + line.y);
-          ctx.textAlign = 'left';
+          ctx.fillText(line.text, textShift, ty + line.y);
+          ctx.restore();
         } else {
           for (const wd of line.words) {
+            ctx.save();
+            ctx.direction = /[\u0600-\u06FF]/.test(wd.text) ? 'rtl' : 'ltr';
             ctx.fillStyle = wd.accent ? accent : textColor;
             ctx.fillText(wd.text, lx + wd.x, ty + line.y);
+            ctx.restore();
           }
         }
       }
-      this._logText({ text: plain, x0: -lay.width / 2, y0: ty, x1: lay.width / 2, y1: ty + lay.height, size, fg: textColor, bg: fill });
+      this._logText({ text: plain, x0: -lay.width / 2 + textShift, y0: ty, x1: lay.width / 2 + textShift, y1: ty + lay.height, size, fg: textColor, bg: fill });
     }
     ctx.globalAlpha = prevA;
     ctx.restore();
@@ -929,7 +1013,16 @@ export class Stage {
   line(points, o = {}) {
     const th = this.theme;
     const pts = points.map((p) => this._point(p)).map((p) => [p.x, p.y]);
-    const life = this._life(o, 'line', { enter: o.enter ?? 'draw' });
+    const sfxKind = o.sfx === undefined ? (th.sfx.line || 'scribble') : o.sfx;
+    const life = this._life(o, 'line', { enter: o.enter ?? 'draw', sfx: sfxKind });
+    if (o.ticks || o.sfx === 'tick') {
+      const at = this.time(o.at ?? 0);
+      const dur = life ? life.dur : 0.6;
+      const count = Math.min(8, Math.max(3, pts.length));
+      for (let k = 0; k < count; k++) {
+        this._record('number', at + (k * dur) / count, 0.04, { sfx: 'tick', sfxGain: 0.6 }, { label: `tick#${k}` });
+      }
+    }
     if (this.engine.layoutLog) {
       const xs = pts.map((p) => p[0]);
       const ys = pts.map((p) => p[1]);
@@ -948,7 +1041,15 @@ export class Stage {
 
   path(d, o = {}) {
     const th = this.theme;
-    const life = this._life(o, 'line', { enter: o.enter ?? 'draw' });
+    const sfxKind = o.sfx === undefined ? (th.sfx.line || 'scribble') : o.sfx;
+    const life = this._life(o, 'line', { enter: o.enter ?? 'draw', sfx: sfxKind });
+    if (o.ticks || o.sfx === 'tick') {
+      const at = this.time(o.at ?? 0);
+      const dur = life ? life.dur : 0.6;
+      for (let k = 0; k < 5; k++) {
+        this._record('number', at + (k * dur) / 5, 0.04, { sfx: 'tick', sfxGain: 0.5 }, { label: `tick#${k}` });
+      }
+    }
     if (this.engine.layoutLog) {
       const pts = [];
       for (const { c, v } of absolutize(parsePath(d))) {
@@ -1072,6 +1173,23 @@ export class Stage {
     return g;
   }
 
+  // Smart Visual Widgets: Karnaugh Maps, Mathematical/CS Matrices, Logic Truth Tables, Logic Gates
+  kmapGrid(o = {}) {
+    return kmapGrid(this, o);
+  }
+
+  matrixGrid(o = {}) {
+    return matrixGrid(this, o);
+  }
+
+  truthTable(o = {}) {
+    return truthTable(this, o);
+  }
+
+  logicGate(o = {}) {
+    return logicGate(this, o);
+  }
+
   // from/to: [x, y], {x, y} or an element id (the arrow then stops at its edge).
   arrow(from, to, o = {}) {
     const th = this.theme;
@@ -1096,7 +1214,9 @@ export class Stage {
       const ys = [a.y, b.y, c.y];
       const at = this.time(o.at ?? 0);
       const out = o.out === undefined ? Infinity : this.time(o.out);
-      this._logLayout('arrow', at, out, (Math.min(...xs) + Math.max(...xs)) / 2, (Math.min(...ys) + Math.max(...ys)) / 2, Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys));
+      // The real endpoints travel with the entry, so the ambient layer can
+      // draw the existing arrow in progressively instead of inventing one.
+      this._logLayout('arrow', at, out, (Math.min(...xs) + Math.max(...xs)) / 2, (Math.min(...ys) + Math.max(...ys)) / 2, Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys), { arrow: { from: { x: a.x, y: a.y }, to: { x: b.x, y: b.y }, control: bend ? { x: c.x, y: c.y } : null } });
       // The line may run off the edge of a close-up, but its label is text,
       // so the camera keeps it whole. A label outside the frame is never
       // seen, so the camera leaves it alone.
@@ -1187,14 +1307,17 @@ export class Stage {
     const w = this.ctx.measureText(String(o.label)).width;
     this.ctx.restore();
 
-    // Intelligent boundary clearance: If horizontal clearance gap between nodes is narrower than label width + padding,
-    // automatically lift the label vertical offset above the node box half-height
+    // Intelligent boundary clearance: prevent arrow label collision with box borders and arrowheads
     const fromBox = o && typeof o._fromBox === 'object' ? o._fromBox : null;
     const toBox = o && typeof o._toBox === 'object' ? o._toBox : null;
     const boxH = Math.max(o?.boxH || 0, fromBox?.h || 0, toBox?.h || 0, a?.h || 0, b?.h || 0);
-    const gapX = Math.abs(b.x - a.x);
-    if (!bend && boxH > 0 && gapX < w + 20) {
-      off = Math.max(off, boxH / 2 + size * 0.65);
+    const boxW = Math.max(o?.boxW || 0, fromBox?.w || 0, toBox?.w || 0, a?.w || 0, b?.w || 0);
+    const arrowDist = Math.hypot(b.x - a.x, b.y - a.y);
+    const headSize = o.headSize ?? Math.min(34, Math.max(14, arrowDist * 0.3));
+
+    const clearance = Math.max(boxH > 0 ? boxH / 2 + size * 0.75 : 0, headSize + size * 0.65, 36);
+    if (arrowDist < w + headSize * 2 + 30 || boxH > 0) {
+      off = Math.max(off, clearance);
     }
 
     // Further out when the label runs along the arrow's direction.
@@ -1394,6 +1517,61 @@ export class Stage {
 
   // ---------- emphasis ----------
 
+  // ---------- emphasis ----------
+
+  // Studied micro-motions the content layer can call directly, and which the
+  // automatic ambient layer uses. Each draws one purposeful beat; none of them
+  // draws above s.safeTop. `target` is an id, { x, y, w, h } or [x, y, w, h].
+  // opts: { at, out, dur, color, padding, width }
+  beat(target, action, o = {}) {
+    const b = this._point(target);
+    const life = this._life(o, 'annotate', { enter: 'none', dur: o.dur ?? 1.3, sfx: o.sfx ?? null, label: `beat:${action}` });
+    if (!life) return;
+    const a = { theme: this.theme, W: this.W, H: this.H, safeTop: this.safeTop };
+    drawAmbient(this.ctx, { beats: [{ at: life.at, dur: life.dur, action, anchor: { box: { x: b.x, y: b.y, w: b.w, h: b.h } } }] }, this.t, a);
+  }
+
+  marker(target, o = {}) {
+    const b = this._point(target);
+    const life = this._life(o, 'annotate', { enter: 'none', dur: o.dur ?? 1.3, sfx: o.sfx ?? null });
+    if (!life) return;
+    const a = { theme: this.theme, W: this.W, H: this.H, safeTop: this.safeTop };
+    drawAmbient(this.ctx, { beats: [{ at: life.at, dur: life.dur, action: 'marker-pulse', anchor: { box: { x: b.x, y: b.y, w: b.w, h: b.h } } }] }, this.t, a);
+  }
+
+  underline(target, o = {}) {
+    const b = this._point(target);
+    const life = this._life(o, 'annotate', { enter: 'none', dur: o.dur ?? 1.3, sfx: o.sfx ?? null });
+    if (!life) return;
+    const a = { theme: this.theme, W: this.W, H: this.H, safeTop: this.safeTop };
+    drawAmbient(this.ctx, { beats: [{ at: life.at, dur: life.dur, action: 'underline', anchor: { box: { x: b.x, y: b.y, w: b.w, h: b.h } } }] }, this.t, a);
+  }
+
+  sweep(target, o = {}) {
+    const b = this._point(target);
+    const life = this._life(o, 'annotate', { enter: 'none', dur: o.dur ?? 1.3, sfx: o.sfx ?? null });
+    if (!life) return;
+    const a = { theme: this.theme, W: this.W, H: this.H, safeTop: this.safeTop };
+    drawAmbient(this.ctx, { beats: [{ at: life.at, dur: life.dur, action: 'highlight-sweep', anchor: { box: { x: b.x, y: b.y, w: b.w, h: b.h } } }] }, this.t, a);
+  }
+
+  glow(target, o = {}) {
+    const b = this._point(target);
+    const life = this._life(o, 'annotate', { enter: 'none', dur: o.dur ?? 1.3, sfx: o.sfx ?? null });
+    if (!life) return;
+    const a = { theme: this.theme, W: this.W, H: this.H, safeTop: this.safeTop };
+    drawAmbient(this.ctx, { beats: [{ at: life.at, dur: life.dur, action: 'glow', anchor: { box: { x: b.x, y: b.y, w: b.w, h: b.h } } }] }, this.t, a);
+  }
+
+  // A progress bar for a multi-step scene. `p` (0..1) is how far the scene
+  // has come; the bar sits along the bottom edge, below the safe line.
+  progressBar(p, o = {}) {
+    const life = this._life(o, 'annotate', { enter: 'none', dur: o.dur ?? 1.6, sfx: o.sfx ?? null });
+    if (!life) return;
+    const a = { theme: this.theme, W: this.W, H: this.H, safeTop: this.safeTop };
+    drawAmbient(this.ctx, { dur: 1, beats: [{ at: life.at, dur: life.dur, action: 'progress-bar', frac: clamp(p), anchor: { box: { x: 0, y: 0, w: 0, h: 0 } } }] }, this.t, a);
+  }
+
   // type: underline | circle | box | highlight | strike | cross | bracket
   annotate(target, o = {}) {
     const th = this.theme;
@@ -1406,22 +1584,60 @@ export class Stage {
     const life = this._life(o, 'annotate', { enter: 'draw', dur: o.dur ?? (type === 'circle' ? 0.8 : 0.6), label: type });
     if (!life) return;
     const ctx = this.ctx;
+    // The frame margins every mark must stay inside, so an oval around a card
+    // near the bottom (or the edge) is never half cut off.
+    const margin = Math.max(12, Math.min(this.W, this.H) * 0.02);
+    const left = margin;
+    const right = this.W - margin;
+    const top = Math.max(margin, this.safeTop, this.top());
+    const bottom = this.H - margin;
     ctx.save();
-    ctx.translate(b.x, b.y);
     const prog = ease.inOut(life.p);
     const qa = life.q > 0 ? 1 - ease.in(life.q) : 1;
     ctx.globalAlpha *= qa;
     const width = o.width ?? th.stroke.width * 1.1;
     const seed = this._seed('annotate', o, type);
     const style = { stroke: color, width, seed, single: type !== 'circle', roughness: (th.stroke.roughness ?? 1) * 0.9 };
+    if (type === 'circle') {
+      // Enclosing ovals aimed at the same element in overlapping time windows
+      // must not stack on top of one another; push each later one outward.
+      const outT = life.at + life.dur + 0.2;
+      const annots = (this._annots ??= []);
+      const near = (p) => Math.abs(p.x - b.x) < Math.max(24, b.w * 0.25) && Math.abs(p.y - b.y) < Math.max(24, b.h * 0.25);
+      const dup = annots.filter((p) => near(p) && p.at < outT && life.at < p.out).length;
+      annots.push({ x: b.x, y: b.y, at: life.at, out: outT });
+      // The oval wraps the box with room to spare, and a step more per duplicate.
+      const grow = 1.44 + dup * 0.22;
+      // Fit BOTH radii inside the frame: shrink as needed, never half cut.
+      const ew = Math.min(w * grow, right - left);
+      const eh = Math.min(h * grow, bottom - top);
+      // A centre that keeps the whole oval in the frame, pushed up off the
+      // bottom when the card sits low.
+      const cy = clamp(b.y, top + eh / 2, bottom - eh / 2);
+      ctx.translate(clamp(b.x, left + ew / 2, right - ew / 2), cy);
+      if (ew >= w && eh >= h && ew >= 40 && eh >= 30) {
+        this.pen.draw(ctx, { kind: 'ellipse', w: ew, h: eh }, { ...style, single: false }, { stroke: prog, fill: 1 });
+      } else {
+        // The frame cannot hold the oval around this box: a rounded-rect
+        // highlight says the same thing without clipping.
+        const rw = Math.min(w, right - left);
+        const rh = Math.min(h, bottom - top);
+        ctx.globalCompositeOperation = th.dark ? 'screen' : 'multiply';
+        ctx.fillStyle = withAlpha(color, th.dark ? 0.26 : 0.3);
+        ctx.beginPath();
+        ctx.roundRect(-rw / 2, -rh / 2, rw, rh, Math.min(22, rh / 2));
+        ctx.fill();
+        ctx.globalCompositeOperation = 'source-over';
+        this.pen.draw(ctx, { kind: 'rect', w: rw, h: rh, r: Math.min(22, rh / 2) }, { ...style, single: false }, { stroke: prog * 0.6, fill: 1 });
+      }
+      ctx.restore();
+      return;
+    }
+    ctx.translate(clamp(b.x, left + w / 2, right - w / 2), clamp(b.y, top + h / 2, bottom - h / 2));
     switch (type) {
       case 'underline': {
         const yy = h / 2 - pad * 0.4;
         this.pen.draw(ctx, { kind: 'path', d: `M${-w / 2} ${yy}Q0 ${yy + 8} ${w / 2} ${yy - 4}` }, style, { stroke: prog, fill: 1 });
-        break;
-      }
-      case 'circle': {
-        this.pen.draw(ctx, { kind: 'ellipse', w: w * 1.44, h: h * 1.44 }, { ...style, single: false }, { stroke: prog, fill: 1 });
         break;
       }
       case 'box':

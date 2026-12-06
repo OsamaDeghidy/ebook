@@ -522,6 +522,26 @@ CREATE TABLE IF NOT EXISTS public.ai_pedagogical_memory (
 );
 
 -- ----------------------------------------------------------------------------
+-- 28. student_activity_scores
+-- ----------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS public.student_activity_scores (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  student_id TEXT NOT NULL,
+  book_id TEXT NOT NULL,
+  chapter_id TEXT NOT NULL,
+  score NUMERIC NOT NULL DEFAULT 0,
+  total_points NUMERIC NOT NULL DEFAULT 10,
+  percentage NUMERIC NOT NULL DEFAULT 0,
+  is_passed BOOLEAN NOT NULL DEFAULT false,
+  archetype TEXT,
+  time_spent_seconds INT4 DEFAULT 0,
+  answers JSONB DEFAULT '{}'::jsonb,
+  attempts_count INT4 DEFAULT 1,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT timezone('utc'::text, now()),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT timezone('utc'::text, now())
+);
+
+-- ----------------------------------------------------------------------------
 -- OPERATIONAL & UNIQUE INDEXES (31+ IDEMPOTENT INDEXES)
 -- ----------------------------------------------------------------------------
 CREATE INDEX IF NOT EXISTS idx_books_approval

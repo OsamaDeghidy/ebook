@@ -1,5 +1,22 @@
 [
   {
+    "id": "9a486886-6bad-4bd4-a5dc-483a71d49309",
+    "bookId": "test-helpdesk-book-1",
+    "bookTitle": "المقرر",
+    "chapterId": "ch-1",
+    "chapterTitle": "الفصل الحالي",
+    "instructorId": null,
+    "studentId": "e2e-std-1",
+    "studentName": "طالب اختبار",
+    "studentEmail": "",
+    "selectedSnippet": "",
+    "questionText": "ما هو تعريف التفاعل الكيميائي؟",
+    "status": "answered",
+    "createdAt": "2026-12-05T03:21:13.359Z",
+    "teacherAnswer": "التفاعل الكيميائي هو كسر الروابط وتكوين روابط جديدة.",
+    "answeredAt": "2026-12-05T03:21:13.670Z"
+  },
+  {
     "id": "TKT-1793716136542-397",
     "bookId": "active_book",
     "bookTitle": "تفسير سورة المنافقون",

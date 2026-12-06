@@ -11,6 +11,7 @@ import { MarketplaceBook, UserRole, EduReel, EduReelStyle, InstructorCockpitAnal
 import MathRenderer from '../MathRenderer';
 import { supabase } from '../../lib/supabase';
 import { EduReelPlayer } from '../reels/EduReelPlayer';
+import { ErrorBoundary } from '../ErrorBoundary';
 import { PlatformSettingsTab } from './PlatformSettingsTab';
 import { UsersManagementTab } from './UsersManagementTab';
 import { SupportTicketsTab } from './SupportTicketsTab';
@@ -3489,15 +3490,17 @@ export const AdminInstructorHub: React.FC<AdminInstructorHubProps> = ({
             </button>
 
             <div className="w-[360px] sm:w-[380px] h-[640px] sm:h-[680px] rounded-3xl overflow-hidden shadow-2xl border border-white/10">
-              <EduReelPlayer
-                reel={previewReel}
-                isActive={true}
-                currentUser={currentUser}
-                onOpenBook={(bookId, chapterId) => {
-                  setPreviewReel(null);
-                  if (onLaunchBook) onLaunchBook(bookId);
-                }}
-              />
+              <ErrorBoundary compact title="تعذر تشغيل الريل التعليمي">
+                <EduReelPlayer
+                  reel={previewReel}
+                  isActive={true}
+                  currentUser={currentUser}
+                  onOpenBook={(bookId, chapterId) => {
+                    setPreviewReel(null);
+                    if (onLaunchBook) onLaunchBook(bookId);
+                  }}
+                />
+              </ErrorBoundary>
             </div>
           </div>
         </div>

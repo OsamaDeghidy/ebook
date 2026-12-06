@@ -19,7 +19,7 @@ export const SFX = { ...SFX_INFO };
 // voice and ducks a further 8 dB while someone talks; short effects peak about
 // 11 dB under voice peaks.
 const MUSIC_BASE_DB = 0;
-const DUCK_DB = -8;
+const DUCK_DB = -18;
 const DUCK_ATTACK = 0.2;
 const DUCK_RELEASE = 0.5;
 const SFX_BASE_DB = 0;

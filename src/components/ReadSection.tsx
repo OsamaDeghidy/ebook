@@ -19,6 +19,7 @@ import { sanitizeBookContent } from '../utils/sanitizeBookContent';
 import { useLanguage } from '../i18n/LanguageContext';
 import MathRenderer from './MathRenderer';
 import AuthenticBookletViewer from './AuthenticBookletViewer';
+import { ErrorBoundary } from './ErrorBoundary';
 
 /**
  * Deep text sanitizer to remove escaped characters, format LaTeX smoothly into clear math typography,
@@ -1311,17 +1312,22 @@ export function ReadSection({ chapter, bookId, isInstructorOrAdmin, isEditMode, 
 
       {/* 📖 TAB: AUTHENTIC BOOKLET PAGES CANVAS */}
       {readerTab === 'booklet_pages' && (
-        <AuthenticBookletViewer
-          bookId={activeBookId}
-          chapterId={chapter.id}
-          chapterTitle={chapter.title}
-          startPage={(chapter as any).start_page}
-          endPage={(chapter as any).end_page}
-          onSwitchToSmartReader={() => setReaderTab('interleaved')}
-          onOpenExercises={onOpenExercises}
-          onPlayAudio={handleToggleMasterAudio}
-          isAudioPlaying={isMasterPlaying}
-        />
+        <ErrorBoundary
+          title="تعذر عرض صفحات المذكرة / Failed to load booklet pages"
+          message="حدث خطأ أثناء معالجة صفحات المذكرة الأصلية أو ملف PDF. يمكنك التبديل إلى القارئ الذكي أو إعادة المحاولة."
+        >
+          <AuthenticBookletViewer
+            bookId={activeBookId}
+            chapterId={chapter.id}
+            chapterTitle={chapter.title}
+            startPage={(chapter as any).start_page}
+            endPage={(chapter as any).end_page}
+            onSwitchToSmartReader={() => setReaderTab('interleaved')}
+            onOpenExercises={onOpenExercises}
+            onPlayAudio={handleToggleMasterAudio}
+            isAudioPlaying={isMasterPlaying}
+          />
+        </ErrorBoundary>
       )}
 
       {/* INLINE WORD-LIKE EDITOR BUTTON (VISIBLE ONLY WHEN TEACHER EDIT MODE IS ACTIVE) */}
@@ -1536,9 +1542,11 @@ export function ReadSection({ chapter, bookId, isInstructorOrAdmin, isEditMode, 
             />
           ) : (
             <div className="p-6 bg-slate-50/50 rounded-2xl border border-gray-200 min-h-[300px] prose prose-slate max-w-none text-xs sm:text-sm">
-              <ReactMarkdown remarkPlugins={[remarkGfm, remarkMath]} rehypePlugins={[rehypeKatex]} components={markdownComponents}>
-                {editedContent}
-              </ReactMarkdown>
+              <ErrorBoundary compact title="تعذر عرض المعاينة الرياضية (KaTeX/Markdown)">
+                <ReactMarkdown remarkPlugins={[remarkGfm, remarkMath]} rehypePlugins={[rehypeKatex]} components={markdownComponents}>
+                  {editedContent}
+                </ReactMarkdown>
+              </ErrorBoundary>
             </div>
           )}
 
@@ -1597,9 +1605,26 @@ export function ReadSection({ chapter, bookId, isInstructorOrAdmin, isEditMode, 
           </div>
 
           <div className={`prose prose-slate max-w-none text-gray-800 leading-relaxed ${getFontSizeClass()}`}>
-            <ReactMarkdown remarkPlugins={[remarkGfm, remarkMath]} rehypePlugins={[rehypeKatex]} components={markdownComponents}>
-              {normalizedContent}
-            </ReactMarkdown>
+            <ErrorBoundary 
+              compact 
+              title="تعذر عرض بعض الصيغ أو التنسيقات (KaTeX/Markdown)"
+              fallback={(error, reset) => (
+                <div className="p-4 rounded-2xl bg-amber-50 border border-amber-200 text-amber-900 text-xs space-y-2">
+                  <p className="font-bold">تعذر تنسيق بعض المعادلات الرياضية تلقائياً:</p>
+                  <p className="text-[11px] font-mono text-amber-800" dir="ltr">{error?.message}</p>
+                  <div className="whitespace-pre-wrap text-xs text-slate-800 bg-white p-3 rounded-xl border border-amber-100 max-h-96 overflow-auto font-sans" dir="auto">
+                    {normalizedContent}
+                  </div>
+                  <button onClick={reset} className="px-3 py-1.5 bg-amber-600 hover:bg-amber-700 text-white rounded-lg font-bold text-[11px] cursor-pointer">
+                    إعادة المحاولة
+                  </button>
+                </div>
+              )}
+            >
+              <ReactMarkdown remarkPlugins={[remarkGfm, remarkMath]} rehypePlugins={[rehypeKatex]} components={markdownComponents}>
+                {normalizedContent}
+              </ReactMarkdown>
+            </ErrorBoundary>
           </div>
 
         </div>

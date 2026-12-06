@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useMemo } from 'react';
+import React, { useState, useEffect, useRef, useMemo, Suspense } from 'react';
 import { useNavigate, useParams, Link } from 'react-router-dom';
 import { BookOpen, ArrowLeft, Brain, HelpCircle, Youtube, Edit, Radio, Sparkles, RefreshCw, Layers, Terminal, Volume2, Eye, EyeOff, Check, Flame, Lock, ShoppingCart, CheckCircle2, ExternalLink, X, Maximize2, Minimize2, ShieldCheck, Shield, Play, Film, Smartphone, QrCode, Trash2, Plus, FlaskConical, FileUp, AlertTriangle } from 'lucide-react';
 import { MarketplaceBook, MindMapNode, Flashcard, Chapter, UserRole, EduReel, EduReelStyle } from '../types';
@@ -9,9 +9,7 @@ import PodcastLounge from '../components/PodcastLounge';
 import { ReadSection } from '../components/ReadSection';
 import ChapterEditor from '../components/ChapterEditor';
 import FlashcardsSection from '../components/FlashcardsSection';
-import DynamicDomainSandbox from '../components/DynamicDomainSandbox';
 import FloatingAudioBar from '../components/FloatingAudioBar';
-import InteractiveLabView from '../components/InteractiveLabView';
 import { useGlobalAudio } from '../hooks/useGlobalAudio';
 import { PurchaseModal } from '../components/PurchaseModal';
 import { OmniscientStemAiTutor } from '../components/ai/OmniscientStemAiTutor';
@@ -27,6 +25,12 @@ import { ExplainrooStudioView } from '../components/interactive/ExplainrooStudio
 import { BookQrCodeModal } from '../components/common/BookQrCodeModal';
 import { showToast } from '../components/common/Toast';
 import { useLanguage } from '../i18n/LanguageContext';
+import { ErrorBoundary } from '../components/ErrorBoundary';
+import { RouteLoadingFallback } from '../components/common/RouteLoadingFallback';
+
+// 🚀 Code-split heavy interactive sandbox & lab views
+const DynamicDomainSandbox = React.lazy(() => import('../components/DynamicDomainSandbox'));
+const InteractiveLabView = React.lazy(() => import('../components/InteractiveLabView'));
 
 interface BookDetailsRouteProps {
   books: MarketplaceBook[];
@@ -1657,10 +1661,17 @@ export default function BookDetailsRoute({
 
         {/* 🧪 TAB: INTERACTIVE LABS & ACTIVITIES */}
         {activeTab === 'labs' && activeChapter && (
-          <InteractiveLabView
-            chapter={activeChapter}
-            book={book}
-          />
+          <ErrorBoundary
+            title="تعذر تحميل المختبر التفاعلي / Interactive Lab Error"
+            message="حدث خطأ غير متوقع أثناء تشغيل بيئة المختبر التفاعلي. يمكنك إعادة المحاولة دون التأثير على تقدمك في الدرس."
+          >
+            <Suspense fallback={<RouteLoadingFallback message="جاري تجهيز المختبر التفاعلي والأنشطة..." />}>
+              <InteractiveLabView
+                chapter={activeChapter}
+                book={book}
+              />
+            </Suspense>
+          </ErrorBoundary>
         )}
 
         {/* 🙋‍♂️ TAB 3: TEACHER DIRECT SOS HELPDESK */}
@@ -1679,10 +1690,15 @@ export default function BookDetailsRoute({
 
         {/* 🚀 FULL CURRICULUM CONNECTED EXPLANATION & MIND MAP */}
         {activeTab === 'mindmap' && (
-          <FullCurriculumExplanation
-            book={book}
-            currentUser={currentUser}
-          />
+          <ErrorBoundary
+            title="تعذر تحميل الخريطة المنهجية التفاعلية / MindMap Error"
+            message="حدث خطأ أثناء معالجة المخطط البياني للمنهج. يمكنك إعادة المحاولة بأمان."
+          >
+            <FullCurriculumExplanation
+              book={book}
+              currentUser={currentUser}
+            />
+          </ErrorBoundary>
         )}
 
         {/* 📝 UNIFIED PRACTICE & ASSESSMENT (Quiz + Flashcards + Sandbox) */}
@@ -1762,10 +1778,17 @@ export default function BookDetailsRoute({
             )}
 
             {practiceSubTab === 'sandbox' && (
-              <DynamicDomainSandbox
-                book={book}
-                chapter={activeChapter}
-              />
+              <ErrorBoundary
+                title="تعذر تحميل ساحة التطبيق العملي / Sandbox Error"
+                message="حدث خطأ في محاكي التطبيق العملي. يمكنك إعادة المحاولة بأمان."
+              >
+                <Suspense fallback={<RouteLoadingFallback message="جاري تجهيز بيئة المحاكاة والتطبيق العملي..." />}>
+                  <DynamicDomainSandbox
+                    book={book}
+                    chapter={activeChapter}
+                  />
+                </Suspense>
+              </ErrorBoundary>
             )}
           </div>
         )}
@@ -1909,23 +1932,25 @@ export default function BookDetailsRoute({
                       {/* 9:16 VERTICAL PLAYER CONTAINER */}
                       <div className="flex justify-center">
                         <div className="w-full max-w-[420px] aspect-[9/16] max-h-[680px] rounded-3xl overflow-hidden shadow-2xl border-4 border-slate-900 bg-black relative">
-                          <EduReelPlayer
-                            reel={currentReel}
-                            isActive={activeTab === 'videos' && videoSubTab === 'reels'}
-                            currentUser={currentUser}
-                            onNextReel={() => {
-                              const currentIndex = (book.chapters || []).findIndex(c => c.id === activeChapter.id);
-                              if (currentIndex < (book.chapters?.length || 1) - 1) {
-                                setActiveChapterId(book.chapters[currentIndex + 1].id);
-                              }
-                            }}
-                            onPrevReel={() => {
-                              const currentIndex = (book.chapters || []).findIndex(c => c.id === activeChapter.id);
-                              if (currentIndex > 0) {
-                                setActiveChapterId(book.chapters[currentIndex - 1].id);
-                              }
-                            }}
-                          />
+                          <ErrorBoundary compact title="تعذر تشغيل الريل التعليمي">
+                            <EduReelPlayer
+                              reel={currentReel}
+                              isActive={activeTab === 'videos' && videoSubTab === 'reels'}
+                              currentUser={currentUser}
+                              onNextReel={() => {
+                                const currentIndex = (book.chapters || []).findIndex(c => c.id === activeChapter.id);
+                                if (currentIndex < (book.chapters?.length || 1) - 1) {
+                                  setActiveChapterId(book.chapters[currentIndex + 1].id);
+                                }
+                              }}
+                              onPrevReel={() => {
+                                const currentIndex = (book.chapters || []).findIndex(c => c.id === activeChapter.id);
+                                if (currentIndex > 0) {
+                                  setActiveChapterId(book.chapters[currentIndex - 1].id);
+                                }
+                              }}
+                            />
+                          </ErrorBoundary>
                         </div>
                       </div>
                     </div>
@@ -2078,7 +2103,12 @@ export default function BookDetailsRoute({
 
         {/* 🎬 EXPLAINROO STUDIO LAB TAB */}
         {activeTab === 'explainroo' && (
-          <ExplainrooStudioView book={book} chapter={activeChapter} />
+          <ExplainrooStudioView 
+            book={book} 
+            chapter={activeChapter || (book.chapters && book.chapters[0]) || { id: 'default', title: 'الفصل الأول', content: '', summary: '' }} 
+            onSelectChapter={(chapterId) => setActiveChapterId(chapterId)}
+            onNavigateTab={(tab) => setActiveTab(tab as any)}
+          />
         )}
 
         {activeTab === 'editor' && activeChapter && (

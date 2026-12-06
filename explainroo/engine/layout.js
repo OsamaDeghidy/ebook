@@ -7,6 +7,25 @@
 // `s.safe` never sits under a caption.
 const LINES = 2;
 
+// The hard keep-clear zone at the top of the frame. A scene heading drawn at a
+// fixed y (105 in 16:9, 150 in 9:16) used to clip the tops of Arabic and
+// Devanagari diacritics. The engine reserves this zone and never lets an
+// ambient mark, and content that asks for help, draw inside it.
+//   size  - the biggest heading size in play (default 104 for a title)
+//   W, H  - frame size
+// Returns the lowest y a glyph top may reach, in frame pixels.
+export function safeTopMargin(W, H, size = 104) {
+  // Room for the display font's ascender plus stacked diacritics (about 40%
+  // above the cap height) and a little breathing space.
+  const room = Math.round(size * 0.75 + size * 0.42 + 8);
+  return Math.max(Math.round(Math.min(W, H) * 0.07), room);
+}
+
+// A shorter, cheaper helper: the header keep-clear line for a frame.
+export function headerSafeTop(W, H) {
+  return safeTopMargin(W, H, H > W ? 88 : 104);
+}
+
 export function layoutAreas(config, W, H) {
   const m = Math.round(Math.min(W, H) * 0.07);
   const f = config.safe;

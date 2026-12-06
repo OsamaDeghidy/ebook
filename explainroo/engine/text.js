@@ -67,17 +67,85 @@ export function layoutText(ctx, { str, font, size, maxWidth = Infinity, lineHeig
     l.text = l.words.map((w) => w.text).join(' ');
     l.isRtl = arabicRegex.test(l.text);
     if (l.isRtl && l.words.length > 0) {
-      let curX = l.width;
-      for (const w of l.words) {
-        w.x = curX - w.w;
-        curX -= (w.w + space);
+      // BiDi run-aware layout:
+      // Group contiguous words into directional runs.
+      // Progression of runs goes from Right to Left (overall line is RTL).
+      // But inside an embedded LTR run (e.g. "3 x 4", "A, B, C", "(x + 1)"), words flow Left to Right!
+      const runs = [];
+      let currentRun = null;
+
+      for (let i = 0; i < l.words.length; i++) {
+        const w = l.words[i];
+        const hasArabic = arabicRegex.test(w.text);
+        const hasAlphanum = /[A-Za-z0-9]/.test(w.text);
+
+        let isRtl;
+        if (hasArabic) {
+          isRtl = true;
+        } else if (hasAlphanum) {
+          isRtl = false;
+        } else {
+          // Neutral token (operators, math symbols, brackets)
+          if (currentRun && !currentRun.isRtl) {
+            isRtl = false;
+          } else {
+            const nextWord = l.words[i + 1];
+            if (nextWord && !arabicRegex.test(nextWord.text) && /[A-Za-z0-9]/.test(nextWord.text)) {
+              isRtl = false;
+            } else {
+              isRtl = true;
+            }
+          }
+        }
+
+        if (!currentRun || currentRun.isRtl !== isRtl) {
+          currentRun = { isRtl, words: [] };
+          runs.push(currentRun);
+        }
+        currentRun.words.push(w);
+      }
+
+      let curRight = l.width;
+      for (const run of runs) {
+        const runLen = run.words.length;
+        const wordsWidth = run.words.reduce((sum, w) => sum + w.w, 0);
+        const runTotalWidth = wordsWidth + (runLen - 1) * space;
+
+        if (run.isRtl) {
+          let wx = curRight;
+          for (const w of run.words) {
+            w.x = wx - w.w;
+            wx -= (w.w + space);
+          }
+        } else {
+          const runLeft = curRight - runTotalWidth;
+          let wx = runLeft;
+          for (const w of run.words) {
+            w.x = wx;
+            wx += (w.w + space);
+          }
+        }
+        curRight -= (runTotalWidth + space);
       }
     }
   });
 
-  const m = ctx.measureText('Hxgy');
+  // The block's ascent must cover the tallest glyph, including the stacked
+  // diacritics of Arabic, Devanagari and similar scripts (fatha, shadda,
+  // kasra below, dhamma), which rise far above the Latin caps and were being
+  // clipped at the top of a heading. Measure the real text first; fall back to
+  // a script-aware sample when the string is plain Latin.
+  const sample = String(str || '').replace(/\*/g, '');
+  const hasTallMarks = /[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\uFB50-\uFDFF\uFE70-\uFEFF\u0900-\u097F\u0E00-\u0E7F]/.test(sample);
+  let m = ctx.measureText(hasTallMarks ? sample : 'Hxgy');
+  // Some browsers under-report the ascent of combining marks; keep the taller
+  // of the measured ascent and a script-aware floor.
+  let ascent = m.actualBoundingBoxAscent || size * 0.75;
+  if (hasTallMarks) {
+    m = ctx.measureText('\u0644\u0623\u0651\u064E\u0650\u064B\u064C\u0652');
+    ascent = Math.max(ascent, m.actualBoundingBoxAscent || 0, size * 0.9);
+  }
   ctx.restore();
-  const ascent = m.actualBoundingBoxAscent || size * 0.75;
   const descent = m.actualBoundingBoxDescent || size * 0.22;
   const lh = size * lineHeight;
   lines.forEach((l, i) => {

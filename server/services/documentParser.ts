@@ -1,5 +1,96 @@
 import { PDFParse } from "pdf-parse";
 import mammoth from "mammoth";
+import crypto from "crypto";
+
+/**
+ * 🧠 Per-Job OCR Cache
+ * Eliminates redundant Vision OCR work when the same PDF page range is requested more than once
+ * within a single conversion job (e.g. blueprint TOC scan + JIT lesson ingestion + expand-chapters).
+ *
+ * Key design: `${bufferFingerprint}::${kind}::${startPage}-${endPage}`
+ * where bufferFingerprint is a cheap content hash (size + head/tail sample) so identical PDFs
+ * resolve to the same bucket even when a fresh Buffer instance is produced on each read.
+ * Entries carry a TTL and are scoped to the owning job so memory is reclaimed when the job ends.
+ */
+export interface OcrCacheScope {
+  entries: Map<string, { value: any; expiresAt: number }>;
+}
+
+const OCR_CACHE_TTL_MS = 30 * 60 * 1000; // 30 minutes (longer than any single conversion job)
+const bufferFingerprintCache = new WeakMap<Buffer, string>();
+
+/** Creates a fresh OCR cache scope bound to one conversion job. */
+export function createOcrCacheScope(): OcrCacheScope {
+  return { entries: new Map() };
+}
+
+/** Drops a job's cache scope entirely once the job finishes (prevents memory retention). */
+export function disposeOcrCacheScope(scope?: OcrCacheScope | null): void {
+  if (scope) scope.entries.clear();
+}
+
+/** Cheap, stable content fingerprint for a PDF buffer (size + sampled head/tail bytes). */
+export function getBufferFingerprint(buffer: Buffer): string {
+  if (!buffer || buffer.length === 0) return "empty";
+  const cached = bufferFingerprintCache.get(buffer);
+  if (cached) return cached;
+
+  const sampleLen = Math.min(4096, buffer.length);
+  const head = buffer.subarray(0, sampleLen);
+  const tail = buffer.subarray(Math.max(0, buffer.length - sampleLen));
+  const fingerprint = crypto
+    .createHash("sha1")
+    .update(String(buffer.length))
+    .update(head)
+    .update(tail)
+    .digest("hex");
+
+  bufferFingerprintCache.set(buffer, fingerprint);
+  return fingerprint;
+}
+
+function readOcrCache(scope: OcrCacheScope | undefined | null, key: string): any | undefined {
+  if (!scope) return undefined;
+  const hit = scope.entries.get(key);
+  if (!hit) return undefined;
+  if (Date.now() > hit.expiresAt) {
+    scope.entries.delete(key);
+    return undefined;
+  }
+  return hit.value;
+}
+
+function writeOcrCache(scope: OcrCacheScope | undefined | null, key: string, value: any): void {
+  if (!scope) return;
+  scope.entries.set(key, { value, expiresAt: Date.now() + OCR_CACHE_TTL_MS });
+}
+
+/**
+ * 🖼️ Page-Render Result Cache
+ * Memoizes `renderPdfPagesToImages` output per (bufferFingerprint, logical page range, offset).
+ * The frontend issues the same chapter-pages request twice (initial load + offset re-calibration);
+ * without this the PDF is rasterized twice at scale 1.1 plus per-page Vision classification.
+ * Keys: `${bufferFingerprint}::render::${start}-${end}::off${offset}`
+ * A singleflight promise map collapses concurrent duplicate requests into one render.
+ */
+const RENDER_CACHE_TTL_MS = 15 * 60 * 1000; // 15 minutes
+const renderResultCache = new Map<string, { value: RenderedPageImage[]; expiresAt: number }>();
+const renderInflight = new Map<string, Promise<RenderedPageImage[]>>();
+
+function readRenderCache(key: string): RenderedPageImage[] | undefined {
+  const hit = renderResultCache.get(key);
+  if (!hit) return undefined;
+  if (Date.now() > hit.expiresAt) {
+    renderResultCache.delete(key);
+    return undefined;
+  }
+  return hit.value;
+}
+
+/** Drops all cached page renders (called when a book's page offset is recalibrated). */
+export function clearRenderCache(): void {
+  renderResultCache.clear();
+}
 
 export interface ParsedDocument {
   text: string;
@@ -276,6 +367,7 @@ export async function extractPdfTextViaVisionPages(
     maxPagesToScan?: number;
     maxPages?: number;
     includeTocEndPages?: boolean;
+    cache?: OcrCacheScope;
   }
 ): Promise<{
   text: string;
@@ -286,6 +378,21 @@ export async function extractPdfTextViaVisionPages(
   const startPage = Math.max(1, options?.startPage || 1);
   const maxPagesToScan = options?.maxPagesToScan || options?.maxPages || 14;
   const includeTocEndPages = options?.includeTocEndPages ?? (startPage === 1);
+
+  // 🧠 Per-job cache: identical scanned front-matter scans are reused instead of re-rendered.
+  const cacheScope = options?.cache;
+  const cacheKey = cacheScope
+    ? `${getBufferFingerprint(buffer)}::vision::${startPage}-${maxPagesToScan}-${includeTocEndPages ? 'toc' : 'noToc'}`
+    : "";
+  if (cacheScope) {
+    const cachedResult = readOcrCache(cacheScope, cacheKey);
+    if (cachedResult) {
+      console.log(`[Vision OCR] [cache hit] Reusing cached scan for startPage ${startPage} (${cachedResult.text.length} chars).`);
+      return cachedResult;
+    }
+  }
+
+  const visionStartedAt = Date.now();
 
   try {
     let totalPages = 20;
@@ -393,12 +500,15 @@ export async function extractPdfTextViaVisionPages(
       `[Vision OCR] Extracted ${combinedText.length} characters of authentic text from ${renderedPages.length} pages.`
     );
 
-    return {
+    const visionResult = {
       text: combinedText,
       totalPages,
       lastScannedPage: endPage,
       lastPageScanned: endPage,
     };
+    writeOcrCache(cacheScope, cacheKey, visionResult);
+    console.log(`[Perf] OCR (vision pages ${startPage}..${endPage}): ${((Date.now() - visionStartedAt) / 1000).toFixed(1)}s`);
+    return visionResult;
   } catch (err: any) {
     console.warn("[Vision OCR] Failed to extract via vision screenshots:", err?.message || err);
     return { text: "", totalPages: 0, lastScannedPage: startPage, lastPageScanned: startPage };
@@ -414,7 +524,8 @@ export async function extractPdfPageRange(
   buffer: Buffer,
   startPage: number,
   endPage: number,
-  generateFn: (params: any) => Promise<any>
+  generateFn: (params: any) => Promise<any>,
+  cache?: OcrCacheScope
 ): Promise<string> {
   const safeStart = Math.max(1, startPage);
   // Cap at 10 pages maximum per single lesson request to guarantee speed & avoid timeout
@@ -423,6 +534,21 @@ export async function extractPdfPageRange(
   for (let p = safeStart; p <= safeEnd; p++) {
     pagesToRender.push(p);
   }
+
+  // 🧠 Per-job cache: the same lesson page range is frequently requested by blueprint TOC,
+  // JIT ingestion and expand-chapters — reuse the already-extracted text instead of re-rendering + re-calling Gemini.
+  const cacheKey = cache
+    ? `${getBufferFingerprint(buffer)}::range::${safeStart}-${safeEnd}`
+    : "";
+  if (cache) {
+    const cachedText = readOcrCache(cache, cacheKey);
+    if (cachedText !== undefined) {
+      console.log(`[Targeted Page Range] [cache hit] Reusing cached text for pages [${pagesToRender.join(", ")}] (${cachedText.length} chars).`);
+      return cachedText;
+    }
+  }
+
+  const rangeStartedAt = Date.now();
 
   console.log(`[Targeted Page Range] Extracting specific pages [${pagesToRender.join(", ")}] for lesson...`);
 
@@ -482,7 +608,10 @@ export async function extractPdfPageRange(
       },
     });
 
-    return normalizeExtractedText(res?.text || "");
+    const normalizedText = normalizeExtractedText(res?.text || "");
+    writeOcrCache(cache, cacheKey, normalizedText);
+    console.log(`[Perf] OCR (targeted pages ${safeStart}..${safeEnd}): ${((Date.now() - rangeStartedAt) / 1000).toFixed(1)}s`);
+    return normalizedText;
   } catch (err: any) {
     console.warn(`[Targeted Page Range] Warning for pages ${safeStart}..${safeEnd}:`, err?.message || err);
     return "";
@@ -1006,6 +1135,47 @@ export async function renderPdfPagesToImages(
   const safeLogicalStart = Math.max(1, startPage);
   const safeLogicalEnd = Math.max(safeLogicalStart, Math.min(endPage, safeLogicalStart + 29));
 
+  const cacheKey = `${getBufferFingerprint(buffer)}::render::${safeLogicalStart}-${safeLogicalEnd}::off${offset}`;
+  const cached = readRenderCache(cacheKey);
+  if (cached) {
+    console.log(`[Perf] Page render [cache hit] printed pages ${safeLogicalStart}..${safeLogicalEnd} (offset ${offset}) — skipped rasterize + Vision classify.`);
+    return cached;
+  }
+
+  const inflight = renderInflight.get(cacheKey);
+  if (inflight) {
+    console.log(`[Perf] Page render [singleflight] joining in-flight render for pages ${safeLogicalStart}..${safeLogicalEnd} (offset ${offset}).`);
+    return inflight;
+  }
+
+  const renderStartedAt = Date.now();
+  const promise = renderPdfPagesToImagesCore(buffer, safeLogicalStart, safeLogicalEnd, offset, visionClassifyFn)
+    .then((result) => {
+      if (result && result.length > 0) {
+        renderResultCache.set(cacheKey, { value: result, expiresAt: Date.now() + RENDER_CACHE_TTL_MS });
+      }
+      console.log(`[Perf] Page render (printed pages ${safeLogicalStart}..${safeLogicalEnd}, offset ${offset}): ${((Date.now() - renderStartedAt) / 1000).toFixed(1)}s (${result?.length || 0} pages)`);
+      return result;
+    })
+    .finally(() => {
+      renderInflight.delete(cacheKey);
+    });
+
+  renderInflight.set(cacheKey, promise);
+  return promise;
+}
+
+/**
+ * Core rasterizer (uncached) — use `renderPdfPagesToImages` for the memoized entry point.
+ */
+async function renderPdfPagesToImagesCore(
+  buffer: Buffer,
+  safeLogicalStart: number,
+  safeLogicalEnd: number,
+  offset: number,
+  visionClassifyFn?: (params: any) => Promise<any>
+): Promise<RenderedPageImage[]> {
+
   // Compute physical pages in the PDF file
   const physicalStart = calculatePhysicalPage(safeLogicalStart, offset);
   const physicalEnd = calculatePhysicalPage(safeLogicalEnd, offset);
@@ -1030,7 +1200,6 @@ export async function renderPdfPagesToImages(
     );
 
     const renderedPages: any[] = shotResult?.pages || [];
-    const results: RenderedPageImage[] = [];
 
     // Extract per-page text for authentic semantic classification
     const pageTextsMap = new Map<number, string>();
@@ -1049,6 +1218,8 @@ export async function renderPdfPagesToImages(
       // Non-blocking fallback for scanned image-only PDFs
     }
 
+    // 1) Build candidate page records (rasterize -> dataUrl) without Vision yet
+    const candidates: Array<{ physPageNum: number; logicalPageNum: number; dataUrl: string; pageType: 'study' | 'exercise'; needsVision: boolean }> = [];
     for (let i = 0; i < renderedPages.length; i++) {
       const pageObj = renderedPages[i];
       // Display logical printed page number to the student matching printed page on image
@@ -1064,14 +1235,31 @@ export async function renderPdfPagesToImages(
         const base64 = Buffer.from(pageObj.data).toString("base64");
         dataUrl = `data:image/png;base64,${base64}`;
       }
-      if (dataUrl) {
-        const pageText = pageTextsMap.get(physPageNum) || "";
-        let detectedType = classifyPageType(pageText);
-        // Vision thumbnail classification fallback when pageText is empty/garbled (scanned PDFs)
-        if ((!pageText || pageText.trim().length < 20) && visionClassifyFn) {
+      if (!dataUrl) continue;
+
+      const pageText = pageTextsMap.get(physPageNum) || "";
+      const detectedType = classifyPageType(pageText);
+      candidates.push({
+        physPageNum,
+        logicalPageNum,
+        dataUrl,
+        pageType: detectedType,
+        needsVision: (!pageText || pageText.trim().length < 20) && !!visionClassifyFn,
+      });
+    }
+
+    // 2) Vision thumbnail classification fallback for pages with empty/garbled text (scanned PDFs).
+    // Bounded concurrency (2) so a scanned booklet does not fire one sequential Gemini call per page.
+    const visionCandidates = candidates.filter((c) => c.needsVision);
+    if (visionCandidates.length > 0) {
+      const VISION_CONCURRENCY = 2;
+      let cursor = 0;
+      const runWorker = async () => {
+        while (cursor < visionCandidates.length) {
+          const target = visionCandidates[cursor++];
           try {
-            const base64Img = dataUrl.replace(/^data:image\/\w+;base64,/, "");
-            const vRes = await visionClassifyFn({
+            const base64Img = target.dataUrl.replace(/^data:image\/\w+;base64,/, "");
+            const vRes = await visionClassifyFn!({
               contents: [{
                 parts: [
                   { inlineData: { mimeType: "image/png", data: base64Img } },
@@ -1080,20 +1268,21 @@ export async function renderPdfPagesToImages(
               }]
             });
             const vText = String(vRes?.text || "").toLowerCase();
-            if (vText.includes("exercise")) detectedType = "exercise";
+            if (vText.includes("exercise")) target.pageType = "exercise";
           } catch {
             // Non-blocking fallback
           }
         }
-        results.push({
-          pageNumber: logicalPageNum,
-          physicalPageNumber: physPageNum,
-          dataUrl,
-          pageType: detectedType
-        });
-      }
+      };
+      await Promise.all(Array.from({ length: Math.min(VISION_CONCURRENCY, visionCandidates.length) }, () => runWorker()));
     }
-    return results;
+
+    return candidates.map((c) => ({
+      pageNumber: c.logicalPageNum,
+      physicalPageNumber: c.physPageNum,
+      dataUrl: c.dataUrl,
+      pageType: c.pageType,
+    }));
   } catch (err: any) {
     console.warn(`[renderPdfPagesToImages] Error rendering pages ${safeLogicalStart}..${safeLogicalEnd}:`, err?.message || err);
     return [];

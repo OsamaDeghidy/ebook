@@ -53,6 +53,11 @@ window.explainrooReady = (async () => {
     info() {
       return { duration: state.timeline.duration, frames: state.timeline.frames, fps, width: canvas.width, height: canvas.height, scenes: state.timeline.scenes.map((s) => ({ id: s.id, start: s.start, dur: s.dur })) };
     },
+    // How many ambient beats were injected per scene, and the longest stretch
+    // of any scene with no beat (the dead-air measure).
+    ambient() {
+      return engine.ambientStats || { injected: 0, maxGap: 0, perScene: [] };
+    },
     // The automatic camera's plan for each scene it films.
     cameras() {
       return Object.fromEntries([...engine.cameraPlans].map(([i, p]) => [state.timeline.scenes[i].id, { start: p.start, moves: p.moves.map(({ start, dur, from, to }) => ({ start, dur, from, to })), elements: p.elements, view: p.view }]));

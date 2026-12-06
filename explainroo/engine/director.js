@@ -13,7 +13,9 @@ import { clamp, lerp } from './util.js';
 const BEAT_GAP = 0.8;
 const FILL = 0.72; // share of the view a close-up's subject fills
 const PICTURE_FILL = 0.82; // share of the view the whole picture fills
-const MAX_ZOOM = 2.2;
+// A close-up stays a close-up, not a crop: keep the push modest so nothing is
+// ever cut off by an aggressive zoom.
+const MAX_ZOOM = 1.9;
 const LEAD = 0.3; // the camera starts moving a moment before the element appears
 const MIN_HOLD = 2.2; // shortest time between the starts of two moves
 const SETTLE = 0.08; // smaller changes than this are not worth a move
@@ -102,6 +104,22 @@ function usableRect(shot, view, usable) {
   return { x0: shot.x + (usable.x0 - cx) / shot.z, y0: shot.y + (usable.y0 - cy) / shot.z, x1: shot.x + (usable.x1 - cx) / shot.z, y1: shot.y + (usable.y1 - cy) / shot.z };
 }
 
+// Whether an element is classified as a HUD/fixed overlay (such as scene title banners
+// at y <= 125/165 or lower-third branding bars) that should be excluded from cut() edge-straddling
+// checks so camera zooms and pans into center content are not aborted back to zoom 1.0.
+function isFixedOverlay(e, frame) {
+  if (!e || !e.box) return false;
+  if (e.hud || e.fixed || e.overlay || e.kind === 'hud' || e.kind === 'watermark') return true;
+  const H = frame?.H ?? 1080;
+  const W = frame?.W ?? 1920;
+  // Scene title banners (e.g. maxWidth: 1600 at y: 105 in 16:9, or y: 150 in 9:16 vertical)
+  const isTitleBanner = (e.box.y <= 125 && (e.box.w >= 300 || e.kind === 'title')) ||
+    (e.box.y <= 170 && e.box.w >= W * 0.5);
+  // Lower-third branding bars (e.g. y: 1025 in 1080p, y: 1830 in 1920p vertical)
+  const isLowerThird = e.box.y >= H - 95;
+  return isTitleBanner || isLowerThird;
+}
+
 // Whether a shot shows `box` (when given) whole and cuts none of `others`,
 // at its own zoom and at the tightest framing the slow drift reaches.
 function clean(shot, box, others, view, frame, usable) {
@@ -114,7 +132,7 @@ function clean(shot, box, others, view, frame, usable) {
   }
   const r = frameRect(tight, view, frame);
   const wide = frameRect(shot, view, frame);
-  return !others.some((e) => cut(e.box, r, margin, 1 / z, usableRect(tight, view, usable)) || cut(e.box, wide, margin, 1 / z, usableRect(shot, view, usable)));
+  return !others.some((e) => !isFixedOverlay(e, frame) && (cut(e.box, r, margin, 1 / z, usableRect(tight, view, usable)) || cut(e.box, wide, margin, 1 / z, usableRect(shot, view, usable))));
 }
 
 // Frames `focus` as close as it can while every other visible element is
@@ -130,7 +148,7 @@ export function compose(focus, visible, view, frame, usable = { x0: 0, y0: 0, x1
   // element the shot looks into, like a code window around its highlighted
   // lines. A cut label or card may not.
   const looking = focus.every((e) => e.kind === 'focus');
-  const others = visible.filter((e) => !focus.includes(e) && !['arrow', 'line', 'focus'].includes(e.kind) && !(looking && contains(e.box, box)));
+  const others = visible.filter((e) => !focus.includes(e) && !['arrow', 'line', 'focus'].includes(e.kind) && !(looking && contains(e.box, box)) && !isFixedOverlay(e, frame));
   const cx = view.x + view.w / 2;
   const cy = view.y + view.h / 2;
   const best0 = frameBox(box, view, frame, Math.max(1, maxZoom), fill);
@@ -173,7 +191,7 @@ export function compose(focus, visible, view, frame, usable = { x0: 0, y0: 0, x1
     const u = usableRect(shot, view, usable);
     return e.box.x - e.box.w / 2 >= u.x0 && e.box.x + e.box.w / 2 <= u.x1 && e.box.y - e.box.h / 2 >= u.y0 && e.box.y + e.box.h / 2 <= u.y1;
   };
-  const held = [...focus, ...others].filter((e) => !['arrow', 'line', 'focus'].includes(e.kind));
+  const held = [...focus, ...others].filter((e) => !['arrow', 'line', 'focus'].includes(e.kind) && !isFixedOverlay(e, frame));
   return held.some((e) => within(e, full) && !within(e, tight)) ? { ...full, drift: 0 } : full;
 }
 

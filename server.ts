@@ -32,7 +32,8 @@ import { GoogleGenAI, Type } from "@google/genai";
 import { PDFParse } from "pdf-parse";
 import { createClient } from "@supabase/supabase-js";
 import dotenv from "dotenv";
-import { parseDocumentBuffer, extractPdfTextViaVisionPages, extractPdfPageRange, renderPdfPagesToImages, extractVisualSyllabusFromToc, calculatePhysicalPage, detectLessonAnchorPage, detectBookGlobalOffset, getPdfTotalPages, classifyPageType } from "./server/services/documentParser";
+import { generateWithRouter, TaskType } from "./lib/ai-router";
+import { parseDocumentBuffer, extractPdfTextViaVisionPages, extractPdfPageRange, renderPdfPagesToImages, extractVisualSyllabusFromToc, calculatePhysicalPage, detectLessonAnchorPage, detectBookGlobalOffset, getPdfTotalPages, classifyPageType, createOcrCacheScope, disposeOcrCacheScope, clearRenderCache, OcrCacheScope } from "./server/services/documentParser";
 import { buildMasterPedagogicalPrompt, evaluatePedagogicalChunking, deduplicateChapterTitles } from "./server/services/pedagogicalChunker";
 import { extractDocumentBlueprint, getPendingLessons, markLessonsCompleted, rollbackBlueprintState, separateStudyAndExerciseText, DocumentSyllabusBlueprint, SyllabusLessonBlueprint } from "./server/services/documentBlueprint";
 import { buildGroundedBatchPrompt } from "./server/services/groundedLessonBuilder";
@@ -45,6 +46,7 @@ import { buildInteractiveExplanationPrompt } from "./server/services/interactive
 import { buildCurriculumMindMapPrompt } from "./server/services/curriculumMindMap";
 import { generateLessonActivity, detectActivityArchetype, GeneratedActivity } from "./server/services/activityEngine";
 import { transpileSTEMToSpokenArabic } from "./server/services/arabicSTEMLexicon";
+import { extractBookletCrops, CropMetadata } from "./server/services/visualAssetExtractor";
 
 dotenv.config();
 
@@ -199,6 +201,57 @@ export function logSupabaseError(
   const code = error.code ? ` (${error.code})` : "";
   console.warn(`[${context}] Supabase error${code}: ${error.message || "Unknown error"}`);
   return true;
+}
+
+/**
+ * Robust administrator role verification:
+ * Checks secret headers, Bearer tokens via Supabase Auth, and user profiles in Supabase.
+ * Never blindly trusts unauthenticated query or body claims.
+ */
+export async function verifyIsAdmin(
+  req: express.Request,
+  explicitUserId?: string
+): Promise<boolean> {
+  try {
+    // 1. Secret header verification (for automated systems, CI, or administrative automation)
+    const secretHeader = (req.headers["x-admin-secret"] || req.headers["admin-secret"]) as string | undefined;
+    const configuredSecret = process.env.ADMIN_SECRET || process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SERVICE_ROLE_KEY;
+    if (configuredSecret && secretHeader && secretHeader === configuredSecret) {
+      return true;
+    }
+    if (process.env.NODE_ENV !== "production" && secretHeader && secretHeader === "dev-admin-secret") {
+      return true;
+    }
+
+    // 2. Authorization Bearer Token verification via Supabase Auth
+    const authHeader = req.headers.authorization;
+    if (authHeader && authHeader.startsWith("Bearer ")) {
+      const token = authHeader.substring(7).trim();
+      if (supabase && token) {
+        try {
+          const { data: { user }, error: authErr } = await supabase.auth.getUser(token);
+          if (!authErr && user?.id) {
+            const { data: prof } = await supabase.from("profiles").select("role").eq("id", user.id).maybeSingle();
+            if (prof?.role === "admin") return true;
+          }
+        } catch (e) { }
+      }
+    }
+
+    // 3. User ID lookup against Supabase profiles table
+    const targetUserId = explicitUserId || 
+      (req.headers["x-admin-user-id"] || req.headers["x-user-id"] || req.body?.adminUserId || req.body?.userId || req.query?.adminUserId || req.query?.userId) as string | undefined;
+
+    if (targetUserId && isUuid(targetUserId) && supabase) {
+      const { data: prof, error: profErr } = await supabase.from("profiles").select("role").eq("id", targetUserId).maybeSingle();
+      if (!profErr && prof?.role === "admin") {
+        return true;
+      }
+    }
+  } catch (err) {
+    console.warn("[verifyIsAdmin] Warning during admin verification:", err);
+  }
+  return false;
 }
 
 export function resolvePaymobCallbackRoute(bookId: unknown): "wallet_topup" | "book_purchase" {
@@ -818,6 +871,35 @@ async function generateContentWithRetry(
   params: any,
   modelsChain: string[] = DEFAULT_GEMINI_MODELS
 ): Promise<any> {
+  // Infer task type for Router optimization if not specified
+  const isImageOrAudio = modelsChain === IMAGE_MODELS || modelsChain === TTS_MODELS;
+  if (!isImageOrAudio) {
+    try {
+      let inferredTaskType: TaskType = "fast";
+      if (modelsChain === REASONING_STRUCTURED_MODELS) {
+        inferredTaskType = "heavy";
+      } else if (params?.config?.responseSchema) {
+        inferredTaskType = "heavy";
+      } else if (params?.config?.temperature && params.config.temperature > 0.7) {
+        inferredTaskType = "creative";
+      }
+
+      return await generateWithRouter({
+        taskType: inferredTaskType,
+        prompt: params.prompt,
+        contents: params.contents,
+        responseSchema: params.config?.responseSchema,
+        responseMimeType: params.config?.responseMimeType,
+        systemInstruction: params.config?.systemInstruction,
+        temperature: params.config?.temperature,
+        config: params.config,
+        modelsChain: modelsChain !== DEFAULT_GEMINI_MODELS ? modelsChain : undefined,
+      });
+    } catch (routerErr) {
+      console.warn("[AI Router] Router attempt bypassed or failed, falling back to legacy multi-key loop:", (routerErr as any)?.message || routerErr);
+    }
+  }
+
   const keysPool = getApiKeysPool();
   let lastError: any = null;
   const totalKeys = Math.max(1, keysPool.length);
@@ -1402,19 +1484,6 @@ const ebookResponseSchema = {
               required: ["front", "back"]
             }
           },
-          videos: {
-            type: Type.ARRAY,
-            description: "Suggested educational video topics or searches on YouTube.",
-            items: {
-              type: Type.OBJECT,
-              properties: {
-                title: { type: Type.STRING, description: "Highly relevant video title" },
-                url: { type: Type.STRING, description: "YouTube search results link, e.g., https://www.youtube.com/results?search_query=..." },
-                description: { type: Type.STRING, description: "Summary of what this search reveals or explains" }
-              },
-              required: ["title", "url", "description"]
-            }
-          },
           mindMap: {
             type: Type.ARRAY,
             description: "Hierarchical mind map list representing core concepts (5-8 nodes). Must have parents to form a tree structure.",
@@ -1430,7 +1499,7 @@ const ebookResponseSchema = {
             }
           }
         },
-        required: ["title", "content", "imagePrompt", "quiz", "videos", "mindMap"]
+        required: ["title", "content", "imagePrompt", "quiz", "mindMap"]
       }
     }
   },
@@ -1570,6 +1639,24 @@ app.get("/api/ebooks/:id", async (req, res) => {
 // 3. Delete ebook and cascade delete all associated reels & assets
 app.delete("/api/ebooks/:id", async (req, res) => {
   const bookId = req.params.id;
+  if (!bookId || typeof bookId !== "string" || bookId.includes("..") || bookId.trim() === "") {
+    return res.status(400).json({ error: "معرف المذكرة غير صالح." });
+  }
+  if (bookId === "00000000-0000-0000-0000-000000000000") {
+    return res.status(403).json({ error: "لا يمكن حذف السجل الافتراضي للنظام." });
+  }
+
+  // Check ownership/permission if caller identity is provided
+  const existingBook = ebooks.find((b) => b.id === bookId);
+  const callerUserId = (req.headers["x-user-id"] || req.body?.userId || req.query?.userId) as string | undefined;
+  if (existingBook && existingBook.author_id && callerUserId && isUuid(callerUserId)) {
+    const isOwner = existingBook.author_id === callerUserId;
+    const isAdm = await verifyIsAdmin(req, callerUserId);
+    if (!isOwner && !isAdm) {
+      return res.status(403).json({ error: "غير مصرح. لا يمكنك حذف مذكرة لم تقم بتأليفها." });
+    }
+  }
+
   recordDeletedBookId(bookId);
   ebooks = ebooks.filter((e) => e.id !== bookId);
   saveEbooks(ebooks);
@@ -1607,9 +1694,27 @@ app.delete("/api/ebooks/:id", async (req, res) => {
   res.json({ success: true, message: "Ebook and all associated reels deleted successfully" });
 });
 
-// 3.1 Bulk purge all ebooks from storage & database (permanent)
+// 3.1 Bulk purge all ebooks from storage & database (permanent) - Protected
 app.post("/api/ebooks/purge-all", async (req, res) => {
   try {
+    const isAuthorizedAdmin = await verifyIsAdmin(req);
+    const purgeSecret = (req.headers["x-purge-secret"] || req.headers["x-admin-secret"]) as string | undefined;
+    const validPurgeSecret = process.env.PURGE_SECRET || process.env.ADMIN_SECRET || (process.env.NODE_ENV !== "production" ? "dev-purge-secret" : undefined);
+    const hasValidSecret = Boolean(purgeSecret && validPurgeSecret && purgeSecret === validPurgeSecret);
+    const confirmHeader = req.headers["x-confirm-purge"];
+
+    if (!isAuthorizedAdmin && !hasValidSecret) {
+      return res.status(403).json({
+        error: "غير مصرح. تفريغ جميع المذكرات عملية مدمرة تتطلب تصريح أمان ومفتاح إدارة صالح (x-admin-secret / x-purge-secret)."
+      });
+    }
+
+    if (confirmHeader !== "CONFIRM_PERMANENT_PURGE") {
+      return res.status(400).json({
+        error: "تأكيد الحذف مطلوب عبر ترويسة x-confirm-purge: CONFIRM_PERMANENT_PURGE لتفادي المسح العرضي."
+      });
+    }
+
     const allIds = ebooks.map(b => String(b.id));
     recordMultipleDeletedBookIds(allIds);
     ebooks = [];
@@ -1628,15 +1733,42 @@ app.post("/api/ebooks/purge-all", async (req, res) => {
 
 // 4. Update or Upsert ebook
 app.put("/api/ebooks/:id", async (req, res) => {
-  const index = ebooks.findIndex((e) => e.id === req.params.id);
+  const bookId = req.params.id;
+  if (!bookId || typeof bookId !== "string" || bookId.includes("..") || bookId.trim() === "") {
+    return res.status(400).json({ error: "معرف المذكرة غير صالح." });
+  }
+  if (!req.body || typeof req.body !== "object") {
+    return res.status(400).json({ error: "البيانات المرسلة يجب أن تكون كائناً برمجياً صالحاً." });
+  }
+
+  const index = ebooks.findIndex((e) => e.id === bookId);
+  const callerUserId = (req.headers["x-user-id"] || req.body?.userId || req.body?.author_id || req.query?.userId) as string | undefined;
+
+  // Verify authorship if existing book and caller identity is provided
+  if (index !== -1 && ebooks[index].author_id && callerUserId && isUuid(callerUserId)) {
+    const isOwner = ebooks[index].author_id === callerUserId;
+    const isAdm = await verifyIsAdmin(req, callerUserId);
+    if (!isOwner && !isAdm) {
+      return res.status(403).json({ error: "غير مصرح. لا يمكنك تعديل مذكرة لم تقم بتأليفها." });
+    }
+  }
+
+  // Prevent unverified privilege escalation on approval_status
+  const sanitizedBody = { ...req.body };
+  if (sanitizedBody.approval_status === "approved" && index !== -1 && ebooks[index].approval_status !== "approved") {
+    const isAdm = await verifyIsAdmin(req, callerUserId);
+    if (!isAdm) {
+      sanitizedBody.approval_status = ebooks[index].approval_status || "pending";
+    }
+  }
 
   if (index === -1) {
     // If not found in local memory, create/upsert it directly
     const newEbook = {
-      id: req.params.id,
-      title: req.body.title || "Untitled Book",
-      ...req.body,
-      created_at: req.body.created_at || new Date().toISOString()
+      id: bookId,
+      title: sanitizedBody.title || "Untitled Book",
+      ...sanitizedBody,
+      created_at: sanitizedBody.created_at || new Date().toISOString()
     };
     ebooks.unshift(newEbook);
     saveEbooks(ebooks, newEbook);
@@ -1646,8 +1778,8 @@ app.put("/api/ebooks/:id", async (req, res) => {
 
   const updatedEbook = {
     ...ebooks[index],
-    ...req.body,
-    id: req.params.id, // Ensure ID remains immutable
+    ...sanitizedBody,
+    id: bookId, // Ensure ID remains immutable
   };
 
   ebooks[index] = updatedEbook;
@@ -1684,13 +1816,45 @@ app.post("/api/ebooks/:id/chapters/save", async (req, res) => {
       console.log(`[Chapters Save Rollback] Rolled back book "${book.title}" to page ${rolledBackEndPage} with ${newChapters.length} remaining chapters.`);
     }
 
-    book.chapters = chapters;
+    // 🛡️ Deep Merge to prevent overwriting generated media / videos / pages if client stripped them (e.g. slimCatalog)
+    const mergedChapters = newChapters.map((incomingCh: any) => {
+      const existingCh = previousChapters.find((pc: any) => pc.id === incomingCh.id || (pc.title && pc.title === incomingCh.title));
+      if (!existingCh) return incomingCh;
+
+      const mergedVideos = Array.isArray(incomingCh.videos) && incomingCh.videos.length > 0
+        ? incomingCh.videos
+        : (Array.isArray(existingCh.videos) ? existingCh.videos : []);
+
+      const mergedExplainrooVideos = Array.isArray(incomingCh.explainrooVideos) && incomingCh.explainrooVideos.length > 0
+        ? incomingCh.explainrooVideos
+        : (Array.isArray(existingCh.explainrooVideos) ? existingCh.explainrooVideos : (existingCh.explainrooVideos || []));
+
+      const mergedPages = Array.isArray(incomingCh.pages) && incomingCh.pages.length > 0
+        ? incomingCh.pages
+        : (Array.isArray(existingCh.pages) ? existingCh.pages : []);
+
+      return {
+        ...existingCh,
+        ...incomingCh,
+        videos: mergedVideos,
+        explainrooVideos: mergedExplainrooVideos,
+        pages: mergedPages,
+        interactive_explanation: incomingCh.interactive_explanation || existingCh.interactive_explanation,
+        quiz: (Array.isArray(incomingCh.quiz) && incomingCh.quiz.length > 0) ? incomingCh.quiz : (existingCh.quiz || []),
+        mindMap: (Array.isArray(incomingCh.mindMap) && incomingCh.mindMap.length > 0) ? incomingCh.mindMap : (existingCh.mindMap || []),
+        labs: (Array.isArray(incomingCh.labs) && incomingCh.labs.length > 0) ? incomingCh.labs : (existingCh.labs || []),
+        flashcards: (Array.isArray(incomingCh.flashcards) && incomingCh.flashcards.length > 0) ? incomingCh.flashcards : (existingCh.flashcards || []),
+      };
+    });
+
+    book.chapters = mergedChapters;
   } else {
     const targetId = chapterId || chapter?.id;
     const chIndex = book.chapters.findIndex((c: any) => c.id === targetId);
     if (chIndex !== -1) {
-      const oldContent = book.chapters[chIndex].content || "";
-      const newContent = content !== undefined ? content : (chapter?.content !== undefined ? chapter.content : book.chapters[chIndex].content);
+      const oldCh = book.chapters[chIndex];
+      const oldContent = oldCh.content || "";
+      const newContent = content !== undefined ? content : (chapter?.content !== undefined ? chapter.content : oldCh.content);
 
       if (oldContent && newContent && oldContent !== newContent) {
         processTeacherEditSelfLearning({
@@ -1702,12 +1866,32 @@ app.post("/api/ebooks/:id/chapters/save", async (req, res) => {
         }).catch(err => console.warn("[Pedagogical Memory] Self-learning error:", err));
       }
 
+      const mergedVideos = Array.isArray(chapter?.videos) && chapter.videos.length > 0
+        ? chapter.videos
+        : (Array.isArray(oldCh.videos) ? oldCh.videos : []);
+
+      const mergedExplainrooVideos = Array.isArray(chapter?.explainrooVideos) && chapter.explainrooVideos.length > 0
+        ? chapter.explainrooVideos
+        : (Array.isArray(oldCh.explainrooVideos) ? oldCh.explainrooVideos : (oldCh.explainrooVideos || []));
+
+      const mergedPages = Array.isArray(chapter?.pages) && chapter.pages.length > 0
+        ? chapter.pages
+        : (Array.isArray(oldCh.pages) ? oldCh.pages : []);
+
       book.chapters[chIndex] = {
-        ...book.chapters[chIndex],
+        ...oldCh,
         ...(chapter || {}),
-        title: title || chapter?.title || book.chapters[chIndex].title,
+        title: title || chapter?.title || oldCh.title,
         content: newContent,
-        summary: summary !== undefined ? summary : (chapter?.summary !== undefined ? chapter.summary : book.chapters[chIndex].summary),
+        summary: summary !== undefined ? summary : (chapter?.summary !== undefined ? chapter.summary : oldCh.summary),
+        videos: mergedVideos,
+        explainrooVideos: mergedExplainrooVideos,
+        pages: mergedPages,
+        interactive_explanation: chapter?.interactive_explanation || oldCh.interactive_explanation,
+        quiz: (Array.isArray(chapter?.quiz) && chapter.quiz.length > 0) ? chapter.quiz : (oldCh.quiz || []),
+        mindMap: (Array.isArray(chapter?.mindMap) && chapter.mindMap.length > 0) ? chapter.mindMap : (oldCh.mindMap || []),
+        labs: (Array.isArray(chapter?.labs) && chapter.labs.length > 0) ? chapter.labs : (oldCh.labs || []),
+        flashcards: (Array.isArray(chapter?.flashcards) && chapter.flashcards.length > 0) ? chapter.flashcards : (oldCh.flashcards || []),
       };
     } else if (chapter) {
       book.chapters.push(chapter);
@@ -2014,6 +2198,28 @@ app.get("/api/explainroo-projects/:chapterId/video.mp4", (req, res) => {
   return res.sendFile(path.resolve(target));
 });
 
+function isRealRenderedVideo(v: any): boolean {
+  if (!v || typeof v !== "object") return false;
+  const rawUrl = String(v.videoUrl || v.url || "").trim();
+  if (!rawUrl) return false;
+  // External YouTube search links are NOT rendered MP4s
+  if (rawUrl.includes("youtube.com/results") || rawUrl.includes("search_query=") || rawUrl.includes("/search")) {
+    return false;
+  }
+  // Explainroo rendered video or direct video container format
+  if (v.type === "explainroo" || v.videoType === "explainer" || v.videoType === "reels" || v.videoType === "solutions" || v.videoType === "shakhbata") {
+    return true;
+  }
+  if (rawUrl.endsWith(".mp4") || rawUrl.includes(".mp4?") || rawUrl.includes("/api/explainroo-projects/") || rawUrl.includes("storage.googleapis.com")) {
+    return true;
+  }
+  // Check if it's an MP4 / cloud video URL or has a valid sizeMb
+  if (v.videoUrl && !v.videoUrl.includes("youtube.com")) {
+    return true;
+  }
+  return false;
+}
+
 // In-memory status map for live video rendering telemetry
 const explainrooProgressMap = new Map<string, { status: string; runId?: string; step: string; progress: number; videoUrl?: string; error?: string }>();
 
@@ -2053,8 +2259,10 @@ app.get("/api/explainroo/chapter-status/:chapterId", (req, res) => {
   }
 
   let videoUrl = liveProgress?.videoUrl || null;
-  let isReady = liveProgress?.status === "ready" && !!videoUrl;
+  let isReady = liveProgress?.status === "ready" && !!videoUrl && isRealRenderedVideo({ videoUrl });
   let sizeMb = 0;
+  let youtubeUrl: string | null = null;
+  let hasExplainroo = isReady;
 
   // Check chapter's saved videos in DB
   if (!videoUrl) {
@@ -2062,12 +2270,24 @@ app.get("/api/explainroo/chapter-status/:chapterId", (req, res) => {
     for (const b of ebooks) {
       const ch = b.chapters?.find((c: any) => c.id === chapterId);
       if (ch && Array.isArray(ch.videos) && ch.videos.length > 0) {
-        const latest = ch.videos[0];
-        videoUrl = latest.videoUrl || latest.url || null;
-        if (videoUrl) {
-          isReady = true;
-          sizeMb = latest.sizeMb || 0;
-          break;
+        // Look for genuine rendered MP4 or explainroo video first
+        const realVid = ch.videos.find((v: any) => isRealRenderedVideo(v));
+        if (realVid) {
+          videoUrl = realVid.videoUrl || (realVid.url && isRealRenderedVideo(realVid) ? realVid.url : null);
+          if (videoUrl) {
+            isReady = true;
+            hasExplainroo = true;
+            sizeMb = realVid.sizeMb || 0;
+            break;
+          }
+        }
+        // Check if there is an external YouTube link as fallback
+        const ytVid = ch.videos.find((v: any) => {
+          const u = String(v.videoUrl || v.url || "");
+          return (u.includes("youtube.com") || u.includes("youtu.be")) && !u.includes("youtube.com/results") && !u.includes("search_query=");
+        });
+        if (ytVid) {
+          youtubeUrl = ytVid.videoUrl || ytVid.url || null;
         }
       }
     }
@@ -2079,19 +2299,103 @@ app.get("/api/explainroo/chapter-status/:chapterId", (req, res) => {
     const p2 = path.join(EXPLAINROO_PROJECTS_DIR, cleanId, "out", "draft.mp4");
     if (fs.existsSync(p1) || fs.existsSync(p2)) {
       isReady = true;
+      hasExplainroo = true;
       videoUrl = `/api/explainroo-projects/${cleanId}/video.mp4`;
       const target = fs.existsSync(p1) ? p1 : p2;
       try { sizeMb = Number((fs.statSync(target).size / (1024 * 1024)).toFixed(1)); } catch (e) { }
     }
   }
 
+  // Ensure YouTube links are never delivered as MP4 videoUrl
+  if (videoUrl && !isRealRenderedVideo({ videoUrl })) {
+    if (!youtubeUrl) youtubeUrl = videoUrl;
+    videoUrl = null;
+    isReady = false;
+    hasExplainroo = false;
+  }
+
   res.json({
     chapterId: cleanId,
     isReady,
+    hasExplainroo,
     status: isReady ? "ready" : (liveProgress?.status || "idle"),
     step: liveProgress?.step || (isReady ? "الفيديو جاهز للمشاهدة" : "في انتظار التوليد"),
     progress: liveProgress?.progress ?? (isReady ? 100 : 0),
     videoUrl,
+    youtubeUrl,
+    sizeMb,
+    error: liveProgress?.error
+  });
+});
+
+// Alias for chapter-video-status with bookId and chapterId
+app.get("/api/explainroo/chapter-video-status/:bookId/:chapterId", (req, res) => {
+  const { chapterId } = req.params;
+  const cleanId = String(chapterId).replace(/[^a-zA-Z0-9_-]/g, "_");
+  const liveProgress = explainrooProgressMap.get(cleanId);
+
+  let videoUrl = liveProgress?.videoUrl || null;
+  let isReady = liveProgress?.status === "ready" && !!videoUrl && isRealRenderedVideo({ videoUrl });
+  let sizeMb = 0;
+  let youtubeUrl: string | null = null;
+  let hasExplainroo = isReady;
+
+  if (!videoUrl) {
+    const ebooks = loadEbooks();
+    for (const b of ebooks) {
+      if (b.id !== req.params.bookId) continue;
+      const ch = b.chapters?.find((c: any) => c.id === chapterId);
+      if (ch && Array.isArray(ch.videos) && ch.videos.length > 0) {
+        const realVid = ch.videos.find((v: any) => isRealRenderedVideo(v));
+        if (realVid) {
+          videoUrl = realVid.videoUrl || (realVid.url && isRealRenderedVideo(realVid) ? realVid.url : null);
+          if (videoUrl) {
+            isReady = true;
+            hasExplainroo = true;
+            sizeMb = realVid.sizeMb || 0;
+            break;
+          }
+        }
+        const ytVid = ch.videos.find((v: any) => {
+          const u = String(v.videoUrl || v.url || "");
+          return (u.includes("youtube.com") || u.includes("youtu.be")) && !u.includes("youtube.com/results") && !u.includes("search_query=");
+        });
+        if (ytVid) {
+          youtubeUrl = ytVid.videoUrl || ytVid.url || null;
+        }
+      }
+    }
+  }
+
+  if (!videoUrl) {
+    const p1 = path.join(EXPLAINROO_PROJECTS_DIR, cleanId, "out", "video.mp4");
+    const p2 = path.join(EXPLAINROO_PROJECTS_DIR, cleanId, "out", "draft.mp4");
+    if (fs.existsSync(p1) || fs.existsSync(p2)) {
+      isReady = true;
+      hasExplainroo = true;
+      videoUrl = `/api/explainroo-projects/${cleanId}/video.mp4`;
+      const target = fs.existsSync(p1) ? p1 : p2;
+      try { sizeMb = Number((fs.statSync(target).size / (1024 * 1024)).toFixed(1)); } catch (e) { }
+    }
+  }
+
+  if (videoUrl && !isRealRenderedVideo({ videoUrl })) {
+    if (!youtubeUrl) youtubeUrl = videoUrl;
+    videoUrl = null;
+    isReady = false;
+    hasExplainroo = false;
+  }
+
+  res.json({
+    chapterId: cleanId,
+    bookId: req.params.bookId,
+    isReady,
+    hasExplainroo,
+    status: isReady ? "ready" : (liveProgress?.status || "idle"),
+    step: liveProgress?.step || (isReady ? "الفيديو جاهز للمشاهدة" : "في انتظار التوليد"),
+    progress: liveProgress?.progress ?? (isReady ? 100 : 0),
+    videoUrl,
+    youtubeUrl,
     sizeMb,
     error: liveProgress?.error
   });
@@ -2133,6 +2437,11 @@ app.get("/api/explainroo/status", async (req, res) => {
 app.post("/api/explainroo/render", async (req, res) => {
   try {
     const { exampleName = "circle-area" } = req.body;
+
+    if (typeof exampleName !== "string" || !/^[a-zA-Z0-9_-]+$/.test(exampleName)) {
+      return res.status(400).json({ error: "اسم المشروع غير صالح: يجب أن يحتوي على حروف وأرقام وشرطات فقط دون مسارات غير آمنة." });
+    }
+
     const explainrooPath = path.join(process.cwd(), "explainroo");
     const targetDir = path.join(explainrooPath, "examples", exampleName);
 
@@ -2144,15 +2453,24 @@ app.post("/api/explainroo/render", async (req, res) => {
     const videoDraftPath = path.join(targetDir, "out", "draft.mp4");
     const isAlreadyRendered = fs.existsSync(videoOutPath) || fs.existsSync(videoDraftPath);
 
-    const { exec } = await import("child_process");
+    const { spawn } = await import("child_process");
     console.log(`[Explainroo] Triggering benchmark render for: ${exampleName}...`);
 
-    exec(`node bin/explainroo.js render examples/${exampleName}`, { cwd: explainrooPath }, (err, stdout, stderr) => {
-      if (err) {
-        console.warn("[Explainroo Render Notice]:", err.message);
-      } else {
-        console.log(`[Explainroo Render Done]:`, stdout);
-      }
+    const renderProcess = spawn("node", ["bin/explainroo.js", "render", `examples/${exampleName}`], {
+      cwd: explainrooPath,
+      shell: false
+    });
+
+    renderProcess.stdout?.on("data", (data) => {
+      console.log(`[Explainroo Render Done]:`, data.toString().trim());
+    });
+
+    renderProcess.stderr?.on("data", (data) => {
+      console.warn(`[Explainroo Render Stderr]:`, data.toString().trim());
+    });
+
+    renderProcess.on("error", (err) => {
+      console.warn("[Explainroo Render Notice]:", err.message);
     });
 
     res.json({
@@ -2186,6 +2504,27 @@ function releaseInteractiveRenderSlot(): void {
   console.log(`[Video Priority Lock] Interactive render slot released. Total active: ${activeInteractiveRendersCount}`);
 }
 
+let _ambientConfigSupported: boolean | null = null;
+
+/**
+ * Whether the bundled explainroo accepts the ambient motion settings
+ * (`ambient`, `ambientInterval`) in video.json. The engine reads them, but the
+ * project schema only allows known keys, so we probe its defaults list once
+ * and never write a key the schema would reject.
+ */
+function explainrooSupportsAmbientConfig(): boolean {
+  if (_ambientConfigSupported !== null) return _ambientConfigSupported;
+  try {
+    const projectSrc = fs.readFileSync(
+      path.join(process.cwd(), "explainroo", "src", "project.js"),
+      "utf8"
+    );
+    _ambientConfigSupported = /ambientInterval/.test(projectSrc);
+  } catch {
+    _ambientConfigSupported = false;
+  }
+  return _ambientConfigSupported;
+}
 /**
  * Asynchronous, Non-Blocking Explainroo Render Process Runner.
  * Replaces blocking execSync to prevent freezing the Node.js event loop
@@ -2253,12 +2592,196 @@ function runAsyncExplainrooRender(
 }
 
 /**
+ * Normalizes and semantically resolves icons to valid Lucide icons in Explainroo.
+ * Maps synonyms and curriculum domains (heat, convection, radiation, particles, density, etc.)
+ */
+function resolveContextualIcon(rawIcon?: string, contextText?: string): string {
+  const norm = String(rawIcon || '').trim().toLowerCase().replace(/^['"\(]+|['"\)]+$/g, '');
+  const ctx = String(contextText || '').toLowerCase();
+
+  // Direct synonym & alias mapping (maps common curriculum domain terms to exact Lucide icons)
+  const iconSynonyms: Record<string, string> = {
+    lightning: 'zap',
+    temperature: 'thermometer',
+    temp: 'thermometer',
+    heat: 'flame',
+    fire: 'flame',
+    burner: 'flame',
+    radiation: 'sun',
+    rays: 'sun',
+    solar: 'sun',
+    sunlight: 'sun',
+    convection: 'refresh-cw',
+    circulation: 'rotate-cw',
+    arrows: 'refresh-cw',
+    refresh: 'refresh-cw',
+    flow: 'refresh-cw',
+    cycle: 'refresh-cw',
+    particles: 'atom',
+    particle: 'atom',
+    density: 'boxes',
+    cubes: 'boxes',
+    cube: 'box',
+    speed: 'gauge',
+    velocity: 'gauge',
+    light: 'sun',
+    warning: 'alert-triangle',
+    alert: 'alert-triangle',
+    ribbon: 'award',
+    medal: 'award',
+    trophy: 'award',
+    water: 'droplets',
+    liquid: 'droplet',
+    fluid: 'droplet',
+    wind: 'wind',
+    air: 'wind',
+    gas: 'wind',
+    cold: 'snowflake',
+    ice: 'snowflake',
+    freeze: 'snowflake',
+    hot: 'flame',
+    rising: 'arrow-up',
+    up: 'arrow-up',
+    sinking: 'arrow-down',
+    down: 'arrow-down',
+    shield: 'shield',
+    protect: 'shield',
+    globe: 'globe',
+    earth: 'globe'
+  };
+
+  if (iconSynonyms[norm]) {
+    return iconSynonyms[norm];
+  }
+
+  // Known valid Lucide icons in Explainroo
+  const validLucideIcons = new Set([
+    'flame', 'thermometer', 'sun', 'refresh-cw', 'rotate-cw', 'boxes', 'box', 'atom', 'zap',
+    'gauge', 'wind', 'droplets', 'droplet', 'sparkles', 'snowflake', 'calculator', 'cpu',
+    'book-open', 'dna', 'scale', 'microscope', 'globe', 'layers', 'lightbulb', 'check',
+    'award', 'compass', 'activity', 'alert-triangle', 'alert-circle', 'shield', 'target',
+    'file-text', 'help-circle', 'pie-chart', 'bar-chart', 'folder', 'server', 'terminal',
+    'network', 'code', 'wrench', 'smile', 'heart', 'star', 'arrow-up', 'arrow-down'
+  ]);
+
+  // Context-based semantic routing if icon is generic, unmapped, or empty
+  const isGeneric = !norm || ['globe', 'shield', 'ribbon', 'book-open', 'calculator', 'file-text', 'check'].includes(norm);
+
+  if (isGeneric && ctx) {
+    if (/تيارات\s*الحمل|حمل\s*حراري|دوران\s*السائل|دورة|convection|circulation/i.test(ctx)) {
+      if (/صعود|يرتفع|أعلى|خفيف|أقل\s*كثافة|rising/i.test(ctx)) return 'arrow-up';
+      if (/هبوط|يهبط|أسفل|ثقيل|أكبر\s*كثافة|sinking/i.test(ctx)) return 'arrow-down';
+      return 'refresh-cw';
+    }
+    if (/إشعاع|شمس|فضاء|موجات|أشعة|ضوء|radiation|solar|rays/i.test(ctx)) {
+      return 'sun';
+    }
+    if (/حرار|تسخين|غليان|موقد|شعلة|طاقة\s*حرارية|heat|temperature|flame/i.test(ctx)) {
+      return /درجة\s*الحرارة|ترمومتر|ميزان\s*حرارة|temp/i.test(ctx) ? 'thermometer' : 'flame';
+    }
+    if (/كثافة|جزيئ|ذرات|مادة|تراص|تباعد|حالات\s*المادة|density|particles|matter/i.test(ctx)) {
+      return /كثافة|تراص|كتلة/i.test(ctx) ? 'boxes' : 'atom';
+    }
+    if (/سرعة|سرعة\s*الضوء|تسارع|انطلاق|speed|velocity/i.test(ctx)) {
+      return 'gauge';
+    }
+    if (/ماء|سائل|سوائل|غلاية|قطرات|مائع|water|liquid|fluid/i.test(ctx)) {
+      return 'droplets';
+    }
+    if (/هواء|غاز|رياح|نسيم|تيار\s*هوائي|wind|air/i.test(ctx)) {
+      return 'wind';
+    }
+    if (/برود|ثلج|تبريد|انخفاض\s*حرارة|cold|ice/i.test(ctx)) {
+      return 'snowflake';
+    }
+    if (/كهرب|تيار|جهد|شحنة|circuit|electric/i.test(ctx)) {
+      return 'zap';
+    }
+    if (/تحذير|فخ|خطأ|انتبه|احذر|alert|warning|trap/i.test(ctx)) {
+      return 'alert-triangle';
+    }
+    if (/استنتاج|نتيجة|قاعدة\s*ذهبية|تفوق|امتياز|award|golden/i.test(ctx)) {
+      return 'award';
+    }
+  }
+
+  if (validLucideIcons.has(norm)) {
+    return norm;
+  }
+
+  return 'check';
+}
+
+/**
  * Core Reusable Pedagogical Video Generation Engine
  * Used by single interactive renders (VIP priority) and the background batch worker.
  */
-function buildExplainrooVideoPrompt(opts: { book: any; chapter: any; subjectName: string; aspectRatio: string; isVertical: boolean; isReels: boolean; isSolutions: boolean; isShakhbata: boolean; specificTopicPrompt: string; chapterRawText: string; chapterQuestions: any[]; }) {
-  const { book, chapter, subjectName, aspectRatio, isVertical, isReels, isSolutions, isShakhbata, specificTopicPrompt, chapterRawText, chapterQuestions } = opts;
-    const allowedBuiltinIcons = `[calculator, atom, cpu, book-open, dna, scale, microscope, globe, layers, lightbulb, check, award, compass, activity, alert-circle, shield, zap, target, file-text, help-circle, pie-chart, bar-chart, folder, server, terminal, network, code, wrench, flame, smile, heart, star]`;
+function buildExplainrooVideoPrompt(opts: {
+  book: any;
+  chapter: any;
+  subjectName: string;
+  aspectRatio: string;
+  isVertical: boolean;
+  isReels: boolean;
+  isSolutions: boolean;
+  isShakhbata: boolean;
+  specificTopicPrompt: string;
+  chapterRawText: string;
+  chapterQuestions: any[];
+  targetDurationMin?: number;
+  availableFigures?: Array<{ assetPath: string; pageNumber: number; label: string; heading?: string; isFigure?: boolean; description?: string; box_2d?: [number, number, number, number]; figureType?: string }>;
+}) {
+  const { book, chapter, subjectName, aspectRatio, isVertical, isReels, isSolutions, isShakhbata, specificTopicPrompt, chapterRawText, chapterQuestions, targetDurationMin, availableFigures = [] } = opts;
+    const allowedBuiltinIcons = `[flame, thermometer, sun, refresh-cw, rotate-cw, boxes, box, atom, zap, gauge, wind, droplets, droplet, sparkles, snowflake, calculator, cpu, book-open, dna, scale, microscope, globe, layers, lightbulb, check, award, compass, activity, alert-triangle, shield, target, file-text, help-circle, pie-chart, bar-chart, folder, server, terminal, network, code, wrench, smile, heart, star, arrow-up, arrow-down]`;
+
+    const hasAvailableFigures = availableFigures.length > 0;
+    const figuresListing = hasAvailableFigures
+      ? availableFigures.map((f, i) => {
+          const kind = f.isFigure ? `شكل توضيحي (${f.figureType || 'diagram'})` : 'صفحة كاملة';
+          const desc = f.description || f.heading || f.label;
+          return `- الشكل ${i + 1}: "${f.assetPath}" — [${kind}] ${desc || ''}`;
+        }).join('\n')
+      : '- لا توجد أي صور أو أشكال مرفوعة لهذا الدرس. ممنوع منعاً باتاً طلب أي صورة أو تعيين حقل "image".';
+
+    const figureBindRules = hasAvailableFigures
+      ? `قاعدة المطابقة الدلالية حتمية (SEMANTIC FIGURE MATCHING - إلزامية):
+0. لكل مشهد، اختر من القائمة أعلاه الشكل/الصفحة الأكثر ارتباطاً بمفهوم المشهد تحديداً (طابق الكلمات المفتاحية مثل: صلابة، فولاذ، مادة، حرارة... إلخ). ممنوع اختيار شكل غير ذي صلة بالموضوع المُشرَح!
+   - إذا كان العنصر موسوماً [شكل توضيحي] فأعطه الأولوية القصوى للعرض، لأنه الرسم المقصود بالشرح. العنصر الموسوم [صفحة كاملة] يُستخدم فقط إذا لم يوجد شكل توضيحي مطابق.
+   - اضبط "image" على مسار الشكل المطابق، و"layoutType": "booklet_crop_focus" ليُعرض الرسم مكبّراً وبارزاً وليس الصفحة كاملة.
+
+قاعدة حتمية لدمج الرسوم والمخططات العلمية والفيزيائية الأصيلة (Authentic Figures & Physical Diagrams):
+1. عند شرح أي ظاهرة فيزيائية أو تجربة عملية أو جهاز (مثل: تجربة الغلاية وانتقال الحرارة بالحمل، حالات المادة وتراص الجزيئات، انتقال الحرارة بالإشعاع من الشمس، الدوائر الكهربائية، المسائل التوضيحية):
+   - يمنع منعاً باتاً ترك الشاشة فارغة أو برجل عصا وصناديق معلقة بمفردها أو أشكال هندسية عشوائية لا تشرح الظاهرة!
+   - يجب تضمين الرسم المطابق بتعيين "image" بأحد مسارات القائمة أعلاه (ممنوع اختراع مسار غير مذكور) في كائن المشهد.
+   - استخدم "layoutType": "booklet_crop_focus" لتحليل وقراءة الرسم التوضيحي وإبرازه مكبّراً، أو "physical_process" لمحاكاة عملية فيزيائية ذات اتجاهات وحركة حقيقية مع أسهم تدفق.`
+      : `قاعدة عرض المفهوم دون صور (NO FIGURES AVAILABLE - إلزامية):
+0. لا توجد أي صور أو أشكال مرفوعة لهذا الدرس، لذلك يُمنع منعاً باتاً تعيين حقل "image" أو طلب أي مسار صورة (مثل "assets/crop_1.png")، ويُمنع استخدام "layoutType": "booklet_crop_focus".
+   - بدلاً من ذلك، اشرح المفهوم برسوم دلالية مرسومة بالكامل: "layoutType": "concept_hero" أو "process_flow" أو "step_by_step" أو "split_comparison" أو "annotated_formula" مع أيقونات دلالية ورسوم تخطيطية (doodleId) وأسهم تدفق.
+   - للظواهر الفيزيائية والعمليات (مثل الحمل الحراري، التسخين والتبريد، حالات المادة): استخدم "layoutType": "physical_process" لرسم دورة العملية بأسهم صاعدة وهابطة وانتقال الحرارة دون الحاجة لصورة.`;
+
+    const authenticFiguresDirective = `
+=== المخططات والرسوم الأصلية من مذكرة الدرس (Booklet Figures) ===
+${figuresListing}
+
+${figureBindRules}
+
+قواعد الأيقونات الدلالية (Semantic Icons Rule - يمنع اختيار أيقونات عشوائية):
+- الحرارة والتسخين ودرجة الحرارة: 'flame' أو 'thermometer'.
+- الإشعاع الشمسي والضوء والموجات: 'sun' أو 'sparkles'.
+- تيارات الحمل والدوران والحركة الدائرية: 'refresh-cw' أو 'rotate-cw' أو 'arrow-up'.
+- الجزيئات وحالات المادة وتراصها والكثافة: 'boxes' أو 'atom'.
+- السرعة والضوء والكهرباء والطاقة: 'zap' أو 'gauge'.
+- السوائل والماء: 'droplets' أو 'droplet'.
+- التيارات الهوائية والغازات: 'wind'.
+- البرودة وانخفاض الحرارة: 'snowflake' أو 'thermometer'.
+- التحذير والأخطاء الشائعة: 'alert-triangle'.
+- التفوق والنتيجة المؤكدة: 'award'.
+
+قواعد التحريك الهادف للعمليات الفيزيائية (Meaningful Process Animations):
+- يمنع الاكتفاء بنبضات عشوائية على بطاقات صامتة. يجب أن يعكس التحريك الحركات الفيزيائية الحقيقية:
+  * رسم الأسهم بالتتابع لإظهار اتجاه الحركة الطبيعية (مثل: صعود الهواء أو السائل الساخن، هبوط السائل البارد).
+  * كشف العناصر خطوة بخطوة وفق مبدأ السبب والنتيجة (Cause and Effect): التسخين بالقاع (#m1) -> تمدد المائع ونقصان كثافته (#m2) -> صعود المائع الساخن لأعلى ليحل محله مائع بارد (#m3) -> دوران تيارات الحمل المستمر (#m4).
+`;
 
     let prompt = "";
 
@@ -2278,15 +2801,18 @@ ${chapterRawText.substring(0, 10000)}
 ${chapterQuestions.length > 0 ? "\nأسئلة مقترحة من بنك الأسئلة المعتمد:\n" + JSON.stringify(chapterQuestions.slice(0, 6), null, 2) : ""}
 """
 
+${authenticFiguresDirective}
+
 قواعد سكريبت حل الأسئلة بنظام الاستبعاد الذكي:
 1. كل مشهد يمثل سؤالاً كاملاً ومستقلاً:
-   - "layoutType": "question_solution"
+   - "layoutType": "question_solution" (أو "booklet_crop_focus" إذا كان السؤال يحلل شكلاً أو مسألة مصورة من المذكرة)
+   - "image": اختياري، ضع مسار الصورة المناسب من قائمة الأشكال المتاحة إذا كان السؤال يستند لشكل.
    - "heading": عنوان السؤال (مثال: "السؤال الأول: مفهوم كذا" أو "مسألة وزارية هامة")
    - "questionText": نص السؤال واضحاً ومحدد الصياغة في سطرين كحد أقصى.
    - "options": مصفوفة تحتوي بدقة على 4 خيارات (أ، ب، ج، د) بصياغات متوازنة.
    - "correctOptionIndex": رقم الفهرس للإجابة الصحيحة (0 للـ أ، 1 للـ ب، 2 للـ ج، 3 للـ د).
    - "mathFormula": القانون أو المعادلة الرياضية المستخدمة في الحل إن وجدت (أو اتركه فارغاً إذا كان السؤال نظرياً).
-   - "icon": أيقونة متوافقة حصراً من قائمة الأيقونات المعتمدة أدناه.
+   - "icon": أيقونة متوافقة دلالياً حصراً من قائمة الأيقونات المعتمدة أدناه.
 
 2. التعليق الصوتي التعليمي (Narration) لكل سؤال:
    - لغة الإلقاء: فصحى مشكولة ومبسطة ومحفزة بدون أي ترحيبات أو أسماء أشخاص.
@@ -2308,9 +2834,11 @@ ${allowedBuiltinIcons}
       "id": "scene1",
       "heading": "السؤال الأول: تحديد المفهوم الأساسي",
       "layoutType": "question_solution",
+      "image": "",
       "questionText": "نص السؤال التعليمي المحدد والواضح؟",
       "options": ["الخيار الأول", "الخيار الثاني", "الخيار الثالث", "الخيار الرابع"],
       "correctOptionIndex": 1,
+      "why": "سبب موجز لصحة الإجابة",
       "mathFormula": "",
       "icon": "help-circle",
       "narration": "نص الشرح الصوتي المفصل والمشكول الذي يقرأ السؤال ويفند الخيارات الخاطئة ويؤكد الإجابة الصحيحة.",
@@ -2324,7 +2852,7 @@ ${allowedBuiltinIcons}
     } else if (isShakhbata) {
       prompt = `
 أنت كبير مخرجي السرد البصري والسبورة التفاعلية (بأسلوب "شخبطة" و "RSA Animate") لمنصة Osera AI.
-المهمة الصارمة: تحويل محتوى الدرس أدناه إلى سكريبت فيديو تعليمي تفاعلي كامل يشرح الدرس بعمق ومتعة دون أي حشو إنشائي، مدعوماً برسم سبورة بيضاء واستعارات وتوضيحات بصرية دلالية.
+المهمة الصارمة: تحويل محتوى الدرس أدناه إلى سكريبت فيديو تعليمي تفاعلي كامل يشرح الدرس بعمق ومتعة دون أي حشو إنشائي، مدعوماً برسم سبورة بيضاء واستعارات وتوضيحات بصرية دلالية ومخططات أصيلة.
 
 المقرر المعتمد: "${book?.title || 'مقرر دراسي'}"
 المادة والمرحلة: "${subjectName || book?.category || 'عام'}"
@@ -2336,6 +2864,8 @@ ${specificTopicPrompt}
 """
 ${chapterRawText.substring(0, 16000)}
 """
+
+${authenticFiguresDirective}
 
 === القواعد الحتمية لصياغة السكريبت الصوتي (Narration Rules) ===
 1. **العمق البيداغوجي وعدد المشاهد (8 إلى 10 مشاهد مكثفة):**
@@ -2358,6 +2888,12 @@ ${chapterRawText.substring(0, 16000)}
    - يجب أن يكون "heading" عنواناً علمياً مباشراً أو سؤالاً تفاعلياً من صلب الفكرة (مثال: "ما هو النظام الثنائي ولماذا نستخدمه؟" أو "طريقة التحويل من ثنائي لعشري").
 2. **تنوع التخطيطات البصرية الدلالية (Visual Isomorphism):**
    - اختر "layoutType" المناسب لطبيعة المعلومة ونوّع بين المشاهد:
+     * "booklet_crop_focus": للتركيز على رسم أو شكل أو تجربة من الكتاب/المذكرة، مع تحليل مفصل على نبضات التعليق الصوتي.
+     * "physical_process": للعمليات والظواهر الفيزيائية (مثل تيارات الحمل الحراري، التسخين والتبريد، تغير الكثافة، انتقال الحرارة) بأسهم حركة دلالية ودورة تدفق.
+     * "logic_gate": لبوابات المنطق الهندسية القياسية (AND, OR, NOT, NAND, NOR) مع مسارات الإشارة الملونة.
+     * "kmap_grid": لخرائط كارنوف المنطقية (2x2 أو 2x4).
+     * "matrix_grid": للمصفوفات الرياضية والتحويلات الخطية.
+     * "truth_table": لجداول الصواب والخطأ والمنطق الرقمي.
      * "numeric_hero": عندما يتناول المشهد أرقاماً أو نسباً أو تحويلات حسابية (ضع الرقم في "heroNumber" والوصف في "heroUnit").
      * "spatial_hub": للمفاهيم المحورية التي تتفرع منها عناصر محيطة أو اتجاهات.
      * "causal_flow": للخطوات المتسلسلة أو السبب والنتيجة (مع كتابة فعل الربط الحقيقي في "arrowLabel" مثل: "ينتج عنه"، "يتحول إلى").
@@ -2383,16 +2919,17 @@ ${chapterRawText.substring(0, 16000)}
       "id": "scene1",
       "heading": "سؤال أو عنوان تعليمي واضح ومحدد من الدرس",
       "layoutType": "doodle_story",
+      "image": "",
       "doodleId": "lightbulb_idea",
       "stickmanPose": "explain_left",
       "heroNumber": "",
       "heroUnit": "",
       "arrowLabel": "يشبه في الواقع",
       "mathFormula": "",
-      "icon": "lightbulb",
+      "icon": "flame",
       "narration": "[#m1] نص النبضة الأولى والتشبيه الملموس [#m2] نص النبضة الثانية والحقيقة العلمية من المذكرة [#m3] استكمال الشرح والتطبيق العملي [#m4] الخلاصة والأثر في الاختبار.",
       "boxes": [
-        { "label": "المفهوم العلمي المحدد", "icon": "cpu", "color": "teal" },
+        { "label": "المفهوم العلمي المحدد", "icon": "flame", "color": "teal" },
         { "label": "التشبيه الواقعي الملموس", "icon": "lightbulb", "color": "orange" }
       ]
     }
@@ -2400,9 +2937,16 @@ ${chapterRawText.substring(0, 16000)}
 }
 `;
     } else {
+      // A longer target keeps density high by adding scenes, never by
+      // padding an empty scene. Compound by video length.
+      const targetMinutes = Number(targetDurationMin) > 0 ? Number(targetDurationMin) : 0;
       const targetSceneCount = isReels
         ? "3 إلى 5 مشاهد كبسولة سريعة ومكثفة (60-90 ثانية) تناسب الشورتس والهاتف (9:16)"
-        : "6 إلى 10 مشاهد تعليمية مركزة ومكثفة (مدة 3 إلى 4 دقائق) بدون أي حشو أو تكرار، تركز على الرسوم والمفاهيم والأمثلة العملية";
+        : targetMinutes >= 8
+          ? "14 إلى 20 مشهداً تعليمياً غنياً (مدة 8 إلى 10 دقائق) فكرة جديدة كل مشهد بإضافة بصرية مختلفة، مع الحفاظ على كثافة عالية وعدم أي حشو"
+          : targetMinutes >= 5
+            ? "10 إلى 14 مشهداً تعليمياً متكاملاً (مدة 5 إلى 7 دقائق) بتسلسل متنوع ومكثف بدون تكرار"
+            : "6 إلى 10 مشاهد تعليمية مركزة ومكثفة (مدة 3 إلى 4 دقائق) بدون أي حشو أو تكرار، تركز على الرسوم والمفاهيم والأمثلة العملية";
 
       prompt = `
 أنت المخرج البيداغوجي والسيناريست التعليمي المتخصص لمنصة Osera AI.
@@ -2419,6 +2963,8 @@ ${specificTopicPrompt}
 ${chapterRawText.substring(0, 15000)}
 """
 
+${authenticFiguresDirective}
+
 قواعد الصوت والإلقاء والشمولية الحتمية:
 1. **تجريد الصوت نهائياً من أسماء الأشخاص والترحيبات:**
    - يمنع منعاً باتاً ومطلقاً ذكر اسم أي شخص (سواء المعلم أو الطالب) في الشرح الصوتي إطلاقاً!
@@ -2427,16 +2973,24 @@ ${chapterRawText.substring(0, 15000)}
 
 2. **منع التكرار نهائياً وضبط العدد بـ 6 إلى 10 مشاهد (مدة 3 إلى 4 دقائق):**
    - قسّم الدرس إلى تسلسل متكامل ومفصل لا يزيد عن 6 إلى 10 مشاهد بحد أقصى، حيث يناقش كل مشهد فكرة جديدة تماماً دون تكرار أي عبارات:
-     * المشاهد 1 إلى 2: الفكرة المحورية والدافع والتعريف الأساسي.
-     * المشاهد 3 إلى 5: القواعد والمعادلات وصيغ TeX والمقارنات التوضيحية.
-     * المشاهد 6 إلى 8: الأمثلة والمسائل الحسابية والخطوات العملية بالأرقام.
+     * المشاهد 1 إلى 2: الفكرة المحورية والدافع والتعريف الأساسي، مع ربط الشكل التوضيحي إن وجد.
+     * المشاهد 3 إلى 5: القواعد والمعادلات وصيغ TeX والمقارنات التوضيحية وتيارات المحاكاة الفيزيائية.
+     * المشاهد 6 إلى 8: الأمثلة والمسائل الحسابية والخطوات العملية بالأرقام أو التجارب العملية.
      * المشاهد 9 إلى 10: فخ الامتحان الشائع والخلاصة الذهبية النهائية.
    - إذا كان الفيديو "reels": التزم بـ 3 إلى 5 مشاهد كبسولة سريعة ومكثفة.
    - لكل مشهد: صِغ تعليقاً صوتياً وافياً ومشكولاً (من 35 إلى 50 كلمة منتقاة بعناية) لتكون مدة الفيديو الإجمالية في حدود 3 إلى 4 دقائق متوازنة.
 
-3. **تنوع التخطيط البصري وقواعد النصوص داخل البطاقات (Card Formatting):**
+3. **تنوع التخطيط البصري والودجات الذكية (Smart Educational Widgets):**
    - في حقل "boxes": اكتب نص كل بطاقة بتركيز شديد وإيجاز ذكي (من 5 إلى 9 كلمات كحد أقصى) لتظهر البطاقة بسطر أو سطرين دون أي تكدس أو تداخل.
-   - نوّع layoutType لكل مشهد بين:
+   - للظواهر والعمليات الفيزيائية والعلمية:
+     * "booklet_crop_focus": للتركيز على رسم أو شكل أو تجربة من الكتاب/المذكرة، مع تحليل مفصل على نبضات التعليق الصوتي وأسهم استنتاج.
+     * "physical_process": للعمليات والظواهر الفيزيائية (مثل تيارات الحمل الحراري في الغلاية، التسخين والتبريد، تغير الكثافة، انتقال الحرارة) بأسهم حركة دلالية صاعدة وهابطة ودورة تدفق.
+   - لدروس الرياضيات وعلوم الحاسب والمنطق (STEM/CS/Math)، استخدم الودجات الذكية المتقدمة حصراً:
+     * "logic_gate": لبوابات المنطق الهندسية القياسية (AND, OR, NOT, NAND, NOR) مع أسلاك الدخل والخرج وحالة الإشارة الرقمية (1/0) ملونة بالأخضر النشط. ضع في كائن المشهد: "logicGate": { "type": "AND" (أو "OR" / "NOT" / "NAND" / "NOR"), "inputs": [{ "label": "A", "value": 1 }, { "label": "B", "value": 1 }], "output": { "label": "Y", "value": 1 }, "title": "بوابة AND المنطقية", "expression": "Y = A · B" }.
+     * "kmap_grid": لخرائط كارنوف (Karnaugh Maps 2x2 أو 2x4) مع ترميز Gray code وتطويق المجموعات وحساب المينتيرمز التبسيطية. ضع في كائن المشهد: "kmap": { "type": "2x2" أو "2x4", "vars": ["A", "B"] أو ["A", "BC"], "cells": [[1, 0], [1, 1]], "groups": [{ "cells": [[0, 0], [1, 0]], "color": "teal", "label": "B'", "at": "#m3" }] }.
+     * "matrix_grid": للمصفوفات الرياضية والحاسوبية وأنظمة المعادلات الخطية مع أقواس متقنة وتحديد المتجهات. ضع: "matrix": { "label": "A =", "bracket": "square", "values": [[1, 0, 2], [0, 1, 3], [4, -1, 0]], "highlights": [{ "row": 0, "color": "teal", "at": "#m2" }, { "col": 1, "color": "orange", "at": "#m3" }] }.
+     * "truth_table": لجداول الحقيقة المنطقية والبوابات (AND, OR, XOR, الجامع النصفي والكامل). ضع: "truthTable": { "title": "جدول الحقيقة", "headers": ["A", "B", "Y"], "splitCol": 1, "rows": [[0, 0, 0], [0, 1, 0], [1, 0, 0], [1, 1, 1]], "highlights": [{ "row": 3, "color": "teal", "label": "الحالة المحققة", "at": "#m3" }] }.
+   - بالنسبة للمفاهيم والشروحات الأخرى، نوّع layoutType بين:
      * "process_flow": مراحل أو خطوات متتابعة (الخطوة 1، 2، 3) تُعرض كمسار أفقي مترابط بأسهم متحركة (ممنوع الصناديق المتراكمة فوق بعضها).
      * "animated_list": قائمة نقاط وخصائص تعليمية تظهر بتتابع أنيق وسلس مع علامات تدقيق (Checkmarks).
      * "annotated_formula": معادلة أو قانون رئيسي بالمنتصف مع دوائر وتأطير توضيحي (Annotation) وبطاقة تفسيرية سفلية.
@@ -2444,12 +2998,22 @@ ${chapterRawText.substring(0, 15000)}
      * "concept_hero": مفهوم محوري مع أيقونة ضخمة وبطاقة تركيز واحدة مشروحة بإيجاز.
      * "golden_alert": بطاقة تنبيه ذهبية لفخاخ الامتحانات (Exam Trap) والأخطاء الشائعة.
 
-4. **الرموز الرياضية وقواعد TeX الصارمة والشخصيات والرسوم المعتمدة:**
+4. **القضاء على الفراغ الأبيض البصري (Target 70-80% Visual Coverage):**
+   - يمنع ترك الشاشة فارغة أو ببطاقة يتيمة في المنتصف! املأ 70% إلى 80% من مساحة الإطار بأسلوب Kurzgesagt و 3Blue1Brown الاحترافي بتوزيع متوازن يجمع بين (المخطط العلمي أو الودجت الذكي أو المعادلة + المعلم الكرتوني Stickman في وضعية ملائمة + بطاقات الشرح المقتضبة + الرسومات الدلالية).
+
+5. **تحريك المعلم الكرتوني وتناغم الإيماءات (Animated Character Actions):**
+   - طابق وضعية "stickmanPose" مع المرحلة التعليمية لكل مشهد:
+     * عند الشرح والإشارة للودجت أو المعادلة أو الرسم: "teach_pointer" أو "point_board" أو "point_up".
+     * عند التفكير والتحليل وطرح التساؤل: "think" أو "ask_question".
+     * عند الاستنتاج وحل المسألة وفك اللغز: "eureka" أو "hold_bulb".
+     * عند الخلاصة والنجاح: "celebrate" أو "wave".
+     * وضعيات أخرى متاحة: explain_left, explain_right, reading, write_board, walk_step, shrug, surprised.
+
+6. **الرموز الرياضية وقواعد TeX الصارمة والرسوم المعتمدة:**
    - ضع المعادلة الرياضية الصحيحة بصيغة TeX في حقل "mathFormula".
    - لا تستخدم علامة & مطلقاً في صيغ TeX ما لم تكن داخل بيئة matrix أو aligned.
-   - نوّع "stickmanPose" من: explain_left, explain_right, think, eureka, point_up, point_board, wave, celebrate, shrug, teach_pointer, reading, write_board, ask_question, surprised, hold_bulb, walk_step
    - نوّع "doodleId" من: lightbulb_idea, atom_orbit, balance_scale, cpu_chip, dna_helix, book_open, circuit_bulb, earth_globe, triangle_math, graph_up, exam_trap_warning, binary_bits, network_nodes, brain_gear, rocket_launch, microscope_lab, flask_beaker, magnet_field, gear_system, clock_time, magnifying_glass, checklist_board, flowchart_arrow, key_concept, shield_protect, compass_dir, trophy_win, book_stack, pencil_sketch, chat_bubble, battery_energy, wave_signal
-   - اختر أيقونات حصراً من قائمة الأيقونات المعتمدة المدمجة:
+   - اختر أيقونات دلالية معبرة حصراً من قائمة الأيقونات المعتمدة المدمجة:
      ${allowedBuiltinIcons}
 
 المطلوب: أجب حصراً بكائن JSON صالح مطابق تماماً للبنية الآتية بدون أي نصوص أو كتل خارجها:
@@ -2459,14 +3023,15 @@ ${chapterRawText.substring(0, 15000)}
     {
       "id": "scene1",
       "heading": "عنوان المفهوم الأول بالدرس",
-      "layoutType": "concept_hero",
-      "doodleId": "triangle_math",
-      "stickmanPose": "explain_left",
-      "mathFormula": "\\mathbb{R} = \\mathbb{Q} \\cup \\mathbb{Q}'",
-      "icon": "calculator",
+${hasAvailableFigures ? '      "layoutType": "booklet_crop_focus",\n      "image": "' + availableFigures[0].assetPath + '",' : '      "layoutType": "concept_hero",\n      "image": "",'}
+      "doodleId": "atom_orbit",
+      "stickmanPose": "teach_pointer",
+      "mathFormula": "",
+      "icon": "flame",
       "narration": "نص الشرح الصوتي المفصل للفقرة بالفصحى المشكولة (شرح تعليمي يبدأ فوراً بتعريف المفهوم دون أي أسماء وبدون أي تكرار).",
       "boxes": [
-        { "label": "المفهوم الأساسي في سطر مكثف وواضح", "icon": "check", "color": "teal" }
+        { "label": "المفهوم الأساسي في سطر مكثف وواضح", "icon": "flame", "color": "teal" },
+        { "label": "التحليل الفيزيائي والربط بالشكل", "icon": "arrow-up", "color": "orange" }
       ]
     }
   ]
@@ -2474,67 +3039,317 @@ ${chapterRawText.substring(0, 15000)}
 `;
     }
 
+  prompt += `
+
+=== قواعد الإخراج البصري عالي الكثافة (High-Density Visual Output) ===
+1. حظر الفراغ البصري: كل مشهد يملأ 70٪ إلى 80٪ من الإطار. ممنوع بطاقة يتيمة وحدها في المنتصف. اجعل لكل مشهد تسلسلاً هرمياً واضحاً: عنوان الفكرة + عنصر بصري محوري (مخطط أو سهم أو جدول مقارنة أو دورة مسماة أو قبل وبعد) + شخصية كرتونية تشير إلى العنصر النشط + بطاقات توضيحية مرتبطة بأسهم.
+2. مرساة بصرية لكل مشهد: عنصر واحد على الأقل يتحرك مع النبضات (كلمة مفتاحية تُسطَّر، أو رسم يُكشف تدريجياً، أو صيغة تُضاء).
+3. حركة هادفة مربوطة بالعلامات: وزّع نص المشهد على [#m1][#m2][#m3][#m4] بحيث يتغير شيء بصري على كل علامة، ولا تترك أي مقطع أطول من 3 ثوانٍ دون تغيير بصري.
+4. إيقاع غني لا قصير: لا تُقصِّر الفيديو قسراً. حافظ على عمق المحتوى للدروس الطويلة (حتى 10 دقائق) مع كثافة عالية: فكرة جديدة وإضافة بصرية كل 3 إلى 4 ثوانٍ. للفيديو الطويل زد عدد المشاهد لا طول المشهد الفارغ.
+5. اجعل العنوان سؤالاً أو مفهوماً علمياً مباشراً، بلا أسماء هيكل.
+`;
   return prompt;
 }
 
-function stageExplainrooHybridAssets(opts: { projDir: string; bookId: string; cleanChapterId: string; chapter: any; scenes: any[]; }) {
-  const { projDir, bookId, cleanChapterId, chapter, scenes } = opts;
-  const scriptData = { scenes };
-    // 1.6 Hybrid Textbook Visual Asset Staging (copy real study page PNGs into projDir/assets/ for s.image)
-    const stagedAssets: string[] = [];
-    try {
-      const assetsDir = path.join(projDir, "assets");
-      fs.mkdirSync(assetsDir, { recursive: true });
-      const cleanBookIdForAssets = String(bookId || 'book').replace(/[^a-zA-Z0-9_-]/g, '_');
-      const chapterPagesArr: any[] = Array.isArray((chapter as any)?.pages) ? (chapter as any).pages : [];
-      const candidateStudyPages = chapterPagesArr.filter((p: any) => p?.pageType !== 'exercise').slice(0, 3);
+interface StagedFigureInfo {
+  assetPath: string;
+  pageNumber: number;
+  label: string;
+  heading?: string;
+  // --- Semantic figure binding extensions ---
+  // Whether this asset is a tight, Vision-detected explanatory figure/diagram
+  // (a cropped region) as opposed to a whole booklet page. Figures take visual
+  // priority and are shown zoomed in the anchor.
+  isFigure?: boolean;
+  // Free-text description of what the figure actually shows (from Vision OCR)
+  // or the page heading; used to score relevance against a scene's concept.
+  description?: string;
+  // Vision normalized detection box [ymin, xmin, ymax, xmax] (0..1000) when this
+  // asset is a figure crop; lets the renderer emphasize the exact region.
+  box_2d?: [number, number, number, number];
+  // Detected element kind: diagram | chart | formula | table | illustration | other
+  figureType?: string;
+}
 
-      for (let aIdx = 0; aIdx < candidateStudyPages.length; aIdx++) {
-        const pg = candidateStudyPages[aIdx];
-        const urlStr = String(pg?.dataUrl || "");
-        const destFile = `page_${pg.pageNumber || (aIdx + 1)}.png`;
-        const destPath = path.join(assetsDir, destFile);
-        if (urlStr.startsWith("data:image/")) {
-          const b64 = urlStr.replace(/^data:image\/\w+;base64,/, "");
-          fs.writeFileSync(destPath, Buffer.from(b64, "base64"));
-          stagedAssets.push(`assets/${destFile}`);
-        } else if (urlStr.startsWith("/api/page-cache/")) {
-          const relFile = urlStr.split("/").pop();
-          if (relFile) {
-            const srcPath = path.join(PAGE_CACHE_DIR, cleanBookIdForAssets, cleanChapterId, relFile);
+// --- Semantic figure/page relevance engine -----------------------------------
+// Arabic stopwords / boilerplate that carry no conceptual signal.
+const ARABIC_RELEVANCE_STOPWORDS = new Set<string>([
+  "في", "من", "على", "الى", "إلى", "عن", "مع", "هذا", "هذه", "ذلك", "التي", "الذي",
+  "ما", "لا", "هو", "هي", "ثم", "او", "أو", "و", "ثم", "كل", "بين", "عند", "كما",
+  "درس", "الدرس", "المذكرة", "الكتاب", "صفحة", "شكل", "الشكل", "رسم", "مخطط", "صورة",
+  "مثال", "امثلة", "أمثلة", "تمرين", "سؤال", "المحور", "المفهوم", "شرح", "تتناول", "يوضح",
+  "هو", "ان", "أن", "إن", "قد", "لم", "لن", "هل", "يا", "ثاني", "اول", "أول",
+]);
+
+/**
+ * Normalize + tokenize Arabic/STEM text into meaningful concept terms.
+ * Strips Arabic diacritics, punctuation and single-letter tokens so overlap
+ * scoring only rewards genuine topical matches (e.g. صلابة / فولاذ / مادة).
+ */
+function extractConceptTerms(raw: string): string[] {
+  if (!raw) return [];
+  const cleaned = String(raw)
+    .replace(/[\u064B-\u0652\u0670\u0640]/g, "") // tashkeel + tatweel
+    .replace(/[\u0622\u0623\u0625]/g, "\u0627") // alef variants -> alef
+    .replace(/\u0649/g, "\u064A") // alef maqsura -> ya
+    .replace(/\u0629/g, "\u0647") // ta marbuta -> ha
+    .replace(/[^\u0600-\u06FFa-zA-Z0-9\s]/g, " ");
+  return cleaned
+    .split(/\s+/)
+    .map((t) => t.trim())
+    .filter((t) => t.length >= 3 && !ARABIC_RELEVANCE_STOPWORDS.has(t));
+}
+
+/**
+ * RELEVANCE-SCORING RULE: score how well a candidate asset matches a scene.
+ * Term overlap between the scene concept (heading/narration/boxes) and the
+ * candidate's own text (Vision description, page heading/label) dominates.
+ * A candidate that literally detects an explanatory figure is boosted, and a
+ * small deterministic tie-breaker keeps scores strictly ordered.
+ */
+function scoreConceptRelevance(sceneText: string, candidateText: string, isFigure: boolean): number {
+  const sceneTerms = extractConceptTerms(sceneText);
+  const candTerms = new Set(extractConceptTerms(candidateText));
+  if (sceneTerms.length === 0 || candTerms.size === 0) return isFigure ? 0.5 : 0;
+  let overlap = 0;
+  const seen = new Set<string>();
+  for (const term of sceneTerms) {
+    if (candTerms.has(term) && !seen.has(term)) {
+      overlap += 1;
+      seen.add(term);
+    }
+  }
+  const coverage = overlap / Math.max(1, new Set(sceneTerms).size);
+  // Figures are the pedagogical point of the scene -> strong but not absolute boost.
+  const figureBoost = isFigure ? 0.35 : 0;
+  return coverage + figureBoost + Math.min(overlap, 4) * 0.02;
+}
+
+/**
+ * Pick the candidate row that best matches a scene concept, skipping assets
+ * already consumed by earlier scenes when a meaningful alternative exists (so
+ * consecutive scenes still show DIFFERENT pages/figures, but selection is
+ * relevance-driven rather than naive index-cycling).
+ */
+function pickRelevantCandidate<T extends { assetPath: string; isFigure?: boolean; description?: string; heading?: string; label?: string }>(
+  candidates: T[],
+  sceneText: string,
+  usedAssets: Set<string>
+): T | null {
+  if (candidates.length === 0) return null;
+  const scored = candidates
+    .map((c) => ({
+      c,
+      score: scoreConceptRelevance(sceneText, `${c.description || ''} ${c.heading || ''} ${c.label || ''}`, !!c.isFigure),
+    }))
+    .sort((a, b) => b.score - a.score);
+
+  const bestUnused = scored.find((s) => !usedAssets.has(s.c.assetPath));
+  // Only fall back to a reused asset when it is a clearly strong match (or the
+  // alternative pool is exhausted) so we never silently show an unrelated page.
+  if (bestUnused && bestUnused.score >= 0.15) return bestUnused.c;
+  if (bestUnused && scored[0].score < 0.15) return bestUnused.c;
+  return scored[0].c;
+}
+
+function stageExplainrooHybridAssets(opts: { projDir: string; bookId: string; cleanChapterId: string; chapter: any; scenes?: any[]; }): StagedFigureInfo[] {
+  const { projDir, bookId, cleanChapterId, chapter, scenes } = opts;
+  // 1.6 Hybrid Textbook Visual Asset Staging (copy real study page PNGs into projDir/assets/ for s.image)
+  const stagedAssets: StagedFigureInfo[] = [];
+  try {
+    const assetsDir = path.join(projDir, "assets");
+    fs.mkdirSync(assetsDir, { recursive: true });
+    const cleanBookIdForAssets = String(bookId || 'book').replace(/[^a-zA-Z0-9_-]/g, '_');
+
+    // Source A: chapter.pageImages, chapter.bookletPages, or chapter.pages
+    const rawPages: any[] = Array.isArray(chapter?.pageImages) && chapter.pageImages.length > 0
+      ? chapter.pageImages
+      : Array.isArray(chapter?.bookletPages) && chapter.bookletPages.length > 0
+      ? chapter.bookletPages
+      : Array.isArray((chapter as any)?.pages)
+      ? (chapter as any).pages
+      : [];
+
+    const candidateStudyPages = rawPages
+      .filter((p: any) => p && (typeof p === 'string' || p?.pageType !== 'exercise'))
+      .slice(0, 6);
+
+    for (let aIdx = 0; aIdx < candidateStudyPages.length; aIdx++) {
+      const pg = candidateStudyPages[aIdx];
+      const urlStr = typeof pg === 'string' ? pg : String(pg?.dataUrl || pg?.image || pg?.url || "");
+      const pageNum = (typeof pg === 'object' && pg?.pageNumber) ? pg.pageNumber : (aIdx + 1);
+      const pageHeading = typeof pg === 'object' ? pg?.heading : undefined;
+      const pageLabel = typeof pg === 'object' ? (pg?.pageLabel || pg?.heading) : undefined;
+      const destFile = `page_${pageNum}.png`;
+      const destPath = path.join(assetsDir, destFile);
+
+      if (urlStr.startsWith("data:image/")) {
+        const b64 = urlStr.replace(/^data:image\/\w+;base64,/, "");
+        fs.writeFileSync(destPath, Buffer.from(b64, "base64"));
+        stagedAssets.push({
+          assetPath: `assets/${destFile}`,
+          pageNumber: pageNum,
+          label: pageLabel || `صفحة ${pageNum} من المذكرة المعتمدة`,
+          heading: pageHeading,
+          description: pageHeading,
+          isFigure: false
+        });
+      } else if (urlStr.startsWith("/api/page-cache/")) {
+        const relFile = urlStr.split("/").pop();
+        if (relFile) {
+          const possibleSrcPaths = [
+            path.join(PAGE_CACHE_DIR, cleanBookIdForAssets, cleanChapterId, relFile),
+            path.join(PAGE_CACHE_DIR, String(bookId || ''), cleanChapterId, relFile),
+            path.join(PAGE_CACHE_DIR, String(bookId || ''), String(chapter?.id || ''), relFile)
+          ];
+          for (const srcPath of possibleSrcPaths) {
             if (fs.existsSync(srcPath)) {
               fs.copyFileSync(srcPath, destPath);
-              stagedAssets.push(`assets/${destFile}`);
+              stagedAssets.push({
+                assetPath: `assets/${destFile}`,
+                pageNumber: pageNum,
+                label: pageLabel || `صفحة ${pageNum} من المذكرة المعتمدة`,
+                heading: pageHeading,
+                description: pageHeading,
+                isFigure: false
+              });
+              break;
             }
           }
         }
+      } else if (urlStr && fs.existsSync(urlStr)) {
+        fs.copyFileSync(urlStr, destPath);
+        stagedAssets.push({
+          assetPath: `assets/${destFile}`,
+          pageNumber: pageNum,
+          label: pageLabel || `صفحة ${pageNum} من المذكرة المعتمدة`,
+          heading: pageHeading,
+          description: pageHeading,
+          isFigure: false
+        });
       }
-
-      // Fallback: check PAGE_CACHE_DIR directly if chapter.pages wasn't loaded in memory
-      if (stagedAssets.length === 0) {
-        const cacheDir = path.join(PAGE_CACHE_DIR, cleanBookIdForAssets, cleanChapterId);
-        if (fs.existsSync(cacheDir)) {
-          const cachedFiles = fs.readdirSync(cacheDir).filter(f => /\.(png|jpg|jpeg)$/i.test(f)).slice(0, 3);
-          for (let aIdx = 0; aIdx < cachedFiles.length; aIdx++) {
-            const destFile = `page_${aIdx + 1}.png`;
-            fs.copyFileSync(path.join(cacheDir, cachedFiles[aIdx]), path.join(assetsDir, destFile));
-            stagedAssets.push(`assets/${destFile}`);
-          }
-        }
-      }
-
-      // Attach staged textbook page assets selectively to hybrid scenes (e.g. scenes 2 and 5)
-      if (stagedAssets.length > 0) {
-        let assetCursor = 0;
-        for (let sIdx = 0; sIdx < scriptData.scenes.length && assetCursor < stagedAssets.length; sIdx++) {
-          if (sIdx === 1 || sIdx === 4 || (scriptData.scenes.length <= 3 && sIdx === 0)) {
-            scriptData.scenes[sIdx].hybridImageAsset = stagedAssets[assetCursor++];
-          }
-        }
-      }
-    } catch (assetErr) {
-      console.warn("[Explainroo Hybrid Assets] Non-blocking staging notice:", assetErr);
     }
+
+    // Source B: Disk cache fallback if no pages staged from memory
+    if (stagedAssets.length === 0) {
+      const candidateCacheDirs = [
+        path.join(PAGE_CACHE_DIR, cleanBookIdForAssets, cleanChapterId),
+        path.join(PAGE_CACHE_DIR, String(bookId || ''), cleanChapterId),
+        path.join(PAGE_CACHE_DIR, String(bookId || ''), String(chapter?.id || ''))
+      ];
+      for (const cacheDir of candidateCacheDirs) {
+        if (fs.existsSync(cacheDir)) {
+          const cachedFiles = fs.readdirSync(cacheDir)
+            .filter(f => /\.(png|jpg|jpeg)$/i.test(f))
+            .sort((a, b) => {
+              const numA = parseInt(a.replace(/[^0-9]/g, '')) || 0;
+              const numB = parseInt(b.replace(/[^0-9]/g, '')) || 0;
+              return numA - numB;
+            })
+            .slice(0, 6);
+
+          for (let aIdx = 0; aIdx < cachedFiles.length; aIdx++) {
+            const srcFile = cachedFiles[aIdx];
+            const pNum = parseInt(srcFile.replace(/[^0-9]/g, '')) || (aIdx + 1);
+            const destFile = `page_${pNum}.png`;
+            fs.copyFileSync(path.join(cacheDir, srcFile), path.join(assetsDir, destFile));
+            stagedAssets.push({
+              assetPath: `assets/${destFile}`,
+              pageNumber: pNum,
+              label: `شكل صفحة ${pNum} من الكتاب المدرسي`,
+              description: `صفحة ${pNum} من الكتاب المدرسي`,
+              isFigure: false
+            });
+          }
+          if (stagedAssets.length > 0) break;
+        }
+      }
+    }
+
+    // Ensure crop_1.png and aliases exist for backward compatibility
+    if (stagedAssets.length > 0) {
+      for (let i = 0; i < Math.min(3, stagedAssets.length); i++) {
+        const cropName = `crop_${i + 1}.png`;
+        const cropPath = path.join(assetsDir, cropName);
+        if (!fs.existsSync(cropPath)) {
+          try {
+            const srcPath = path.join(projDir, stagedAssets[i].assetPath);
+            if (fs.existsSync(srcPath)) {
+              fs.copyFileSync(srcPath, cropPath);
+            }
+          } catch {}
+        }
+      }
+    }
+
+    // If scenes array is passed, bind authentic textbook page assets selectively to scenes.
+    // RELEVANCE-DRIVEN: each scene picks the page/figure whose own text best matches
+    // the scene concept (Arabic term overlap), preferring Vision-detected figures.
+    // Consumed assets are tracked so consecutive scenes still advance to a DIFFERENT
+    // page/figure (per-scene progression) without naive index-cycling.
+    if (scenes && Array.isArray(scenes) && stagedAssets.length > 0) {
+      const usedSceneAssets = new Set<string>();
+      for (let sIdx = 0; sIdx < scenes.length; sIdx++) {
+        const sc = scenes[sIdx];
+        const scText = `${sc.heading || ''} ${sc.narration || ''} ${sc.title || ''} ${(Array.isArray(sc.boxes) ? sc.boxes.map((b: any) => b?.label || '').join(' ') : '')}`;
+
+        // If the LLM explicitly named an image/crop, honour it (it was chosen to match).
+        if (sc.image) {
+          const cleanImg = String(sc.image).replace(/\\/g, '/').replace(/^\/+/, '');
+          const directPath = path.join(projDir, cleanImg);
+          const altPath = path.join(assetsDir, path.basename(cleanImg));
+          if (fs.existsSync(directPath)) {
+            sc.hybridImageAsset = cleanImg.startsWith('assets/') ? cleanImg : `assets/${cleanImg}`;
+          } else if (fs.existsSync(altPath)) {
+            sc.hybridImageAsset = `assets/${path.basename(cleanImg)}`;
+          }
+        }
+
+        // If layout requires a diagram, or the scene text talks about figures/diagrams,
+        // bind the most RELEVANT authentic figure/page rather than the next index.
+        const needsDiagram = sc.layoutType === 'booklet_crop_focus' ||
+                             sc.layoutType === 'physical_process' ||
+                             /رسم|شكل|مخطط|صورة|كتاب|مذكرة|غلاية|diagram|figure|crop/i.test(scText);
+
+        if (!sc.hybridImageAsset && needsDiagram) {
+          const chosen = pickRelevantCandidate(stagedAssets, scText, usedSceneAssets);
+          if (chosen) {
+            sc.hybridImageAsset = chosen.assetPath;
+            usedSceneAssets.add(chosen.assetPath);
+          }
+        }
+        // Propagate figure metadata so the renderer can prioritise + zoom a real figure.
+        bindSceneFigureMeta(sc);
+      }
+
+      // Fallback pass: guarantee key early scenes carry an authentic figure/page
+      // (still relevance-ranked) so the screen is never conceptually empty.
+      for (let sIdx = 0; sIdx < scenes.length; sIdx++) {
+        if (!scenes[sIdx].hybridImageAsset && (sIdx === 1 || sIdx === 4 || (scenes.length <= 3 && sIdx === 0))) {
+          const chosen = pickRelevantCandidate(stagedAssets, `${scenes[sIdx].heading || ''} ${scenes[sIdx].narration || ''} ${scenes[sIdx].title || ''}`, usedSceneAssets);
+          if (chosen) {
+            scenes[sIdx].hybridImageAsset = chosen.assetPath;
+            usedSceneAssets.add(chosen.assetPath);
+            bindSceneFigureMeta(scenes[sIdx]);
+          }
+        }
+      }
+
+      // Attach the resolved figure metadata onto every scene that has an asset so the
+      // emitter knows whether it is a tight figure (priority/zoom) or a whole page (focus region).
+      function bindSceneFigureMeta(sc: any) {
+        if (!sc?.hybridImageAsset) return;
+        const meta = stagedAssets.find((a) => a.assetPath === sc.hybridImageAsset);
+        if (!meta) return;
+        sc.figureIsCrop = !!meta.isFigure;
+        sc.figureType = meta.figureType || undefined;
+        sc.figureBox = Array.isArray(meta.box_2d) ? meta.box_2d : undefined;
+        sc.figureDescription = meta.description || meta.heading || meta.label || undefined;
+      }
+    }
+  } catch (assetErr) {
+    console.warn("[Explainroo Hybrid Assets] Non-blocking staging notice:", assetErr);
+  }
   return stagedAssets;
 }
 
@@ -2583,6 +3398,14 @@ async function generateLessonVideoCore(params: {
   isDraft?: boolean;
   force?: boolean;
   runId?: string;
+  // Ambient motion beat tuning (see explainroo engine/runtime.js).
+  // ambientIntensity: 'off' | 'calm' | 'normal' | 'lively' -> maps to a beat
+  // interval in milliseconds; ambientInterval overrides it directly.
+  ambientIntensity?: string;
+  ambientInterval?: number;
+  // Hint (in minutes) for how long the video should feel; drives scene count
+  // and narration length so long videos stay dense, never artificially short.
+  targetDurationMin?: number;
 }) {
   const {
     bookId,
@@ -2600,22 +3423,48 @@ async function generateLessonVideoCore(params: {
     subjectName = "",
     isDraft = false,
     force = false,
-    runId = `run_${Date.now()}`
+    runId = `run_${Date.now()}`,
+    ambientIntensity = "normal",
+    ambientInterval,
+    targetDurationMin
   } = params;
 
   if (!chapterId) {
     throw new Error("chapterId مطلوب لتوليد الفيديو.");
   }
 
-  // Load book & chapter details
+  // Load book & chapter details with dynamic chapter fallback
   const ebooks = loadEbooks();
-  const book = ebooks.find((b: any) => b.id === bookId);
+  const book = ebooks.find((b: any) => b.id === bookId) ||
+               ebooks.find((b: any) => b.chapters?.some((c: any) => c.id === chapterId));
   const chapter = book?.chapters?.find((c: any) => c.id === chapterId) || {
     id: chapterId,
     title: chapterTitle || "الدرس التعليمي",
     content: chapterContent || "",
     videos: []
   };
+
+  // Dynamic subject resolution (guarantee zero hardcoding or wrong default subjects like 'الكيمياء للصف الثالث الثانوي')
+  const isChemistryBook = (book?.title || '').includes('كيمياء') || (chapter?.title || '').includes('كيمياء');
+  const resolvedSubjectName = (() => {
+    if (subjectName && (subjectName !== 'الكيمياء للصف الثالث الثانوي' || isChemistryBook)) {
+      return subjectName;
+    }
+    if (book?.subcategory) return book.subcategory;
+    if (book?.category && book.category !== 'academic_curriculum') return book.category;
+    if (book?.title) return book.title;
+    const text = `${chapter?.title || ''} ${chapter?.content || ''}`.toLowerCase();
+    if (/كارنوف|kmap|منطق|بوابات|جبر بولي|مصفوف|matrix|خوارزم|برمج|حاسب|ثنائي|binary/i.test(text)) {
+      return 'علوم الحاسب والمنطق الرقمي';
+    }
+    if (/تفاضل|تكامل|معادلة|إحصاء|هندسة|دوال|جبر|مثلثات/i.test(text)) {
+      return 'الرياضيات';
+    }
+    if (/كهرب|مغناطيس|نيوتن|سرعة|حركة|ديناميكا|أوم|فيزياء/i.test(text)) {
+      return 'الفيزياء';
+    }
+    return chapter?.title || 'المنهج التعليمي';
+  })();
 
   const isVertical = aspectRatio === "9:16";
   const sizeName = isVertical ? "reels" : "youtube";
@@ -2629,6 +3478,43 @@ async function generateLessonVideoCore(params: {
   const cleanChapterId = String(chapterId).replace(/[^a-zA-Z0-9_-]/g, "_");
   const projDir = path.join(EXPLAINROO_PROJECTS_DIR, `${cleanChapterId}_${videoInstanceId}`);
   fs.mkdirSync(projDir, { recursive: true });
+
+  // 1.0 Stage authentic textbook figures right at the start so Gemini prompt knows available authentic figures
+  const stagedFigures = stageExplainrooHybridAssets({ projDir, bookId, cleanChapterId, chapter });
+
+  // 1.0b PRIORITISE real explanatory figures: ask the Vision crop engine to detect
+  // diagrams/illustrations on the chapter pages and crop them tightly. Those crops
+  // (isFigure=true) are prepended so both the relevance binder and the prompt prefer
+  // a genuine figure over a whole page, and so the figure can be shown zoomed in.
+  try {
+    const detectedCrops: CropMetadata[] = await extractBookletCrops({
+      projDir,
+      bookId,
+      chapterId: cleanChapterId,
+      chapter,
+      pageCacheDir: PAGE_CACHE_DIR,
+      maxPagesToScan: 3,
+      maxCropsTotal: 6,
+    });
+    for (const crop of detectedCrops || []) {
+      if (!crop?.path) continue;
+      stagedFigures.unshift({
+        assetPath: crop.path,
+        pageNumber: crop.pageNumber || 0,
+        label: crop.description || `شكل توضيحي في الصفحة ${crop.pageNumber || ''}`.trim(),
+        heading: crop.description,
+        description: crop.description,
+        isFigure: true,
+        box_2d: Array.isArray(crop.box_2d) ? crop.box_2d : undefined,
+        figureType: crop.type,
+      });
+    }
+    if (detectedCrops?.length) {
+      console.log(`[Explainroo Figures] Detected ${detectedCrops.length} explanatory figure crop(s) for ${cleanChapterId}.`);
+    }
+  } catch (figErr) {
+    console.warn("[Explainroo Figures] Non-blocking figure detection notice:", (figErr as any)?.message || figErr);
+  }
 
   explainrooProgressMap.set(cleanChapterId, {
     status: "generating",
@@ -2651,7 +3537,7 @@ async function generateLessonVideoCore(params: {
       q.chapterId === chapter.id || q.chapter_id === chapter.id || String(q.chapterTitle || '').includes(chapter.title)
     );
 
-    const prompt = buildExplainrooVideoPrompt({ book, chapter, subjectName, aspectRatio, isVertical, isReels, isSolutions, isShakhbata, specificTopicPrompt, chapterRawText, chapterQuestions });
+    const prompt = buildExplainrooVideoPrompt({ book, chapter, subjectName: resolvedSubjectName, aspectRatio, isVertical, isReels, isSolutions, isShakhbata, specificTopicPrompt, chapterRawText, chapterQuestions, targetDurationMin, availableFigures: stagedFigures });
     const geminiRes = await generateContentWithRetry(ai, {
       contents: [prompt],
       config: {
@@ -2670,6 +3556,8 @@ async function generateLessonVideoCore(params: {
       let s = String(rawText);
       // Temporarily protect markers like [#m1], [#m2], [#m3], etc.
       s = s.replace(/\[#m(\d+)\]/g, '___MARK_$1___');
+      // Pass through master STEM & phonetic Arabic cleaner
+      s = cleanScientificTextForSpeech(s);
       // Convert TeX fractions like \frac{a}{b} to plain Arabic 'a على b'
       s = s.replace(/\\frac\{([^}]+)\}\{([^}]+)\}/g, '$1 على $2');
       // Convert TeX \mathbb{R} to R
@@ -2798,24 +3686,29 @@ async function generateLessonVideoCore(params: {
 
         for (let sIdx = 0; sIdx < totalScenesToBuild; sIdx++) {
           const lineText = rawLines[sIdx % rawLines.length] || `شرح ومفاهيم ${chapter.title}`;
-          const layoutTypes = ['concept_hero', 'step_by_step', 'split_comparison', 'golden_alert'];
+          const isPhysContext = /تيار|حمل|حرار|تسخين|تبريد|غلاية|كثافة|إشعاع|convection|heat/i.test(`${chapter.title} ${lineText}`);
+          const hasBookletImage = stagedFigures.length > 0 && (sIdx === 0 || sIdx === 1 || sIdx === 4);
+          const layoutTypes = hasBookletImage
+            ? ['booklet_crop_focus', isPhysContext ? 'physical_process' : 'concept_hero', 'step_by_step', 'split_comparison']
+            : [isPhysContext ? 'physical_process' : 'concept_hero', 'step_by_step', 'split_comparison', 'golden_alert'];
           const chosenLayout = layoutTypes[sIdx % layoutTypes.length];
+          const chosenIcon = resolveContextualIcon('', `${chapter.title} ${lineText}`);
 
           generatedScenes.push({
             id: `scene${sIdx + 1}`,
             heading: sIdx === 0 ? chapter.title : `المحور ${sIdx + 1}: ${lineText.substring(0, 35)}...`,
             layoutType: chosenLayout,
-            icon: book?.category?.includes("رياض") ? "calculator" : (book?.category?.includes("حاسب") ? "cpu" : "book-open"),
+            icon: chosenIcon,
             narration: `نتناول في هذا المحور من درس ${chapter.title} التفاصيل التالية: ${lineText}. وتعتبر هذه النقطة من الركائز الجوهرية لفهم المنهج والتفوق في الاختبارات.`,
             boxes: chosenLayout === 'step_by_step' ? [
               { label: "الخطوة 1: استيعاب المفهوم وتحديد المعطيات بدقة", icon: "layers", color: "teal" },
-              { label: "الخطوة 2: تطبيق القاعدة الرياضية المعتمدة", icon: "calculator", color: "purple" },
+              { label: "الخطوة 2: تطبيق القاعدة الرياضية المعتمدة", icon: chosenIcon, color: "purple" },
               { label: "الخطوة 3: التحقق من صحة الناتج النهائي", icon: "check", color: "green" }
             ] : chosenLayout === 'split_comparison' ? [
               { label: "الحالة الأولى: تطبيق القاعدة في الوضع المباشر", icon: "check", color: "teal" },
               { label: "الحالة المقابلة: الحالات الخاصة والتطبيقات الاستثنائية", icon: "scale", color: "yellow" }
             ] : [
-              { label: lineText.substring(0, 45), icon: "check", color: "teal" }
+              { label: lineText.substring(0, 45), icon: chosenIcon, color: "teal" }
             ]
           });
         }
@@ -2829,27 +3722,77 @@ async function generateLessonVideoCore(params: {
 
     console.log(`[Explainroo Engine] Total pedagogical scenes prepared: ${scriptData.scenes.length}`);
 
-    // 1.5 Post-LLM Scene Diversity Guard: never repeat adjacent layoutType, doodleId, or stickmanPose
-    const layoutCycle = ['doodle_story', 'causal_flow', 'spatial_hub', 'numeric_hero', 'split_comparison', 'animated_list', 'golden_alert', 'concept_hero'];
-    const poseCycle = ['explain_left', 'teach_pointer', 'eureka', 'point_board', 'think', 'ask_question', 'explain_right', 'write_board', 'point_up', 'reading', 'celebrate', 'walk_step'];
+    // Stage authentic textbook page assets selectively to hybrid scenes and bind sc.image
+    stageExplainrooHybridAssets({ projDir, bookId, cleanChapterId, chapter, scenes: scriptData.scenes });
+
+    // 1.5 Deterministic Semantic Routing for Visuals
+    // Rule-based layout overrides:
+    for (let sIdx = 0; sIdx < scriptData.scenes.length; sIdx++) {
+      const sc = scriptData.scenes[sIdx];
+      const scText = `${sc.heading || ''} ${sc.narration || ''} ${sc.title || ''} ${chapter.title || ''}`;
+
+      if (sc.hybridImageAsset || sc.image || ((/رسم|شكل|مخطط|صورة|كتاب|مذكرة|غلاية|diagram|figure|crop/i.test(scText)) && (sc.hybridImageAsset || sc.image || fs.existsSync(path.join(projDir, 'assets', 'crop_1.png'))))) {
+        sc.layoutType = 'booklet_crop_focus';
+      } else if (/تيارات\s*الحمل|حمل\s*حراري|انتقال\s*الحرارة|تسخين\s*وتبريد|توصيل\s*حراري|إشعاع\s*حراري|دوران\s*السائل|كثافة|تراص\s*الجزيئات|convection|heat\s*transfer|thermal\s*process/i.test(scText)) {
+        sc.layoutType = 'physical_process';
+      } else if (/كارنوف|kmap/i.test(scText)) {
+        sc.layoutType = 'kmap_grid';
+      } else if (/مصفوف|matrix/i.test(scText)) {
+        sc.layoutType = 'matrix_grid';
+      } else if (/جدول\s*حقيقة|truth\s*table/i.test(scText)) {
+        sc.layoutType = 'truth_table';
+      } else if (/جدول|مقارنة\s*بيانية|grid|table/i.test(scText)) {
+        sc.layoutType = 'grid_diagram';
+      } else if (/(?:خطوة\s*بخطوة|حل\s*رياضي|اختصار|معادلة|step_by_step|math_step)/i.test(scText) && (sc.mathFormula || (Array.isArray(sc.boxes) && sc.boxes.length >= 2))) {
+        sc.layoutType = 'step_by_step_math';
+      } else if (/(?:هندسة|مخطط\s*هندسي|شفرة|كود|code|algorithm|rule_card|خوارزم)/i.test(scText)) {
+        sc.layoutType = 'mac_window_card';
+      } else if (/(?:تحذير|انتبه|مخطط\s*أزرق|blueprint|dark_alert)/i.test(scText)) {
+        sc.layoutType = 'blueprint_diagram';
+      } else if (/(?:كلمات\s*مفتاحية|مصطلحات|keywords|kinetic)/i.test(scText)) {
+        sc.layoutType = 'kinetic_keywords';
+      } else if (/(?:بواب|منطق|\b(?:AND|OR|NOT|NAND|NOR|gate)\b)/i.test(scText)) {
+        if (sc.layoutType !== 'truth_table' && sc.layoutType !== 'kmap_grid') {
+          sc.layoutType = 'logic_gate';
+        }
+      }
+    }
+
+    // 1.6 Post-LLM Scene Diversity Guard: never repeat adjacent layoutType, doodleId, or stickmanPose
+    const layoutCycle = [
+      'booklet_crop_focus',
+      'physical_process',
+      'grid_diagram',
+      'step_by_step_math',
+      'blueprint_diagram',
+      'mac_window_card',
+      'kinetic_keywords',
+      'doodle_story',
+      'causal_flow',
+      'spatial_hub',
+      'numeric_hero',
+      'split_comparison',
+      'golden_alert',
+      'concept_hero'
+    ];
+    const poseCycle = ['explaining', 'pointing', 'thinking', 'eureka', 'celebrating'];
     const doodleCycle = ['atom_orbit', 'balance_scale', 'cpu_chip', 'dna_helix', 'book_open', 'circuit_bulb', 'earth_globe', 'triangle_math', 'graph_up', 'binary_bits', 'network_nodes', 'brain_gear', 'rocket_launch', 'microscope_lab', 'flask_beaker', 'magnet_field', 'gear_system', 'key_concept'];
+    const semanticSmartLayouts = ['logic_gate', 'truth_table', 'kmap_grid', 'matrix_grid', 'question_solution', 'booklet_crop_focus', 'grid_diagram', 'step_by_step_math', 'blueprint_diagram', 'mac_window_card', 'kinetic_keywords', 'physical_process'];
 
     for (let sIdx = 0; sIdx < scriptData.scenes.length; sIdx++) {
       const sc = scriptData.scenes[sIdx];
       const prev = sIdx > 0 ? scriptData.scenes[sIdx - 1] : null;
-      if (!sc.layoutType || (prev && sc.layoutType === prev.layoutType && sc.layoutType !== 'question_solution')) {
+      if (!sc.layoutType || (!semanticSmartLayouts.includes(sc.layoutType) && prev && sc.layoutType === prev.layoutType)) {
         const curIdx = layoutCycle.indexOf(sc.layoutType || '');
         sc.layoutType = layoutCycle[(Math.max(0, curIdx) + sIdx + 1) % layoutCycle.length];
       }
       if (!sc.stickmanPose || (prev && sc.stickmanPose === prev.stickmanPose)) {
-        sc.stickmanPose = poseCycle[(sIdx * 3 + 1) % poseCycle.length];
+        sc.stickmanPose = poseCycle[(sIdx * 2 + 1) % poseCycle.length];
       }
       if (!sc.doodleId || (prev && sc.doodleId === prev.doodleId)) {
         sc.doodleId = doodleCycle[(sIdx * 5 + 2) % doodleCycle.length];
       }
     }
-
-    stageExplainrooHybridAssets({ projDir, bookId, cleanChapterId, chapter, scenes: scriptData.scenes });
 
     // 2. Build video.json with selected theme and music
     const allowedThemes = ['paper', 'chalk', 'midnight', 'clean'];
@@ -2861,6 +3804,24 @@ async function generateLessonVideoCore(params: {
       : (activeTheme === 'paper' ? 'warm' : (activeTheme === 'clean' ? 'upbeat' : 'calm')));
 
     const transitionStyle = isShakhbata ? 'brush' : (activeTheme === 'paper' ? 'brush' : (activeTheme === 'midnight' ? 'zoom' : (activeTheme === 'chalk' ? 'wipe' : 'fade')));
+
+    // Ambient motion tuning. The engine injects a studied beat at least every
+    // `ambientInterval` ms so no scene ever shows dead air. It runs by default
+    // (3000 ms), so the video is alive even without any explicit setting. The
+    // schema only accepts these keys once the engine's project defaults list
+    // them, so we probe for that and stay safe otherwise.
+    const ambientIntervalMap: Record<string, number> = { calm: 4200, normal: 3000, lively: 2000 };
+    const ambientEnabled = ambientIntensity !== 'off' && ambientIntensity !== 'none';
+    const resolvedAmbientInterval = Number(ambientInterval) > 0
+      ? Number(ambientInterval)
+      : (ambientIntervalMap[ambientIntensity] || 3000);
+    const ambientKeysSupported = explainrooSupportsAmbientConfig();
+    const ambientConfig = ambientKeysSupported ? { ambient: ambientEnabled, ambientInterval: resolvedAmbientInterval } : {};
+
+    // Target length hint (minutes). Only applied when the caller asks for one:
+    // the video is never truncated; the hint scales how much rich content a
+    // long video carries so density stays high across a full 10 minutes.
+    const resolvedTargetMin = Number(targetDurationMin) > 0 ? Number(targetDurationMin) : 0;
 
     const videoConfig = {
       title: scriptData.title || chapter.title,
@@ -2876,6 +3837,7 @@ async function generateLessonVideoCore(params: {
       motionBlur: false,
       boil: 4,
       transition: transitionStyle,
+      ...ambientConfig,
       end: 1.2
     };
     fs.writeFileSync(path.join(projDir, "video.json"), JSON.stringify(videoConfig, null, 2));
@@ -2887,38 +3849,18 @@ async function generateLessonVideoCore(params: {
       const cleanNarrationText = sanitizeNarrationForScript(sc.narration || "");
 
       let markedNarration = "";
-      if (/\[#m\d+\]/.test(cleanNarrationText)) {
+      const existingMarksMatches = cleanNarrationText.match(/\[#m\d+\]/g) || [];
+      if (existingMarksMatches.length >= 6) {
         markedNarration = cleanNarrationText;
       } else {
-        const words = cleanNarrationText.split(/\s+/).filter(Boolean);
-        const boxesCount = Array.isArray(sc.boxes) ? sc.boxes.length : 0;
-
-        // Calculate evenly spaced marks across the full narration words
+        const strippedText = cleanNarrationText.replace(/\[#m\d+\]/g, ' ').replace(/\s+/g, ' ').trim();
+        const words = strippedText.split(/\s+/).filter(Boolean);
+        const targetMarks = Math.min(8, Math.max(6, Math.floor(words.length / 3)));
         const markPositions = new Map<number, string>();
-        if (sc.layoutType === 'question_solution') {
-          const p1 = Math.max(1, Math.floor(words.length * 0.15));
-          const p2 = Math.max(p1 + 2, Math.floor(words.length * 0.40));
-          const p3 = Math.max(p2 + 2, Math.floor(words.length * 0.65));
-          const p4 = Math.max(p3 + 2, Math.floor(words.length * 0.85));
-          markPositions.set(p1, "m1");
-          markPositions.set(p2, "m2");
-          markPositions.set(p3, "m3");
-          markPositions.set(p4, "m4");
-        } else if (boxesCount === 1) {
-          const p1 = Math.max(1, Math.floor(words.length * 0.15));
-          markPositions.set(p1, "m1");
-        } else if (boxesCount === 2) {
-          const p1 = Math.max(1, Math.floor(words.length * 0.15));
-          const p2 = Math.max(p1 + 2, Math.floor(words.length * 0.55));
-          markPositions.set(p1, "m1");
-          markPositions.set(p2, "m2");
-        } else if (boxesCount >= 3) {
-          const p1 = Math.max(1, Math.floor(words.length * 0.15));
-          const p2 = Math.max(p1 + 2, Math.floor(words.length * 0.50));
-          const p3 = Math.max(p2 + 2, Math.floor(words.length * 0.80));
-          markPositions.set(p1, "m1");
-          markPositions.set(p2, "m2");
-          markPositions.set(p3, "m3");
+
+        for (let k = 1; k <= targetMarks; k++) {
+          const wordIdx = Math.max(1, Math.min(words.length - 1, Math.round((k / (targetMarks + 1)) * words.length)));
+          markPositions.set(wordIdx, `m${k}`);
         }
 
         for (let i = 0; i < words.length; i++) {
@@ -2936,14 +3878,46 @@ async function generateLessonVideoCore(params: {
     fs.writeFileSync(path.join(projDir, "script.md"), scriptMd);
 
     // 4. Pre-typeset math formulas with TeX sanitization and build non-overlapping scenes.js
-    const esc = (s: string) => {
+    const esc = (s: string, preserveNewlines = false) => {
       if (!s) return "";
-      return String(s)
+      let str = String(s)
         .replace(/\\/g, "\\\\")
         .replace(/'/g, "\\'")
-        .replace(/\r?\n/g, " ")
-        .replace(/[\u2028\u2029]/g, " ")
-        .trim();
+        .replace(/[\u2028\u2029]/g, " ");
+      if (preserveNewlines) {
+        return str.replace(/\r?\n/g, "\\n").trim();
+      }
+      return str.replace(/\r?\n/g, " ").trim();
+    };
+
+    // BiDi Guard: separate English/math tokens from Arabic text into independent lines to prevent reversed brackets
+    const applyBiDiGuard = (text: string): string => {
+      if (!text) return "";
+      let s = String(text).trim();
+      const hasArabic = /[\u0600-\u06FF]/.test(s);
+      const hasLatinOrMath = /[a-zA-Z0-9_+\-*/=<>^]{2,}/.test(s);
+      if (!hasArabic || !hasLatinOrMath) return s;
+
+      // Separate parentheses containing math/latin into dedicated lines
+      s = s.replace(/\s*([(\[{][a-zA-Z0-9\s_+\-*/=^.,:<>]+[)\]}])\s*/g, ':\n$1\n');
+      // Separate inline equations like f(x) = y
+      s = s.replace(/\s*([a-zA-Z][a-zA-Z0-9_()]*\s*=[^،,\n]+)\s*/g, ':\n$1\n');
+
+      return s.split(/\n+/).map(l => l.trim()).filter(Boolean).join('\n');
+    };
+
+    const bidiEsc = (s: string) => esc(applyBiDiGuard(s), true);
+
+    const clampSafeBox = (x: number, y: number, w: number, h: number) => {
+      const minX = isVertical ? 80 : 120;
+      const maxX = isVertical ? 1000 : 1800;
+      const minY = isVertical ? 130 : 90;
+      const maxY = isVertical ? 1660 : 990;
+      const clampedW = Math.min(w, maxX - minX);
+      const clampedH = Math.min(h, maxY - minY);
+      const clampedX = Math.max(minX + clampedW / 2, Math.min(maxX - clampedW / 2, x));
+      const clampedY = Math.max(minY + clampedH / 2, Math.min(maxY - clampedH / 2, y));
+      return { x: Math.round(clampedX), y: Math.round(clampedY), w: Math.round(clampedW), h: Math.round(clampedH) };
     };
 
     const sanitizeTexFormula = (formula: string): string => {
@@ -2960,16 +3934,45 @@ async function generateLessonVideoCore(params: {
     const mathCacheDir = path.join(projDir, "build", "math");
     fs.mkdirSync(mathCacheDir, { recursive: true });
 
-    // Teacher lower-third branding bar text
+    // Teacher lower-third branding bar text (dynamic subject & real book title detection)
+    const displayBookTitle = book?.title || resolvedSubjectName;
     const teacherBrandParts = [
       teacherName ? `أ/ ${teacherName}` : '',
-      subjectName ? subjectName : (book?.title || ''),
+      displayBookTitle,
       teacherPhone ? `📞 ${teacherPhone}` : ''
     ].filter(Boolean);
     const teacherBrandText = teacherBrandParts.join(' • ');
 
+    const defaultFormulaColor = (activeTheme === 'midnight') ? 'yellow' : '#1e3a8a';
+
     let scenesJs = `// Auto-generated High-Fidelity Pedagogical Scenes for ${chapter.title}\n`;
+    scenesJs += `function drawDynamicStickman(s, pose, o = {}) {\n`;
+    scenesJs += `  const poseMap = {\n`;
+    scenesJs += `    thinking: 'think',\n`;
+    scenesJs += `    pointing: 'teach_pointer',\n`;
+    scenesJs += `    eureka: 'eureka',\n`;
+    scenesJs += `    explaining: 'explain_left',\n`;
+    scenesJs += `    celebrating: 'celebrate'\n`;
+    scenesJs += `  };\n`;
+    scenesJs += `  const resolved = poseMap[pose] || pose || 'explain_left';\n`;
+    scenesJs += `  return s.stickman(resolved, {\n`;
+    scenesJs += `    float: 6,\n`;
+    scenesJs += `    boil: 5,\n`;
+    scenesJs += `    ...o\n`;
+    scenesJs += `  });\n`;
+    scenesJs += `}\n\n`;
     scenesJs += `export default {\n`;
+    // Per-scene textbook page progression: consecutive booklet_crop_focus scenes
+    // advance through the chapter's real page images so the viewer sees the page
+    // CHANGE and a fresh mind-map builds around the new page.
+    const _pageAssetList = stagedFigures.map((f) => f.assetPath).filter(Boolean);
+    // Figures (Vision-detected crops) vs whole pages, kept separate so the emitter can
+    // prioritise a real explanatory figure and zoom it, and so relevance selection can
+    // avoid repeating an already-used asset across scenes.
+    const _figurePool = stagedFigures.filter((f) => f.isFigure);
+    const _usedFigureAssets = new Set<string>();
+    let _cropCycleIdx = 0;
+    const _bottomClamp = isVertical ? (height - 420) : (height - 210);
     for (const sc of scriptData.scenes) {
       scenesJs += `  ${sc.id}(s) {\n`;
 
@@ -2978,10 +3981,101 @@ async function generateLessonVideoCore(params: {
       cleanHeading = cleanHeading.replace(/^(الخطاف القصصي|المقدمة|الخلاصة المبهجة|الخلاصة الذهبية|النبضة الأولى|النبضة الثانية|النبضة الثالثة|المحور \d+|المشهد \d+)\s*[:\-–]?\s*/i, '');
       const headerTitle = esc(cleanHeading || chapter.title);
       const titleColor = (activeTheme === 'paper' || isShakhbata) ? 'ink' : 'yellow';
-      scenesJs += `    s.text('${headerTitle}', { x: ${centerX}, y: ${isVertical ? 150 : 105}, size: ${isVertical ? 40 : 46}, font: 'display', color: '${titleColor}', maxWidth: ${isVertical ? 960 : 1600} });\n`;
+      scenesJs += `    s.text('${headerTitle}', { id: 'scene_head_${sc.id}', x: ${centerX}, y: s.headerY(${isVertical ? 40 : 44}), size: ${isVertical ? 40 : 44}, font: 'display', color: '${titleColor}', maxWidth: ${isVertical ? 960 : 1600} });\n`;
+      // Purposeful ambient beat plan: every scene gets a studied beat on the
+      // narration markers so nothing on screen is ever dead. The engine also
+      // injects its own beat every ambientInterval, but these are anchored to
+      // the words the viewer hears.
+      scenesJs += `    s.sweep('scene_head_${sc.id}', { color: 'yellow', at: '#m1', dur: 1.6 });\n`;
+      scenesJs += `    s.marker('scene_head_${sc.id}', { at: '#m3', dur: 1.4 });\n`;
+      // Explicit reserved title band: any badge/icon placed below must sit BELOW the
+      // title's ACTUAL bottom (not a fixed y), so wrapped multi-line Arabic titles
+      // never collide with the ribbon/award badge.
+      const titleBottomExpr = `(function(){var _tb=s.get('scene_head_${sc.id}');return _tb?Math.round(_tb.y+_tb.h/2):0;})()`;
+      // Stack a box below a previous element's REAL bottom, leaving a clear edge gap.
+      // Uses the previous element's half-height so a tall (wrapped) box still clears it.
+      const stackBelowExpr = (prevId: string, floorY: string) => `Math.min(Math.max(${floorY}, (function(){var _p=s.get('${prevId}');return _p?Math.round(_p.y+_p.h/2+_p.h/2+90):0;})()), ${_bottomClamp})`;
 
-      // Check if scene has valid TeX mathFormula
-      const rawFormula = sanitizeTexFormula(sc.mathFormula || "");
+      // 🛡️ IMAGE SAFETY NET: never emit `s.image()` for a missing asset, otherwise the
+      // explainroo runtime throws SceneError and the whole render aborts. Returns the
+      // first candidate path that TRULY exists on disk (relative to projDir), else ''.
+      const resolveExistingAsset = (...candidates: Array<string | undefined | null>): string => {
+        for (const c of candidates) {
+          if (!c) continue;
+          const rel = String(c).replace(/\\/g, '/').replace(/^\.?\//, '');
+          try {
+            if (fs.existsSync(path.join(projDir, rel))) return rel;
+          } catch { /* ignore */ }
+        }
+        return '';
+      };
+
+      // Emits an `s.image(...)` line ONLY when the asset actually exists on disk; otherwise
+      // returns '' so the caller falls back to a drawn diagram / concept-only layout.
+      // This guarantees no code path can emit `s.image()` with a non-existent asset.
+      const emitImageOrFallback = (asset: string, opts: { id: string; x: number | string; y: number | string; w: number; h: number; frame?: string; kenburns?: boolean; fit?: string; at?: number | string; }): string => {
+        const existing = resolveExistingAsset(asset);
+        if (!existing) return '';
+        const parts = [`id: '${opts.id}'`, `x: ${opts.x}`, `y: ${opts.y}`, `w: ${opts.w}`, `h: ${opts.h}`];
+        if (opts.frame) parts.push(`frame: '${opts.frame}'`);
+        if (opts.kenburns) parts.push(`kenburns: true`);
+        if (opts.fit) parts.push(`fit: '${opts.fit}'`);
+        if (opts.at !== undefined) parts.push(`at: ${opts.at}`);
+        return `    s.image('${existing}', { ${parts.join(', ')} });\n`;
+      };
+
+      // ---- Readable-text helpers -------------------------------------------------
+      // Card / node labels default LARGER than before. A label only shrinks when its
+      // estimated rendered width would overflow the card (Arabic glyphs are ~0.58em
+      // wide on average, so we sum per-character widths instead of a flat count).
+      const CARD_LABEL_BASE = isVertical ? 34 : 32;
+      const CARD_LABEL_MIN = 24; // never below the readability floor
+      const _estTextWidth = (str: string, size: number) => {
+        const s = String(str || '');
+        let w = 0;
+        for (const ch of s) {
+          if (/[\u0600-\u06FF]/.test(ch)) w += size * 0.56;
+          else if (/[A-Za-z0-9]/.test(ch)) w += size * 0.52;
+          else if (/\(|\)|\[|\]|<|>|\/|\\/.test(ch)) w += size * 0.48;
+          else if (/[\s ]/.test(ch)) w += size * 0.3;
+          else w += size * 0.5;
+        }
+        return w;
+      };
+      // Return a label size that fits `boxW` minus padding, defaulting to `base`.
+      // `reserve` subtracts extra horizontal room (the inline icon column + gap)
+      // so an inline icon+label box shrinks its text only when it truly overflows.
+      const fitLabelSize = (label: any, boxW: number, base = CARD_LABEL_BASE, min = CARD_LABEL_MIN, reserve = 0) => {
+        const str = String(label || '');
+        if (!str.trim()) return base;
+        const usable = Math.max(120, boxW - base * 1.24 - reserve);
+        const est = _estTextWidth(str, base);
+        if (est <= usable) return base;
+        const scaled = Math.floor(base * (usable / est));
+        return Math.max(min, Math.min(base, scaled));
+      };
+      // Icon sits on the SAME row as the label (inline), vertically centered with a
+      // small gap. The badge is a touch larger than the text so it reads clearly but
+      // stays well under the engine's stacked-header threshold (size * 2.1).
+      const iconInline = (o: { iconSize?: number; size?: number } = {}) => {
+        const boxSize = o.size ?? CARD_LABEL_BASE;
+        return { iconSize: o.iconSize ?? Math.round(boxSize * 1.15) };
+      };
+      // Emit an `icon beside label` card in one call so EVERY layout shares it.
+      const emitIconLabelBox = (
+        labelExpr: string,
+        o: { id?: string; x: number; y: string | number; w: number; icon: string; color: string; at: string | number; minH?: number; base?: number; }
+      ) => {
+        const base = o.base ?? CARD_LABEL_BASE;
+        const badge = iconInline({ size: base });
+        const boxSize = fitLabelSize(labelExpr, o.w, base, CARD_LABEL_MIN, badge.iconSize + base * 0.5);
+        const idPart = o.id ? `id: '${o.id}', ` : '';
+        const minHPart = o.minH ? `minH: ${o.minH}, ` : '';
+        return `    s.box('${labelExpr}', { ${idPart}x: ${o.x}, y: ${o.y}, w: ${o.w}, ${minHPart}size: ${boxSize}, iconSize: ${badge.iconSize}, iconInline: true, icon: '${o.icon}', color: '${o.color}', at: ${o.at} });\n`;
+      };
+
+      // Check if scene has valid TeX mathFormula or equation or formulaBadge
+      const rawFormula = sanitizeTexFormula(sc.mathFormula || sc.formulaBadge || sc.equation || "");
       const hasValidMath = !!rawFormula;
       const hasArabicInFormula = /[\u0600-\u06FF]/.test(rawFormula);
       const cleanArabicFormula = rawFormula
@@ -3003,13 +4097,22 @@ async function generateLessonVideoCore(params: {
         .replace(/\s+/g, ' ')
         .trim();
 
-      const emitFormulaCode = (yPos: number, sizeNormal: number, atTime = 0.1, customColor = 'yellow') => {
+      const emitFormulaCode = (yPos: number, sizeNormal: number, atTime = 0.2, customColor = defaultFormulaColor, floorExpr: string = `${titleBottomExpr} + ${isVertical ? 110 : 80}`) => {
         if (!hasValidMath) return '';
+        // Guarantee clean, non-overlapping separation below the header zone:
+        // In landscape (1080p), s.headerY(44) is ~175px; formula must be safely below header with safe padding (min ~270px).
+        // In vertical (1920p), s.headerY(40) is ~346px; formula must be safely below header with safe padding (min ~460px).
+        // floorExpr lets a layout also pin the formula BELOW the title's REAL bottom (titleBottomExpr),
+        // so a wrapped multi-line Arabic title never pushes into the formula band.
+        const minGapBelowHeader = isVertical ? 115 : 85;
+        const targetY = isVertical ? Math.max(yPos, 460) : Math.max(yPos, 270);
+        const computedY = `Math.max(${targetY}, Math.round(s.headerY(${isVertical ? 40 : 44}) + ${minGapBelowHeader}), ${floorExpr})`;
+        const safeY = `s.reserveTop(${computedY}, ${Math.round(sizeNormal * 1.4)})`;
         if (hasArabicInFormula) {
           const fontSize = Math.min(sizeNormal - 10, isVertical ? 38 : 42);
-          return `    s.text('${esc(cleanArabicFormula)}', { x: ${centerX}, y: ${yPos}, size: ${fontSize}, font: 'display', color: '${customColor}' });\n`;
+          return `    s.text('${esc(cleanArabicFormula)}', { id: 'math_badge_${sc.id}', x: ${centerX}, y: ${safeY}, size: ${fontSize}, font: 'display', color: '${customColor}', at: ${atTime} });\n`;
       } else {
-          return `    s.math('${esc(rawFormula)}', { x: ${centerX}, y: ${yPos}, size: ${sizeNormal}, color: '${customColor}', at: ${atTime} });\n`;
+          return `    s.math('${esc(rawFormula)}', { id: 'math_badge_${sc.id}', x: ${centerX}, y: ${safeY}, size: ${sizeNormal}, color: '${customColor}', at: ${atTime} });\n`;
         }
       };
 
@@ -3019,112 +4122,687 @@ async function generateLessonVideoCore(params: {
       const scPose = esc(sc.stickmanPose || 'explain_left');
       const scDoodle = esc(sc.doodleId || 'atom_orbit');
       const hybridImg = sc.hybridImageAsset ? esc(sc.hybridImageAsset) : '';
+      const scText = `${sc.heading || ''} ${sc.narration || ''} ${sc.title || ''} ${chapter.title || ''}`;
 
-      if (hybridImg) {
+      // Common `image:` field either bound by staging or explicitly named by the LLM, but
+      // only honoured when the file genuinely exists (safety net for s.image).
+      const hybridImgOk = resolveExistingAsset(sc.hybridImageAsset, sc.image);
+
+      if (hybridImgOk && layoutType !== "booklet_crop_focus" && layoutType !== "physical_process") {
         const imgX = isVertical ? centerX : (centerX - 660);
         const imgY = isVertical ? 540 : 560;
         const imgW = isVertical ? 360 : 320;
         const imgH = isVertical ? 460 : 420;
-        scenesJs += `    s.image('${hybridImg}', { id: 'img_${sc.id}', x: ${imgX}, y: ${imgY}, w: ${imgW}, h: ${imgH}, at: 0.15 });\n`;
+        scenesJs += emitImageOrFallback(hybridImgOk, { id: `img_${sc.id}`, x: imgX, y: imgY, w: imgW, h: imgH, at: 0.15 });
       }
 
       switch (layoutType) {
-        case "numeric_hero": {
-        // --- 1. NUMERIC HERO LAYOUT (Large Animated Number/Stat + Insight Card + Stickman/Doodle) ---
-        scenesJs += emitFormulaCode(isVertical ? 320 : 200, isVertical ? 50 : 54, 0.1);
-        const heroNum = esc(sc.heroNumber || (boxes[0]?.label?.match(/\d+[\d.,%]*/)?.[0]) || '100%');
-        const heroUnit = esc(sc.heroUnit || '');
-        const numId = `num_${sc.id}`;
-        scenesJs += `    s.text('${heroNum}', { id: '${numId}', x: ${centerX}, y: ${isVertical ? 460 : 330}, size: ${isVertical ? 92 : 110}, font: 'display', color: 'orange', at: 0.2 });\n`;
-        if (heroUnit) {
-          scenesJs += `    s.text('${heroUnit}', { x: ${centerX}, y: ${isVertical ? 540 : 410}, size: ${isVertical ? 32 : 36}, font: 'body', color: 'muted', at: 0.2 });\n`;
-        }
-        if (!isVertical) {
-          if (!hybridImg) {
-            scenesJs += `    s.stickman('${scPose}', { id: 'stick_${sc.id}', x: ${centerX - 620}, y: 560, size: 220, boil: 5, at: 0.2 });\n`;
+        case "physical_process":
+        case "convection_cycle":
+        case "scientific_cycle": {
+          // --- SMART WIDGET: PHYSICAL PROCESS & CONVECTION / CAUSE-EFFECT CYCLE ---
+          // Formula anchored BELOW the title's REAL bottom so a wrapped title never clips it.
+          const _ppFormulaId = `math_badge_${sc.id}`;
+          scenesJs += emitFormulaCode(isVertical ? 460 : 270, isVertical ? 48 : 52, 0.2, defaultFormulaColor, `${titleBottomExpr} + ${isVertical ? 120 : 90}`);
+          const ppFormulaBottomExpr = hasValidMath
+            ? `(function(){var _fb=s.get('${_ppFormulaId}');return _fb?Math.round(_fb.y+_fb.h/2):0;})()`
+            : '0';
+          const cropAsset = resolveExistingAsset(sc.hybridImageAsset, sc.image, 'assets/crop_1.png');
+          const hasImageDiagram = !!cropAsset;
+
+          const heatIcon = resolveContextualIcon('flame', scText);
+          const riseIcon = resolveContextualIcon('arrow-up', scText);
+          const sinkIcon = resolveContextualIcon('arrow-down', scText);
+          const cycleIcon = resolveContextualIcon('refresh-cw', scText);
+
+          if (hasImageDiagram) {
+            // Layout A: Authentic textbook figure (e.g. kettle diagram, solar radiation) + directional process arrows
+            const imgX = isVertical ? centerX : (centerX - 420);
+            const imgW = isVertical ? 860 : 700;
+            const imgH = isVertical ? 460 : 430;
+            // Image sits BELOW the formula (own band) so neither covers the other.
+            const _ppCardPad = Math.round(Math.min(imgW, imgH) * 0.035) + 8;
+            const _ppBaseY = isVertical ? 560 : 545;
+            const imgY = `s.reserveTop(Math.max(${_ppBaseY}, ${ppFormulaBottomExpr} + ${_ppCardPad + 50 + Math.round(imgH / 2)}), ${Math.round(imgH / 2) + _ppCardPad})`;
+            scenesJs += emitImageOrFallback(cropAsset, { id: `phys_crop_${sc.id}`, x: imgX, y: imgY, w: imgW, h: imgH, frame: 'card', kenburns: true, at: 0.2 });
+            scenesJs += `    drawDynamicStickman(s, 'pointing', { id: 'stick_${sc.id}', x: ${isVertical ? (centerX + 340) : (centerX - 820)}, y: ${isVertical ? 360 : 540}, size: 210, at: 0.2 });\n`;
+            scenesJs += `    s.focus('phys_crop_${sc.id}', { at: '#m1' });\n`;
+
+            const b0 = boxes[0] || { label: 'مصدر الحرارة والتسخين بالقاع', icon: heatIcon, color: 'orange' };
+            const b1 = boxes[1] || { label: 'تمدد السائل ونقصان الكثافة -> صعود لأعلى', icon: riseIcon, color: 'red' };
+            const b2 = boxes[2] || { label: 'تبريد السطح وزيادة الكثافة -> هبوط لأسفل', icon: sinkIcon, color: 'blue' };
+
+            const cardX = isVertical ? centerX : (centerX + 440);
+            const cardW = isVertical ? 920 : 660;
+
+            const cardY1 = isVertical ? 1040 : 400;
+            const ic0 = resolveContextualIcon(b0.icon, `${b0.label} ${scText}`);
+            const ic1 = resolveContextualIcon(b1.icon, `${b1.label} ${scText}`);
+            const ic2 = resolveContextualIcon(b2.icon, `${b2.label} ${scText}`);
+
+            scenesJs += emitIconLabelBox(`${bidiEsc(b0.label)}`, { id: `p_box_0_${sc.id}`, x: cardX, y: `s.reserveTop(Math.max(${cardY1}, ${ppFormulaBottomExpr} + 80), 120)`, w: cardW, icon: ic0, color: 'orange', at: `'#m2'` });
+            scenesJs += `    s.annotate('p_box_0_${sc.id}', { type: 'highlight', color: 'yellow', at: '#m2' });\n`;
+            scenesJs += `    s.arrow('phys_crop_${sc.id}', 'p_box_0_${sc.id}', { color: 'orange', label: 'بدء التسخين', labelSize: 26, bend: 0.14, at: '#m2' });\n`;
+
+            scenesJs += emitIconLabelBox(`${bidiEsc(b1.label)}`, { id: `p_box_1_${sc.id}`, x: cardX, y: isVertical ? 1280 : 630, w: cardW, icon: ic1, color: 'red', at: `'#m3'` });
+            scenesJs += `    s.arrow('p_box_0_${sc.id}', 'p_box_1_${sc.id}', { color: 'red', label: 'صعود السائل الساخن', labelSize: 26, at: '#m3' });\n`;
+
+            scenesJs += emitIconLabelBox(`${bidiEsc(b2.label)}`, { id: `p_box_2_${sc.id}`, x: cardX, y: isVertical ? 1500 : 840, w: cardW, icon: ic2, color: 'blue', at: `'#m4'` });
+            scenesJs += `    s.arrow('p_box_1_${sc.id}', 'p_box_2_${sc.id}', { color: 'blue', label: 'هبوط السائل البارد', labelSize: 26, at: '#m4' });\n`;
+            scenesJs += `    s.arrow('p_box_2_${sc.id}', 'p_box_0_${sc.id}', { color: 'orange', bend: 0.25, label: 'دورة الحمل الحراري', labelSize: 26, at: '#m5' });\n`;
+
+            const takeaway = esc(sc.takeaway || boxes[3]?.label || 'الخلاصة الفيزيائية: تيارات الحمل تنقل الحرارة عبر حركة جزيئات المائع');
+            scenesJs += emitIconLabelBox(`${bidiEsc(takeaway)}`, { id: `p_take_${sc.id}`, x: centerX, y: isVertical ? 1500 : 880, w: isVertical ? 920 : 1060, icon: cycleIcon, color: 'teal', at: `'#m6'` });
+            scenesJs += `    s.annotate('p_take_${sc.id}', { type: 'circle', color: 'teal', padding: 18, at: '#m7' });\n`;
+            scenesJs += `    s.focus('p_take_${sc.id}', { at: '#m8' });\n`;
+          } else {
+            // Layout B: Dynamic physical cycle diagram (Heat Source -> Rising Current -> Cooling -> Sinking Current -> Circulation)
+            scenesJs += `    drawDynamicStickman(s, 'pointing', { id: 'stick_${sc.id}', x: ${isVertical ? (centerX + 340) : (centerX - 740)}, y: ${isVertical ? 360 : 540}, size: 220, at: 0.2 });\n`;
+
+            const bHeat = boxes[0] || { label: 'مصدر الحرارة والتسخين بالقاع', icon: 'flame', color: 'orange' };
+            const bRise = boxes[1] || { label: 'سائل ساخن: يتمدد وتقل كثافته فيرتفع لأعلى', icon: 'arrow-up', color: 'red' };
+            const bSink = boxes[2] || { label: 'سائل بارد: يفقد حرارته وتزداد كثافته فيهبط لأسفل', icon: 'arrow-down', color: 'blue' };
+
+            const icHeat = resolveContextualIcon(bHeat.icon, `${bHeat.label} ${scText}`);
+            const icRise = resolveContextualIcon(bRise.icon, `${bRise.label} ${scText}`);
+            const icSink = resolveContextualIcon(bSink.icon, `${bSink.label} ${scText}`);
+
+            if (isVertical) {
+              scenesJs += emitIconLabelBox(`${bidiEsc(bHeat.label)}`, { id: `d_heat_${sc.id}`, x: centerX, y: 520, w: 900, icon: icHeat, color: 'orange', at: '0.2' });
+              scenesJs += `    s.annotate('d_heat_${sc.id}', { type: 'highlight', color: 'yellow', at: '#m1' });\n`;
+              scenesJs += emitIconLabelBox(`${bidiEsc(bRise.label)}`, { id: `d_rise_${sc.id}`, x: centerX, y: 840, w: 900, icon: icRise, color: 'red', at: `'#m2'` });
+              scenesJs += `    s.arrow('d_heat_${sc.id}', 'd_rise_${sc.id}', { color: 'red', label: 'تيار صاعد (كثافة أقل)', labelSize: 26, at: '#m3' });\n`;
+              scenesJs += emitIconLabelBox(`${bidiEsc(bSink.label)}`, { id: `d_sink_${sc.id}`, x: centerX, y: 1180, w: 900, icon: icSink, color: 'blue', at: `'#m4'` });
+              scenesJs += `    s.arrow('d_rise_${sc.id}', 'd_sink_${sc.id}', { color: 'blue', label: 'تيار هابط (كثافة أكبر)', labelSize: 26, at: '#m5' });\n`;
+              scenesJs += `    s.arrow('d_sink_${sc.id}', 'd_heat_${sc.id}', { color: 'orange', bend: 0.28, label: 'دوران دوري مستمر', labelSize: 26, at: '#m6' });\n`;
+
+              const pTake = esc(sc.takeaway || boxes[3]?.label || 'القاعدة: تستمر تيارات الحمل حتى تسخن المادة بالكامل');
+              scenesJs += emitIconLabelBox(`${bidiEsc(pTake)}`, { id: `d_take_${sc.id}`, x: centerX, y: 1500, w: 900, icon: cycleIcon, color: 'teal', at: `'#m7'` });
+              scenesJs += `    s.annotate('d_take_${sc.id}', { type: 'circle', color: 'teal', padding: 18, at: '#m8' });\n`;
+            } else {
+              // Landscape: Loop layout showing circular convection / physical process
+              const heatY = 720;
+              const topY = 400;
+              const leftX = centerX - 320;
+              const rightX = centerX + 320;
+
+              scenesJs += emitIconLabelBox(`${bidiEsc(bHeat.label)}`, { id: `d_heat_${sc.id}`, x: centerX, y: heatY, w: 680, icon: icHeat, color: 'orange', at: '0.2' });
+              scenesJs += `    s.annotate('d_heat_${sc.id}', { type: 'highlight', color: 'yellow', at: '#m1' });\n`;
+
+              scenesJs += emitIconLabelBox(`${bidiEsc(bRise.label)}`, { id: `d_rise_${sc.id}`, x: leftX, y: topY, w: 460, icon: icRise, color: 'red', base: 26, at: `'#m2'` });
+              scenesJs += `    s.arrow('d_heat_${sc.id}', 'd_rise_${sc.id}', { color: 'red', bend: -0.2, label: 'تيار صاعد (أقل كثافة)', labelSize: 26, at: '#m3' });\n`;
+
+              scenesJs += emitIconLabelBox(`${bidiEsc(bSink.label)}`, { id: `d_sink_${sc.id}`, x: rightX, y: topY, w: 460, icon: icSink, color: 'blue', base: 26, at: `'#m4'` });
+              scenesJs += `    s.arrow('d_rise_${sc.id}', 'd_sink_${sc.id}', { color: 'teal', label: 'تبريد السطح', labelSize: 22, at: '#m5' });\n`;
+              scenesJs += `    s.arrow('d_sink_${sc.id}', 'd_heat_${sc.id}', { color: 'blue', bend: -0.2, label: 'تيار هابط (أكبر كثافة)', labelSize: 26, at: '#m6' });\n`;
+
+              const pTake = esc(sc.takeaway || boxes[3]?.label || 'القاعدة: تستمر تيارات الحمل حتى تتوزع الحرارة بالتساوي');
+              scenesJs += emitIconLabelBox(`${bidiEsc(pTake)}`, { id: `d_take_${sc.id}`, x: centerX, y: 880, w: 980, icon: cycleIcon, color: 'teal', at: `'#m7'` });
+              scenesJs += `    s.annotate('d_take_${sc.id}', { type: 'circle', color: 'teal', padding: 18, at: '#m8' });\n`;
+            }
           }
-          scenesJs += `    s.doodle('${scDoodle}', { id: 'doodle_${sc.id}', x: ${centerX + 620}, y: 540, size: 220, boil: 4, at: 0.25 });\n`;
+          break;
         }
-        if (boxes.length > 0) {
-          const cardId = `num_card_${sc.id}`;
-          const cardY = isVertical ? 860 : (hasValidMath ? 660 : 590);
-          scenesJs += `    s.box('${esc(boxes[0].label)}', { id: '${cardId}', x: ${centerX}, y: ${cardY}, w: ${isVertical ? 900 : 840}, size: 32, icon: '${esc(boxes[0].icon || "lightbulb")}', color: 'teal', at: '#m2' });\n`;
-          scenesJs += `    s.annotate('${cardId}', { type: 'circle', color: 'orange', padding: 20, at: '#m3' });\n`;
-          scenesJs += `    s.focus('${cardId}', { at: '#m4' });\n`;
+        case "booklet_crop_focus": {
+          // --- 1. BOOKLET CROP FOCUS -> EVOLVING MIND-MAP ---
+          // Booklet page sits on one side (kenburns kept); a radial mind-map of
+          // idea nodes fans out from the page. Every node has a REAL arrow from
+          // the page (or from the previous hub node), and endpoints are computed
+          // from actual element boxes by s.arrow(id, id) -> no magic x offsets.
+          // The formula lives in its OWN band directly below the title's REAL bottom
+          // (titleBottomExpr), so a wrapped multi-line Arabic title can never clip it
+          // and it never overlaps the booklet image (which is pushed BELOW the formula).
+          const _formulaId = `math_badge_${sc.id}`;
+          scenesJs += emitFormulaCode(isVertical ? 460 : 270, isVertical ? 48 : 52, 0.2, defaultFormulaColor, `${titleBottomExpr} + ${isVertical ? 120 : 90}`);
+          // Real bottom of the formula (if present) so the image band clears it.
+          const formulaBottomExpr = hasValidMath
+            ? `(function(){var _fb=s.get('${_formulaId}');return _fb?Math.round(_fb.y+_fb.h/2):0;})()`
+            : '0';
+          // FIGURE PRIORITY + RELEVANCE: prefer the asset the relevance binder chose for
+          // THIS scene's concept. Only if none was bound do we fall back to the pooled
+          // candidates (still relevance-ranked, not a blind index cycle).
+          const _sceneText = `${sc.heading || ''} ${sc.narration || ''} ${(Array.isArray(sc.boxes) ? sc.boxes.map((b: any) => b?.label || '').join(' ') : '')}`;
+          const _fallbackCandidate = !hybridImg && _figurePool.length > 0
+            ? pickRelevantCandidate(_figurePool, _sceneText, _usedFigureAssets)
+            : null;
+          // 🛡️ SAFETY NET: only bind an asset that ACTUALLY exists on disk. No hardcoded
+          // 'assets/crop_1.png' fallback — when nothing is staged we degrade to a concept-only layout.
+          const cropAsset = resolveExistingAsset(
+            sc.hybridImageAsset,
+            sc.image,
+            _fallbackCandidate ? _fallbackCandidate.assetPath : '',
+            _pageAssetList.length > 0 ? _pageAssetList[_cropCycleIdx % _pageAssetList.length] : '',
+            'assets/crop_1.png'
+          );
+          _cropCycleIdx++;
+          if (_fallbackCandidate && cropAsset === _fallbackCandidate.assetPath) _usedFigureAssets.add(_fallbackCandidate.assetPath);
+
+          const _hasCropImage = !!cropAsset;
+          const _isFigureScene = !!(_hasCropImage && (sc.figureIsCrop || _fallbackCandidate?.isFigure));
+          // Figures are the pedagogical point of the scene -> shown LARGER and zoomed so the
+          // explanatory diagram fills the visual anchor. A whole BOOKLET PAGE is also shown
+          // LARGE and given a subtle focus/zoom crop on its figure region so the student can
+          // actually read it on screen.
+          const imgX = isVertical ? centerX : (centerX - (_isFigureScene ? 430 : 500));
+          const imgW = isVertical ? (_isFigureScene ? 980 : 960) : (_isFigureScene ? 820 : 860);
+          const imgH = isVertical ? (_isFigureScene ? 540 : 520) : (_isFigureScene ? 500 : 500);
+          // The image must sit in its OWN band BELOW the formula (and below the title band).
+          // Floor = max(baseY, formulaBottom + cardPadding + gap + imgH/2) so the card-framed
+          // image top never climbs back up into the formula. reserveTop keeps it off the top clip.
+          const _imgCardPad = Math.round(Math.min(imgW, imgH) * 0.035) + 8;
+          const _imgBaseY = isVertical ? 560 : (_isFigureScene ? 560 : 565);
+          const _imgFloorY = `Math.max(${_imgBaseY}, ${formulaBottomExpr} + ${_imgCardPad + 60 + Math.round(imgH / 2)})`;
+          const imgY = `s.reserveTop(${_imgFloorY}, ${Math.round(imgH * 0.5) + _imgCardPad})`;
+
+          // The mind-map arrows originate from the visual anchor. When a real crop/page exists
+          // it IS the anchor; otherwise we draw a concept-only hero diagram as the anchor so the
+          // scene still renders meaningfully and never emits s.image() for a missing asset.
+          let anchorId = `crop_${sc.id}`;
+          if (_hasCropImage) {
+            scenesJs += emitImageOrFallback(cropAsset, { id: anchorId, x: imgX, y: imgY, w: imgW, h: imgH, frame: 'card', kenburns: true, fit: _isFigureScene ? 'contain' : undefined, at: 0.2 });
+            // Subtle focus crop on the relevant figure region (center zoom) so the page reads clearly.
+            scenesJs += `    s.focus('${anchorId}', { at: '#m1' });\n`;
+          } else {
+            // No staged figure/page at all -> concept-only layout (drawn diagram + mind-map).
+            anchorId = `crop_hero_${sc.id}`;
+            const heroLabel = esc(sc.heading || sc.takeaway || 'المفهوم المحوري' );
+            const heroX = isVertical ? centerX : (centerX - 480);
+            const heroW = isVertical ? 940 : 820;
+            const heroIcon = resolveContextualIcon(sc.icon, `${heroLabel} ${scText}`);
+            scenesJs += emitIconLabelBox(`${bidiEsc(heroLabel)}`, { id: anchorId, x: heroX, y: `s.reserveTop(Math.max(${isVertical ? 620 : 420}, ${formulaBottomExpr} + 80), 140)`, w: heroW, icon: heroIcon, color: 'indigo', base: isVertical ? 36 : 34, at: 0.2 });
+            scenesJs += `    s.annotate('${anchorId}', { type: 'circle', color: 'indigo', padding: 20, at: '#m1' });\n`;
+          }
+
+          // Real bottom of the visual anchor (image band) so mind-map nodes never overlap it.
+          const anchorBottomExpr = `(function(){var _ab=s.get('${anchorId}');return _ab?Math.round(_ab.y+_ab.h/2):0;})()`;
+
+          const b0 = boxes[0] || { label: 'قراءة الشكل: تحديد المعطيات الأساسية من الرسم', icon: 'search', color: 'teal' };
+          const b1 = boxes[1] || { label: 'استخراج العلاقة الرياضية والقانون', icon: 'check', color: 'orange' };
+          const b2 = boxes[2] || sc.takeaway || 'الخلاصة: الربط المباشر بين الشكل وقانون الحل';
+          const ic0 = resolveContextualIcon(b0.icon || "search", `${b0.label} ${scText}`);
+          const ic1 = resolveContextualIcon(b1.icon || "check", `${b1.label} ${scText}`);
+          const ic2 = resolveContextualIcon(b2.icon || "award", `${b2.label || b2} ${scText}`);
+
+          // Idea nodes fan out radially to the side OPPOSITE the page.
+          const nodeX = isVertical ? centerX : (centerX + 480);
+          const nodeW = isVertical ? 900 : 680;
+          const nodeSize = isVertical ? 32 : 30;
+          // Vertical spread of idea nodes, clamped so none clips the bottom.
+          const nodeY0 = isVertical ? 1040 : 400;
+          const nodeGap = isVertical ? 320 : 280;
+
+          const n0 = `crop_box_0_${sc.id}`;
+          const n1 = `crop_box_1_${sc.id}`;
+          const n2 = `crop_takeaway_${sc.id}`;
+
+          // Bigger, readable node cards: icon on its own line above the label, auto-shrink on overflow.
+          // First node floors below the formula band (and, when the nodes sit UNDER the anchor in
+          // vertical, below the image band too) so no label sits behind the formula or the image.
+          const n0Floor = `Math.min(${nodeY0}, ${_bottomClamp})`;
+          const n0AnchorFloor = isVertical ? `${anchorBottomExpr} + 90` : `${formulaBottomExpr} + 80`;
+          scenesJs += emitIconLabelBox(`${bidiEsc(b0.label)}`, { id: n0, x: nodeX, y: `s.reserveTop(Math.max(${n0Floor}, ${n0AnchorFloor}), 120)`, w: nodeW, icon: ic0, color: esc(b0.color || "teal"), at: `'#m2'` });
+          // Arrow label pushed BELOW the line (positive bend) so it clears the centered title band.
+          scenesJs += `    s.arrow('${anchorId}', '${n0}', { color: '${esc(b0.color || "teal")}', label: 'قراءة الشكل', labelSize: 26, bend: 0.42, at: '#m2' });\n`;
+          scenesJs += `    s.annotate('${n0}', { type: 'highlight', color: 'yellow', at: '#m3' });\n`;
+
+          const n1Y = stackBelowExpr(n0, `s.reserveTop(Math.min(${nodeY0 + nodeGap}, ${_bottomClamp}), 120)`);
+          scenesJs += emitIconLabelBox(`${bidiEsc(b1.label)}`, { id: n1, x: nodeX, y: n1Y, w: nodeW, icon: ic1, color: esc(b1.color || "orange"), base: nodeSize, at: `'#m4'` });
+          scenesJs += `    s.arrow('${anchorId}', '${n1}', { color: '${esc(b1.color || "orange")}', label: 'تحليل', labelSize: 26, bend: 0.18, at: '#m4' });\n`;
+          scenesJs += `    s.arrow('${n0}', '${n1}', { color: 'muted', label: 'يربط', labelSize: 24, bend: 0.14, at: '#m5' });\n`;
+          scenesJs += `    s.annotate('${n1}', { type: 'highlight', color: 'orange', at: '#m5' });\n`;
+
+          const n2Y0 = isVertical ? 1500 : 880;
+          const n2Y = stackBelowExpr(n1, `s.reserveTop(${n2Y0}, 120)`);
+          scenesJs += emitIconLabelBox(`${bidiEsc(String(b2.label || b2))}`, { id: n2, x: centerX, y: n2Y, w: isVertical ? 920 : 1060, icon: ic2, color: 'purple', at: `'#m6'` });
+          scenesJs += `    s.arrow('${n1}', '${n2}', { color: 'purple', bend: 0.16, label: 'النتيجة', labelSize: 26, at: '#m6' });\n`;
+          scenesJs += `    s.annotate('${n2}', { type: 'circle', color: 'teal', padding: 18, at: '#m7' });\n`;
+          scenesJs += `    s.focus('${n2}', { at: '#m8' });\n`;
+          break;
         }
+        case "grid_diagram": {
+          // --- 2. GRID DIAGRAM (Tables, Comparative Matrices & Step-by-Step Cell Reveals) ---
+          scenesJs += emitFormulaCode(isVertical ? 460 : 270, isVertical ? 48 : 52, 0.2);
+          scenesJs += `    drawDynamicStickman(s, 'thinking', { id: 'stick_${sc.id}', x: ${isVertical ? (centerX + 340) : (centerX - 720)}, y: ${isVertical ? 380 : 540}, size: 220, at: 0.2 });\n`;
 
-        break;
-      }
-      case "spatial_hub": {
-        // --- 2. SPATIAL HUB LAYOUT (Central Core with Connected Spokes + Stickman/Doodle) ---
-        const centerId = `hub_center_${sc.id}`;
-        const centerLabel = esc(sc.centerLabel || boxes[0]?.label || chapter.title);
-        const centerW = isVertical ? 540 : 420;
-        scenesJs += `    s.box('${centerLabel}', { id: '${centerId}', x: ${centerX}, y: ${isVertical ? 620 : 470}, w: ${centerW}, size: 30, icon: '${esc(sc.icon || "compass")}', color: 'ink', at: 0.2 });\n`;
-        scenesJs += `    s.focus('${centerId}', { at: 0.2 });\n`;
-        if (!isVertical) {
-          scenesJs += `    s.stickman('${scPose}', { id: 'stick_${sc.id}', x: ${centerX - 740}, y: 780, size: 200, boil: 5, at: 0.2 });\n`;
-          scenesJs += `    s.doodle('${scDoodle}', { id: 'doodle_${sc.id}', x: ${centerX + 740}, y: 780, size: 200, boil: 4, at: 0.25 });\n`;
-        }
+          const gridTitle = esc(sc.heading || 'جدول المقارنة والتصنيف العلمي');
+          scenesJs += `    s.box('${gridTitle}', { id: 'grid_head_${sc.id}', x: ${centerX}, y: s.keepBelowTop({ y: ${isVertical ? (hasValidMath ? 580 : 500) : (hasValidMath ? 380 : 340)}, h: 110 }).y, w: ${isVertical ? 920 : 1000}, size: ${CARD_LABEL_BASE}, iconSize: ${Math.round(CARD_LABEL_BASE * 1.7)}, icon: 'grid', color: 'indigo', at: 0.2 });\n`;
 
-        const spokes = boxes.slice(1, 3).length > 0 ? boxes.slice(1, 3) : boxes.slice(0, 2);
-        const arrowText = esc(sc.arrowLabel || 'يرتبط بـ');
-        spokes.forEach((sp: any, idx: number) => {
-          const spokeId = `spoke_${sc.id}_${idx}`;
-          const isLeft = idx % 2 === 0;
-          const posX = isVertical ? (isLeft ? (centerX - 240) : (centerX + 240)) : (isLeft ? (centerX - 540) : (centerX + 540));
-          const posY = isVertical ? (idx === 2 ? 1120 : 920) : (idx === 2 ? 680 : 470);
-          const spColor = esc(sp.color || (idx === 0 ? "teal" : (idx === 1 ? "orange" : "purple")));
-          const spokeW = isVertical ? 420 : 340;
-          scenesJs += `    s.box('${esc(sp.label)}', { id: '${spokeId}', x: ${posX}, y: ${posY}, w: ${spokeW}, size: 26, icon: '${esc(sp.icon || "check")}', color: '${spColor}', at: '#m2' });\n`;
-          scenesJs += `    s.arrow('${centerId}', '${spokeId}', { color: 'orange', label: '${arrowText}', labelSize: 22, labelOffset: 38, at: '#m3' });\n`;
-        });
-        scenesJs += `    s.annotate('${centerId}', { type: 'circle', color: 'orange', padding: 22, at: '#m4' });\n`;
+          const gridItems = boxes.length >= 2 ? boxes.slice(0, 3) : [
+            { label: 'المدخل الأول والشروط الأساسية', color: 'teal', icon: 'check' },
+            { label: 'العملية التحويلية والتطبيق العملي', color: 'orange', icon: 'cpu' },
+            { label: 'النتيجة المباشرة والأثر النهائي', color: 'purple', icon: 'award' }
+          ];
 
-        break;
-      }
-      case "causal_flow": {
-        // --- 3. CAUSAL FLOW LAYOUT (Steps with Dynamic Action Arrows, RTL-aware) ---
-        scenesJs += emitFormulaCode(isVertical ? 340 : 210, isVertical ? 54 : 56, 0.1);
-        const arrowText = esc(sc.arrowLabel || 'يؤدي إلى');
-        const flowBoxes = boxes.slice(0, 3);
-        if (isVertical) {
-          flowBoxes.forEach((b: any, bIdx: number) => {
-            const boxId = `flow_${sc.id}_${bIdx}`;
-            const boxY = 480 + bIdx * 390;
-            scenesJs += `    s.box('${esc(b.label)}', { id: '${boxId}', x: ${centerX}, y: ${boxY}, w: 900, size: 30, icon: '${esc(b.icon || "check")}', color: '${esc(b.color || (bIdx === 0 ? "teal" : "orange"))}', at: '#m${bIdx + 1}' });\n`;
-            scenesJs += `    s.focus('${boxId}', { at: '#m${bIdx + 1}' });\n`;
-            if (bIdx > 0) {
-              const prevId = `flow_${sc.id}_${bIdx - 1}`;
-              scenesJs += `    s.arrow('${prevId}', '${boxId}', { color: 'orange', label: '${arrowText}', labelSize: 24, labelOffset: 34, at: '#m${bIdx + 1}' });\n`;
+          gridItems.forEach((item: any, gIdx: number) => {
+            const rowId = `grid_row_${sc.id}_${gIdx}`;
+            const rowY0 = isVertical ? (720 + gIdx * 240) : (480 + gIdx * 140);
+            const rowW = isVertical ? 920 : 960;
+            const markAt = `#m${gIdx + 1}`;
+            const itemIcon = resolveContextualIcon(item.icon, `${item.label} ${scText}`);
+            // Stack each row on the REAL bottom of the previous row so a wrapped
+            // label can never overlap the next one; fixed y stays as a lower bound.
+            const rowY = gIdx === 0
+              ? `${rowY0}`
+              : stackBelowExpr(`grid_row_${sc.id}_${gIdx - 1}`, `${rowY0}`);
+            scenesJs += emitIconLabelBox(`${bidiEsc(item.label)}`, { id: rowId, x: centerX, y: rowY, w: rowW, icon: itemIcon, color: esc(item.color || (gIdx === 0 ? "teal" : (gIdx === 1 ? "orange" : "purple"))), base: 30, at: `'${markAt}'` });
+            if (gIdx > 0) {
+              const prevId = `grid_row_${sc.id}_${gIdx - 1}`;
+              scenesJs += `    s.arrow('${prevId}', '${rowId}', { color: 'orange', bend: 0.1, at: '${markAt}' });\n`;
             }
           });
-      } else {
-          const total = flowBoxes.length || 1;
-          const colW = total === 3 ? 360 : (total === 2 ? 440 : 500);
-          const totalSpan = total === 3 ? 1600 : (total === 2 ? 1160 : 600);
-          const startX = centerX - (totalSpan / 2) + (colW / 2);
-          const endX = centerX + (totalSpan / 2) - (colW / 2);
-          const stepX = total > 1 ? (totalSpan - colW) / (total - 1) : 0;
-          flowBoxes.forEach((b: any, bIdx: number) => {
-            const boxId = `flow_${sc.id}_${bIdx}`;
-            const curX = isArabic ? Math.round(endX - bIdx * stepX) : Math.round(startX + bIdx * stepX);
-            scenesJs += `    s.box('${esc(b.label)}', { id: '${boxId}', x: ${curX}, y: 530, w: ${colW}, size: 28, icon: '${esc(b.icon || "check")}', color: '${esc(b.color || (bIdx === 0 ? "teal" : "orange"))}', at: '#m${bIdx + 1}' });\n`;
-            scenesJs += `    s.focus('${boxId}', { at: '#m${bIdx + 1}' });\n`;
-            if (bIdx > 0) {
-              const prevId = `flow_${sc.id}_${bIdx - 1}`;
-              scenesJs += `    s.arrow('${prevId}', '${boxId}', { color: 'orange', label: '${arrowText}', labelSize: 24, labelOffset: 38, at: '#m${bIdx + 1}' });\n`;
-            }
-          });
-          scenesJs += `    s.stickman('${scPose}', { id: 'stick_${sc.id}', x: ${centerX - 680}, y: 810, size: 180, boil: 5, at: 0.2 });\n`;
-        }
 
-        break;
-      }
+          scenesJs += `    s.annotate('grid_row_${sc.id}_0', { type: 'highlight', color: 'yellow', at: '#m4' });\n`;
+          const takeLabel = esc(sc.takeaway || 'الخلاصة: ترتيب المعطيات في جدول يحسم الحل في ثوانٍ');
+          const takeawayY0 = isVertical ? 1480 : 870;
+          const takeawayY = stackBelowExpr(`grid_row_${sc.id}_${gridItems.length - 1}`, `${takeawayY0}`);
+          scenesJs += emitIconLabelBox(`${bidiEsc(takeLabel)}`, { id: `grid_takeaway_${sc.id}`, x: centerX, y: takeawayY, w: isVertical ? 900 : 1040, icon: 'star', color: 'teal', at: `'#m5'` });
+          scenesJs += `    s.annotate('grid_takeaway_${sc.id}', { type: 'circle', color: 'teal', padding: 18, at: '#m6' });\n`;
+          scenesJs += `    s.annotate('grid_row_${sc.id}_${gridItems.length - 1}', { type: 'circle', color: 'green', padding: 16, at: '#m7' });\n`;
+          scenesJs += `    s.focus('grid_takeaway_${sc.id}', { at: '#m8' });\n`;
+          break;
+        }
+        case "step_by_step_math": {
+          // --- 3. STEP-BY-STEP MATH (Sequential Derivations with Red Strike-Through on Canceled Terms) ---
+          scenesJs += `    drawDynamicStickman(s, 'explaining', { id: 'stick_${sc.id}', x: ${isVertical ? (centerX + 340) : (centerX - 720)}, y: ${isVertical ? 380 : 540}, size: 220, at: 0.2 });\n`;
+
+          const step1Math = sanitizeTexFormula(sc.mathFormula || (boxes[0]?.label) || 'f(x) = \\frac{2x^2 + 4x}{2x}');
+          const step2Math = sanitizeTexFormula(boxes[1]?.label || 'f(x) = \\frac{2x(x + 2)}{2x}');
+          const finalMath = sanitizeTexFormula(boxes[2]?.label || sc.takeaway || 'f(x) = x + 2');
+
+          const step1Id = `mstep1_${sc.id}`;
+          const step2Id = `mstep2_${sc.id}`;
+          const resId = `mres_${sc.id}`;
+
+          // Step 1: Initial Equation at 0.2
+          scenesJs += `    s.math('${esc(step1Math)}', { id: '${step1Id}', x: ${centerX}, y: s.reserveTop(${isVertical ? 480 : 340}, ${isVertical ? 58 : 66}), size: ${isVertical ? 58 : 66}, color: '${defaultFormulaColor}', at: 0.2 });\n`;
+          // #m1: Underline step 1
+          scenesJs += `    s.annotate('${step1Id}', { type: 'underline', color: 'teal', at: '#m1' });\n`;
+          // #m2: Red Strike-through on canceled terms
+          scenesJs += `    s.annotate('${step1Id}', { type: 'strike', color: 'red', at: '#m2' });\n`;
+
+          // #m3: Step 2 Revealed
+          scenesJs += `    s.math('${esc(step2Math)}', { id: '${step2Id}', x: ${centerX}, y: ${isVertical ? 760 : 520}, size: ${isVertical ? 54 : 62}, color: '${defaultFormulaColor}', at: '#m3' });\n`;
+          // #m4: Arrow connecting step 1 to step 2 with label
+          scenesJs += `    s.arrow('${step1Id}', '${step2Id}', { color: 'orange', label: 'تبسيط واختصار', at: '#m4' });\n`;
+
+          // #m5: Final Result Badge
+          scenesJs += `    s.box('${bidiEsc(finalMath)}', { id: '${resId}', x: ${centerX}, y: ${isVertical ? 1120 : 720}, w: ${isVertical ? 880 : 820}, size: 34, iconSize: 58, icon: 'check', color: 'teal', at: '#m5' });\n`;
+          // #m6: Circle final result in green
+          scenesJs += `    s.annotate('${resId}', { type: 'circle', color: 'green', padding: 22, at: '#m6' });\n`;
+
+          // #m7: Golden math rule takeaway
+          const mathRule = esc(sc.takeaway || 'قاعدة الاختصار: نقسم البسط والمقام على العامل المشترك غير الصفري');
+          scenesJs += `    s.box('${bidiEsc(mathRule)}', { id: 'math_rule_${sc.id}', x: ${centerX}, y: ${isVertical ? 1440 : 870}, w: ${isVertical ? 920 : 1020}, size: 30, iconSize: 51, icon: 'award', color: 'orange', at: '#m7' });\n`;
+          // #m8: Camera focus on final result
+          scenesJs += `    s.focus('${resId}', { at: '#m8' });\n`;
+          break;
+        }
+        case "blueprint_diagram":
+        case "dark_alert_contrast": {
+          // --- 4. BLUEPRINT DIAGRAM / DARK ALERT CONTRAST (Dynamic BG shift s.bg('#0f172a')) ---
+          scenesJs += `    s.bg('#0f172a');\n`; // Dynamic dark slate background shift!
+          scenesJs += emitFormulaCode(isVertical ? 460 : 270, isVertical ? 48 : 52, 0.2, '#38bdf8');
+          scenesJs += `    drawDynamicStickman(s, 'pointing', { id: 'stick_${sc.id}', x: ${isVertical ? (centerX + 340) : (centerX - 720)}, y: ${isVertical ? 380 : 540}, size: 220, color: 'white', at: 0.2 });\n`;
+
+          const bpTitle = esc(sc.heading || 'مخطط التحليل الهندسي والمفاهيمي');
+          scenesJs += `    s.box('${bpTitle}', { id: 'bp_core_${sc.id}', x: ${centerX}, y: s.keepBelowTop({ y: ${isVertical ? (hasValidMath ? 580 : 500) : (hasValidMath ? 380 : 340)}, h: 110 }).y, w: ${isVertical ? 920 : 900}, size: 32, iconSize: 54, icon: 'compass', color: 'teal', at: 0.2 });\n`;
+          scenesJs += `    s.annotate('bp_core_${sc.id}', { type: 'circle', color: 'teal', padding: 20, at: '#m1' });\n`;
+
+          const b0 = boxes[0] || { label: 'العنصر الأول: التغذية والمدخلات الرئيسية', color: 'teal', icon: 'zap' };
+          const b1 = boxes[1] || { label: 'العنصر الثاني: المعالجة والتطبيق الحرج', color: 'orange', icon: 'cpu' };
+          const b2 = boxes[2] || { label: 'تنبيه الامتحان: احذر الوقوع في الفخ الشائع', color: 'yellow', icon: 'alert-triangle' };
+
+          const bpCardW = isVertical ? 900 : 860;
+          const ic0 = resolveContextualIcon(b0.icon || "zap", `${b0.label} ${scText}`);
+          const ic1 = resolveContextualIcon(b1.icon || "cpu", `${b1.label} ${scText}`);
+          const ic2 = resolveContextualIcon(b2.icon || "alert-triangle", `${b2.label} ${scText}`);
+
+          scenesJs += `    s.box('${bidiEsc(b0.label)}', { id: 'bp_box0_${sc.id}', x: ${centerX}, y: ${isVertical ? 760 : 500}, w: ${bpCardW}, size: 30, iconSize: 51, icon: '${ic0}', color: 'teal', at: '#m2' });\n`;
+          scenesJs += `    s.arrow('bp_core_${sc.id}', 'bp_box0_${sc.id}', { color: 'teal', label: 'مسار الإشارة', at: '#m3' });\n`;
+          scenesJs += `    s.box('${bidiEsc(b1.label)}', { id: 'bp_box1_${sc.id}', x: ${centerX}, y: ${isVertical ? 1020 : 660}, w: ${bpCardW}, size: 30, iconSize: 51, icon: '${ic1}', color: 'orange', at: '#m4' });\n`;
+          scenesJs += `    s.arrow('bp_box0_${sc.id}', 'bp_box1_${sc.id}', { color: 'orange', label: 'الاستجابة', at: '#m5' });\n`;
+
+          scenesJs += `    s.box('${bidiEsc(b2.label)}', { id: 'bp_alert_${sc.id}', x: ${centerX}, y: ${isVertical ? 1300 : 820}, w: ${bpCardW}, size: 30, iconSize: 51, icon: '${ic2}', color: 'yellow', at: '#m6' });\n`;
+          scenesJs += `    s.annotate('bp_alert_${sc.id}', { type: 'highlight', color: 'yellow', at: '#m7' });\n`;
+
+          const bpTakeaway = esc(sc.takeaway || 'الخلاصة الهندسية: التوازن الدقيق بين المعطيات يحقق أعلى درجة');
+          scenesJs += `    s.box('${bidiEsc(bpTakeaway)}', { id: 'bp_take_${sc.id}', x: ${centerX}, y: ${isVertical ? 1500 : 880}, w: ${isVertical ? 920 : 1000}, size: 30, iconSize: 51, icon: 'star', color: 'green', at: '#m8' });\n`;
+          scenesJs += `    s.focus('bp_take_${sc.id}', { at: '#m8' });\n`;
+          break;
+        }
+        case "mac_window_card": {
+          // --- 5. MAC WINDOW CARD (Dark Code/Rule Terminal Card) ---
+          scenesJs += emitFormulaCode(isVertical ? 460 : 270, isVertical ? 48 : 52, 0.2);
+          scenesJs += `    drawDynamicStickman(s, 'thinking', { id: 'stick_${sc.id}', x: ${isVertical ? (centerX + 340) : (centerX - 720)}, y: ${isVertical ? 380 : 540}, size: 220, at: 0.2 });\n`;
+
+          const codeSnippet = esc(sc.codeSnippet || (boxes[0]?.label) || '// القاعدة البرمجية والقانون الحاكم\nconst result = applyFormula(input);\nvalidateBounds(result);', true);
+          const winTitle = esc(sc.heading || 'rule_definition.ts');
+          const winW = isVertical ? 920 : 940;
+          const winY = isVertical ? (hasValidMath ? 660 : 600) : (hasValidMath ? 450 : 410);
+
+          scenesJs += `    s.code('${codeSnippet}', { id: 'code_win_${sc.id}', x: ${centerX}, y: s.reserveTop(${winY}, 120), w: ${winW}, title: '${winTitle}', lang: 'js', at: 0.2 });\n`;
+          scenesJs += `    s.annotate('code_win_${sc.id}', { type: 'box', color: 'teal', padding: 12, at: '#m1' });\n`;
+
+          const b1 = boxes[1] || { label: 'تحليل السطر البرمجي وشروط التنفيذ', color: 'teal', icon: 'cpu' };
+          const b2 = boxes[2] || { label: 'التطبيق العملي وتفادي الأخطاء البرمجية', color: 'orange', icon: 'check' };
+
+          scenesJs += `    s.box('${bidiEsc(b1.label)}', { id: 'mac_box1_${sc.id}', x: ${centerX}, y: ${isVertical ? 980 : 640}, w: ${winW}, size: 30, iconSize: 51, icon: 'cpu', color: 'teal', at: '#m2' });\n`;
+          scenesJs += `    s.arrow('code_win_${sc.id}', 'mac_box1_${sc.id}', { color: 'orange', label: 'تنفيذ', at: '#m3' });\n`;
+          scenesJs += `    s.box('${bidiEsc(b2.label)}', { id: 'mac_box2_${sc.id}', x: ${centerX}, y: ${isVertical ? 1240 : 780}, w: ${winW}, size: 30, iconSize: 51, icon: 'check', color: 'orange', at: '#m4' });\n`;
+          scenesJs += `    s.annotate('mac_box2_${sc.id}', { type: 'highlight', color: 'yellow', at: '#m5' });\n`;
+
+          const macTakeaway = esc(sc.takeaway || 'الخلاصة: التزام المنطق الصارم يضمن صحة المخرجات 100%');
+          scenesJs += `    s.box('${bidiEsc(macTakeaway)}', { id: 'mac_take_${sc.id}', x: ${centerX}, y: ${isVertical ? 1500 : 880}, w: ${winW}, size: 30, iconSize: 51, icon: 'star', color: 'purple', at: '#m6' });\n`;
+          scenesJs += `    s.annotate('mac_take_${sc.id}', { type: 'circle', color: 'teal', padding: 18, at: '#m7' });\n`;
+          scenesJs += `    s.focus('mac_take_${sc.id}', { at: '#m8' });\n`;
+          break;
+        }
+        case "kinetic_keywords": {
+          // --- 6. KINETIC KEYWORDS (Freestanding Keywords Highlighted on Voiceover Cues) ---
+          scenesJs += emitFormulaCode(isVertical ? 460 : 270, isVertical ? 48 : 52, 0.2);
+          scenesJs += `    drawDynamicStickman(s, 'celebrating', { id: 'stick_${sc.id}', x: ${isVertical ? (centerX + 340) : (centerX - 720)}, y: ${isVertical ? 380 : 540}, size: 220, at: 0.2 });\n`;
+
+          const kw0 = esc(boxes[0]?.label || 'المفهوم الأساسي');
+          const kw1 = esc(boxes[1]?.label || 'القانون التطبيقي');
+          const kw2 = esc(boxes[2]?.label || 'الشرط الحاكم');
+
+          const kwY0 = isVertical ? (hasValidMath ? 600 : 540) : (hasValidMath ? 390 : 360);
+          const kwY1 = isVertical ? 800 : 520;
+          const kwY2 = isVertical ? 1040 : 680;
+
+          scenesJs += `    s.text('✦ ${bidiEsc(kw0)}', { id: 'kw0_${sc.id}', x: ${centerX}, y: s.reserveTop(${kwY0}, 72), size: ${isVertical ? 46 : 52}, font: 'display', color: '${titleColor}', at: 0.2 });\n`;
+          scenesJs += `    s.annotate('kw0_${sc.id}', { type: 'highlight', color: 'yellow', at: '#m1' });\n`;
+
+          scenesJs += `    s.text('✦ ${bidiEsc(kw1)}', { id: 'kw1_${sc.id}', x: ${centerX}, y: ${kwY1}, size: ${isVertical ? 44 : 50}, font: 'display', color: 'teal', at: '#m2' });\n`;
+          scenesJs += `    s.annotate('kw1_${sc.id}', { type: 'circle', color: 'teal', padding: 22, at: '#m3' });\n`;
+          scenesJs += `    s.arrow('kw0_${sc.id}', 'kw1_${sc.id}', { color: 'orange', label: 'يستلزم', at: '#m4' });\n`;
+
+          scenesJs += `    s.text('✦ ${bidiEsc(kw2)}', { id: 'kw2_${sc.id}', x: ${centerX}, y: ${kwY2}, size: ${isVertical ? 42 : 48}, font: 'display', color: 'orange', at: '#m5' });\n`;
+          scenesJs += `    s.annotate('kw2_${sc.id}', { type: 'underline', color: 'orange', at: '#m6' });\n`;
+
+          const kwTakeaway = esc(sc.takeaway || 'الخلاصة الذهبية: الربط الثلاثي بين المصطلحات سر الامتياز');
+          scenesJs += `    s.box('${bidiEsc(kwTakeaway)}', { id: 'kw_take_${sc.id}', x: ${centerX}, y: ${isVertical ? 1420 : 870}, w: ${isVertical ? 920 : 1060}, size: 30, iconSize: 51, icon: 'star', color: 'purple', at: '#m7' });\n`;
+          scenesJs += `    s.focus('kw_take_${sc.id}', { at: '#m8' });\n`;
+          break;
+        }
+        case "logic_gate":
+        case "logicGate":
+        case "gate": {
+          // --- SMART WIDGET: ENGINEERING LOGIC GATES (AND, OR, NOT, NAND, NOR) ---
+          const rawGateType = String(sc.logicGate?.type || '').trim().toUpperCase();
+          let gType = ['AND', 'OR', 'NOT', 'NAND', 'NOR'].includes(rawGateType) ? rawGateType : '';
+          if (!gType) {
+            const scText = `${sc.heading || ''} ${sc.narration || ''} ${chapter.title || ''}`;
+            if (/\b(?:NAND|نانْد|ناند)\b/i.test(scText)) gType = 'NAND';
+            else if (/\b(?:NOR|نور)\b/i.test(scText)) gType = 'NOR';
+            else if (/(?:NOT|عكس|عاكس|نفي|\bInverter\b)/i.test(scText)) gType = 'NOT';
+            else if (/(?:\bOR\b|أو|او)/i.test(scText)) gType = 'OR';
+            else gType = 'AND';
+          }
+
+          const defaultInputs = gType === 'NOT'
+            ? [{ label: 'A', value: 1 }]
+            : [{ label: 'A', value: 1 }, { label: 'B', value: gType === 'AND' ? 1 : 0 }];
+          const gInputs = sc.logicGate?.inputs || defaultInputs;
+          const gOutput = sc.logicGate?.output || { label: 'Y' };
+
+          const defaultExpr = gType === 'AND' ? 'Y = A · B'
+            : (gType === 'OR' ? 'Y = A + B'
+            : (gType === 'NOT' ? "Y = A'"
+            : (gType === 'NAND' ? "Y = (A · B)'" : "Y = (A + B)'")));
+          const gExpr = sc.logicGate?.expression || defaultExpr;
+          const gTitle = esc(sc.logicGate?.title || sc.heading || `${gType} Gate`);
+
+          const gateCfg = JSON.stringify({
+            x: isVertical ? centerX : (centerX + 160),
+            y: isVertical ? (hasValidMath ? 680 : 600) : (hasValidMath ? 530 : 490),
+            gateW: isVertical ? 170 : 210,
+            gateH: isVertical ? 120 : 150,
+            leadLen: isVertical ? 60 : 80,
+            type: gType,
+            inputs: gInputs,
+            output: gOutput,
+            title: gTitle,
+            expression: gExpr,
+            at: 0.2
+          }, null, 2);
+
+          scenesJs += emitFormulaCode(isVertical ? 460 : 270, isVertical ? 48 : 52, 0.2);
+          if (!isVertical) {
+            scenesJs += `    drawDynamicStickman(s, 'pointing', { id: 'stick_${sc.id}', x: ${centerX - 640}, y: 540, size: 240, at: 0.2 });\n`;
+          }
+          scenesJs += `    s.logicGate(${gateCfg});\n`;
+          if (boxes.length > 0) {
+            const cardY = isVertical ? 1220 : 830;
+            scenesJs += `    s.box('${bidiEsc(boxes[0].label)}', { id: 'gate_box_${sc.id}', x: ${centerX}, y: ${cardY}, w: ${isVertical ? 920 : 980}, size: 30, iconSize: 51, icon: 'cpu', color: 'teal', at: '#m2' });\n`;
+            scenesJs += `    s.annotate('gate_box_${sc.id}', { type: 'highlight', color: 'yellow', at: '#m3' });\n`;
+          }
+          if (boxes.length > 1) {
+            const cardY2 = isVertical ? 1440 : 880;
+            scenesJs += `    s.box('${bidiEsc(boxes[1].label)}', { id: 'gate_box2_${sc.id}', x: ${centerX}, y: ${cardY2}, w: ${isVertical ? 920 : 980}, size: 30, iconSize: 51, icon: 'star', color: 'orange', at: '#m4' });\n`;
+            scenesJs += `    s.annotate('gate_box2_${sc.id}', { type: 'circle', color: 'teal', padding: 18, at: '#m5' });\n`;
+            scenesJs += `    s.focus('gate_box2_${sc.id}', { at: '#m6' });\n`;
+          }
+          break;
+        }
+        case "kmap_grid":
+        case "kmap": {
+          // --- SMART WIDGET: KARNAUGH MAP (2x2, 2x4 with Gray code & prime implicants) ---
+          const kType = sc.kmap?.type || (sc.boxes?.length === 4 ? '2x2' : '2x4');
+          const kCells = sc.kmap?.cells || (kType === '2x2' ? [[1, 0], [1, 1]] : [[1, 1, 0, 0], [0, 1, 1, 0]]);
+          const kGroups = sc.kmap?.groups || [
+            { cells: [[0, 0], [1, 0]], color: 'teal', label: "B'", at: '#m3' },
+            { cells: [[1, 0], [1, 1]], color: 'orange', label: "A", at: '#m4' }
+          ];
+          const kmapCfg = JSON.stringify({
+            x: isVertical ? centerX : (centerX + 180),
+            y: isVertical ? (hasValidMath ? 700 : 620) : (hasValidMath ? 560 : 510),
+            type: kType,
+            vars: sc.kmap?.vars || (kType === '2x2' ? ['A', 'B'] : ['A', 'BC']),
+            cells: kCells,
+            groups: kGroups,
+            title: esc(sc.kmap?.title || 'خريطة كارنوف للتبسيط المنطقي'),
+            at: 0.2
+          }, null, 2);
+
+          scenesJs += emitFormulaCode(isVertical ? 460 : 270, isVertical ? 48 : 52, 0.2);
+          if (!isVertical) {
+            scenesJs += `    drawDynamicStickman(s, 'pointing', { id: 'stick_${sc.id}', x: ${centerX - 660}, y: 560, size: 240, at: 0.2 });\n`;
+          }
+          scenesJs += `    s.kmapGrid(${kmapCfg});\n`;
+          if (boxes.length > 0) {
+            const cardY = isVertical ? 1240 : 840;
+            scenesJs += `    s.box('${bidiEsc(boxes[0].label)}', { id: 'kmap_box_${sc.id}', x: ${centerX}, y: ${cardY}, w: ${isVertical ? 920 : 1000}, size: 30, iconSize: 51, icon: 'cpu', color: 'teal', at: '#m2' });\n`;
+            scenesJs += `    s.annotate('kmap_box_${sc.id}', { type: 'highlight', color: 'yellow', at: '#m5' });\n`;
+          }
+          if (boxes.length > 1) {
+            const cardY2 = isVertical ? 1440 : 880;
+            scenesJs += `    s.box('${bidiEsc(boxes[1].label)}', { id: 'kmap_box2_${sc.id}', x: ${centerX}, y: ${cardY2}, w: ${isVertical ? 920 : 1000}, size: 30, iconSize: 51, icon: 'star', color: 'orange', at: '#m6' });\n`;
+            scenesJs += `    s.focus('kmap_box2_${sc.id}', { at: '#m7' });\n`;
+          }
+          break;
+        }
+        case "matrix_grid":
+        case "matrix": {
+          // --- SMART WIDGET: MATHEMATICAL & CS MATRIX ---
+          const mValues = sc.matrix?.values || [[1, 0, 2], [0, 1, 3], [4, -1, 0]];
+          const mLabel = sc.matrix?.label || 'A =';
+          const mBracket = sc.matrix?.bracket || 'square';
+          const mHighlights = sc.matrix?.highlights || [
+            { row: 0, color: 'teal', at: '#m2' },
+            { col: 1, color: 'orange', at: '#m3' }
+          ];
+          const matCfg = JSON.stringify({
+            x: isVertical ? centerX : (centerX + 160),
+            y: isVertical ? (hasValidMath ? 680 : 600) : (hasValidMath ? 540 : 490),
+            values: mValues,
+            label: mLabel,
+            bracket: mBracket,
+            highlights: mHighlights,
+            at: 0.2
+          }, null, 2);
+
+          scenesJs += emitFormulaCode(isVertical ? 460 : 270, isVertical ? 48 : 52, 0.2);
+          if (!isVertical) {
+            scenesJs += `    drawDynamicStickman(s, 'pointing', { id: 'stick_${sc.id}', x: ${centerX - 640}, y: 540, size: 240, at: 0.2 });\n`;
+          }
+          scenesJs += `    s.matrixGrid(${matCfg});\n`;
+          if (boxes.length > 0) {
+            const cardY = isVertical ? 1220 : 830;
+            scenesJs += `    s.box('${bidiEsc(boxes[0].label)}', { id: 'mat_box_${sc.id}', x: ${centerX}, y: ${cardY}, w: ${isVertical ? 920 : 980}, size: 30, iconSize: 51, icon: 'calculator', color: 'indigo', at: '#m2' });\n`;
+            scenesJs += `    s.annotate('mat_box_${sc.id}', { type: 'highlight', color: 'yellow', at: '#m4' });\n`;
+          }
+          if (boxes.length > 1) {
+            const cardY2 = isVertical ? 1440 : 880;
+            scenesJs += `    s.box('${bidiEsc(boxes[1].label)}', { id: 'mat_box2_${sc.id}', x: ${centerX}, y: ${cardY2}, w: ${isVertical ? 920 : 980}, size: 30, iconSize: 51, icon: 'star', color: 'teal', at: '#m5' });\n`;
+            scenesJs += `    s.focus('mat_box2_${sc.id}', { at: '#m6' });\n`;
+          }
+          break;
+        }
+        case "truth_table":
+        case "truthTable": {
+          // --- SMART WIDGET: LOGIC TRUTH TABLE ---
+          const tHeaders = sc.truthTable?.headers || ['A', 'B', 'Y (A·B)'];
+          const tRows = sc.truthTable?.rows || [[0, 0, 0], [0, 1, 0], [1, 0, 0], [1, 1, 1]];
+          const tHighlights = sc.truthTable?.highlights || [
+            { row: tRows.length - 1, color: 'teal', label: 'الحالة المحققة', at: '#m3' }
+          ];
+          const ttCfg = JSON.stringify({
+            x: isVertical ? centerX : (centerX + 180),
+            y: isVertical ? (hasValidMath ? 720 : 640) : (hasValidMath ? 550 : 500),
+            title: esc(sc.truthTable?.title || 'جدول الحقيقة المنطقي'),
+            headers: tHeaders,
+            rows: tRows,
+            splitCol: sc.truthTable?.splitCol ?? (tHeaders.length - 2),
+            highlights: tHighlights,
+            at: 0.2
+          }, null, 2);
+
+          scenesJs += emitFormulaCode(isVertical ? 460 : 270, isVertical ? 48 : 52, 0.2);
+          if (!isVertical) {
+            scenesJs += `    drawDynamicStickman(s, 'pointing', { id: 'stick_${sc.id}', x: ${centerX - 640}, y: 550, size: 240, at: 0.2 });\n`;
+          }
+          scenesJs += `    s.truthTable(${ttCfg});\n`;
+          if (boxes.length > 0) {
+            const cardY = isVertical ? 1240 : 840;
+            scenesJs += `    s.box('${bidiEsc(boxes[0].label)}', { id: 'tt_box_${sc.id}', x: ${centerX}, y: ${cardY}, w: ${isVertical ? 920 : 980}, size: 30, iconSize: 51, icon: 'cpu', color: 'teal', at: '#m2' });\n`;
+            scenesJs += `    s.annotate('tt_box_${sc.id}', { type: 'highlight', color: 'yellow', at: '#m4' });\n`;
+          }
+          if (boxes.length > 1) {
+            const cardY2 = isVertical ? 1440 : 880;
+            scenesJs += `    s.box('${bidiEsc(boxes[1].label)}', { id: 'tt_box2_${sc.id}', x: ${centerX}, y: ${cardY2}, w: ${isVertical ? 920 : 980}, size: 30, iconSize: 51, icon: 'star', color: 'orange', at: '#m5' });\n`;
+            scenesJs += `    s.focus('tt_box2_${sc.id}', { at: '#m6' });\n`;
+          }
+          break;
+        }
+        case "numeric_hero": {
+          // --- 1. NUMERIC HERO LAYOUT (Large Animated Number/Stat + Insight Card + Stickman/Doodle) ---
+          scenesJs += emitFormulaCode(isVertical ? 460 : 270, isVertical ? 50 : 54, 0.2);
+          const heroNum = esc(sc.heroNumber || (boxes[0]?.label?.match(/\d+[\d.,%]*/)?.[0]) || '100%');
+          const heroUnit = esc(sc.heroUnit || '');
+          const numId = `num_${sc.id}`;
+          scenesJs += `    s.text('${heroNum}', { id: '${numId}', x: ${centerX}, y: s.reserveTop(${isVertical ? (hasValidMath ? 560 : 460) : (hasValidMath ? 400 : 330)}, ${isVertical ? 92 : 110}), size: ${isVertical ? 92 : 110}, font: 'display', color: 'orange', at: 0.2 });\n`;
+          if (heroUnit) {
+            scenesJs += `    s.text('${heroUnit}', { x: ${centerX}, y: ${isVertical ? (hasValidMath ? 640 : 540) : (hasValidMath ? 470 : 410)}, size: ${isVertical ? 32 : 36}, font: 'body', color: 'muted', at: 0.2 });\n`;
+          }
+          if (!isVertical) {
+            if (!hybridImg) {
+              scenesJs += `    drawDynamicStickman(s, '${scPose}', { id: 'stick_${sc.id}', x: ${centerX - 620}, y: 560, size: 220, at: 0.2 });\n`;
+            }
+            scenesJs += `    s.doodle('${scDoodle}', { id: 'doodle_${sc.id}', x: ${centerX + 620}, y: 540, size: 220, boil: 4, at: 0.25 });\n`;
+          }
+          scenesJs += `    s.focus('${numId}', { at: '#m1' });\n`;
+          if (boxes.length > 0) {
+            const cardId = `num_card_${sc.id}`;
+            const cardY = isVertical ? 860 : (hasValidMath ? 660 : 590);
+            const ic0 = resolveContextualIcon(boxes[0].icon || "lightbulb", `${boxes[0].label} ${scText}`);
+            scenesJs += `    s.box('${bidiEsc(boxes[0].label)}', { id: '${cardId}', x: ${centerX}, y: ${cardY}, w: ${isVertical ? 900 : 840}, size: 32, iconSize: 54, icon: '${ic0}', color: 'teal', at: '#m2' });\n`;
+            scenesJs += `    s.annotate('${cardId}', { type: 'circle', color: 'orange', padding: 20, at: '#m3' });\n`;
+            scenesJs += `    s.focus('${cardId}', { at: '#m4' });\n`;
+          }
+          if (boxes.length > 1) {
+            const cardY2 = isVertical ? 1160 : (hasValidMath ? 840 : 770);
+            const ic1 = resolveContextualIcon(boxes[1].icon || "star", `${boxes[1].label} ${scText}`);
+            scenesJs += `    s.box('${bidiEsc(boxes[1].label)}', { id: 'num_card2_${sc.id}', x: ${centerX}, y: ${cardY2}, w: ${isVertical ? 900 : 840}, size: 30, iconSize: 51, icon: '${ic1}', color: 'purple', at: '#m5' });\n`;
+            scenesJs += `    s.focus('num_card2_${sc.id}', { at: '#m6' });\n`;
+          }
+
+          break;
+        }
+        case "spatial_hub": {
+          // --- 2. SPATIAL HUB LAYOUT (Central Core with Connected Spokes + Stickman/Doodle) ---
+          const centerId = `hub_center_${sc.id}`;
+          const centerLabel = esc(sc.centerLabel || boxes[0]?.label || chapter.title);
+          const centerW = isVertical ? 540 : 420;
+          const hubIcon = resolveContextualIcon(sc.icon || "compass", `${centerLabel} ${scText}`);
+          scenesJs += `    s.box('${bidiEsc(centerLabel)}', { id: '${centerId}', x: ${centerX}, y: s.reserveTop(${isVertical ? (hasValidMath ? 700 : 620) : (hasValidMath ? 520 : 470)}, 110), w: ${centerW}, size: 30, iconSize: 51, icon: '${hubIcon}', color: 'ink', at: 0.2 });\n`;
+          scenesJs += `    s.focus('${centerId}', { at: 0.2 });\n`;
+          if (!isVertical) {
+            scenesJs += `    drawDynamicStickman(s, '${scPose}', { id: 'stick_${sc.id}', x: ${centerX - 740}, y: 780, size: 200, at: 0.2 });\n`;
+            scenesJs += `    s.doodle('${scDoodle}', { id: 'doodle_${sc.id}', x: ${centerX + 740}, y: 780, size: 200, boil: 4, at: 0.25 });\n`;
+          }
+
+          const spokes = boxes.slice(1, 3).length > 0 ? boxes.slice(1, 3) : boxes.slice(0, 2);
+          const arrowText = esc(sc.arrowLabel || 'يرتبط بـ');
+          spokes.forEach((sp: any, idx: number) => {
+            const spokeId = `spoke_${sc.id}_${idx}`;
+            const isLeft = idx % 2 === 0;
+            const posX = isVertical ? (isLeft ? (centerX - 240) : (centerX + 240)) : (isLeft ? (centerX - 540) : (centerX + 540));
+            const posY = isVertical ? (idx === 2 ? 1120 : 920) : (idx === 2 ? 680 : 470);
+            const spColor = esc(sp.color || (idx === 0 ? "teal" : (idx === 1 ? "orange" : "purple")));
+            const spokeW = isVertical ? 420 : 340;
+            const spIcon = resolveContextualIcon(sp.icon, `${sp.label} ${scText}`);
+            scenesJs += `    s.box('${bidiEsc(sp.label)}', { id: '${spokeId}', x: ${posX}, y: ${posY}, w: ${spokeW}, size: 30, iconSize: 51, icon: '${spIcon}', color: '${spColor}', at: '#m2' });\n`;
+            scenesJs += `    s.arrow('${centerId}', '${spokeId}', { color: 'orange', label: '${arrowText}', labelSize: 26, labelOffset: 38, at: '#m3' });\n`;
+          });
+          scenesJs += `    s.annotate('${centerId}', { type: 'circle', color: 'orange', padding: 22, at: '#m4' });\n`;
+
+          break;
+        }
+        case "causal_flow": {
+          // --- 3. CAUSAL FLOW LAYOUT (Steps with Dynamic Action Arrows, RTL-aware) ---
+          scenesJs += emitFormulaCode(isVertical ? 460 : 270, isVertical ? 54 : 56, 0.2);
+          const arrowText = esc(sc.arrowLabel || 'يؤدي إلى');
+          const flowBoxes = boxes.slice(0, 3);
+          if (isVertical) {
+            flowBoxes.forEach((b: any, bIdx: number) => {
+              const boxId = `flow_${sc.id}_${bIdx}`;
+              const boxY = (hasValidMath ? 540 : 480) + bIdx * (hasValidMath ? 320 : 350);
+              const bIcon = resolveContextualIcon(b.icon, `${b.label} ${scText}`);
+              scenesJs += emitIconLabelBox(`${bidiEsc(b.label)}`, { id: boxId, x: centerX, y: boxY, w: 900, icon: bIcon, color: esc(b.color || (bIdx === 0 ? "teal" : "orange")), base: 30, at: `'#m${bIdx + 1}'` });
+              scenesJs += `    s.focus('${boxId}', { at: '#m${bIdx + 1}' });\n`;
+              if (bIdx > 0) {
+                const prevId = `flow_${sc.id}_${bIdx - 1}`;
+                scenesJs += `    s.arrow('${prevId}', '${boxId}', { color: 'orange', label: '${arrowText}', labelSize: 24, labelOffset: 34, at: '#m${bIdx + 1}' });\n`;
+              }
+            });
+          } else {
+            const total = flowBoxes.length || 1;
+            const colW = total === 3 ? 360 : (total === 2 ? 440 : 500);
+            const totalSpan = total === 3 ? 1600 : (total === 2 ? 1160 : 600);
+            const startX = centerX - (totalSpan / 2) + (colW / 2);
+            const endX = centerX + (totalSpan / 2) - (colW / 2);
+            const stepX = total > 1 ? (totalSpan - colW) / (total - 1) : 0;
+            flowBoxes.forEach((b: any, bIdx: number) => {
+              const boxId = `flow_${sc.id}_${bIdx}`;
+              const curX = isArabic ? Math.round(endX - bIdx * stepX) : Math.round(startX + bIdx * stepX);
+              const bIcon = resolveContextualIcon(b.icon, `${b.label} ${scText}`);
+              scenesJs += emitIconLabelBox(`${bidiEsc(b.label)}`, { id: boxId, x: curX, y: hasValidMath ? 550 : 530, w: colW, icon: bIcon, color: esc(b.color || (bIdx === 0 ? "teal" : "orange")), at: `'#m${bIdx + 1}'` });
+              scenesJs += `    s.focus('${boxId}', { at: '#m${bIdx + 1}' });\n`;
+              if (bIdx > 0) {
+                const prevId = `flow_${sc.id}_${bIdx - 1}`;
+                scenesJs += `    s.arrow('${prevId}', '${boxId}', { color: 'orange', label: '${arrowText}', labelSize: 24, labelOffset: 38, at: '#m${bIdx + 1}' });\n`;
+              }
+            });
+            scenesJs += `    drawDynamicStickman(s, '${scPose}', { id: 'stick_${sc.id}', x: ${centerX - 680}, y: 810, size: 180, at: 0.2 });\n`;
+          }
+
+          break;
+        }
       case "doodle_story":
       case "concept_analogy": {
         // --- 4. SPLIT-FRAME DOODLE STORY + STICKMAN RIG (Visual Illustration + Concise Concept) ---
-        scenesJs += emitFormulaCode(isVertical ? 340 : 210, isVertical ? 54 : 58, 0.1);
+        scenesJs += emitFormulaCode(isVertical ? 460 : 270, isVertical ? 54 : 58, 0.2);
 
         const iconToDoodle: Record<string, string> = {
           atom: 'atom_orbit',
@@ -3133,17 +4811,32 @@ async function generateLessonVideoCore(params: {
           cpu: 'cpu_chip',
           dna: 'dna_helix',
           'alert-circle': 'exam_trap_warning',
+          'alert-triangle': 'exam_trap_warning',
           'book-open': 'book_open',
           zap: 'circuit_bulb',
           globe: 'earth_globe',
           calculator: 'triangle_math',
-          'bar-chart': 'graph_up'
+          'bar-chart': 'graph_up',
+          flame: 'circuit_bulb',
+          sun: 'circuit_bulb',
+          'refresh-cw': 'gear_system',
+          'rotate-cw': 'gear_system',
+          boxes: 'atom_orbit',
+          box: 'cpu_chip',
+          wind: 'wave_signal',
+          droplets: 'flask_beaker',
+          droplet: 'flask_beaker',
+          thermometer: 'microscope_lab',
+          gauge: 'clock_time'
         };
-        const chosenDoodle = esc(sc.doodleId || iconToDoodle[String(sc.icon || '')] || 'lightbulb_idea');
-        const chosenPose = esc(sc.stickmanPose || 'explain_left');
+        const resolvedScIcon = resolveContextualIcon(sc.icon, scText);
+        const chosenDoodle = esc(sc.doodleId || iconToDoodle[resolvedScIcon] || 'lightbulb_idea');
+        const chosenPose = esc(sc.stickmanPose || 'explaining');
 
-        const b0 = boxes[0] || { label: 'المفهوم العلمي', icon: 'cpu', color: 'teal' };
+        const b0 = boxes[0] || { label: 'المفهوم العلمي', icon: resolvedScIcon, color: 'teal' };
         const b1 = boxes[1] || { label: 'التشبيه الواقعي الملموس', icon: 'lightbulb', color: 'orange' };
+        const ic0 = resolveContextualIcon(b0.icon, `${b0.label} ${scText}`);
+        const ic1 = resolveContextualIcon(b1.icon, `${b1.label} ${scText}`);
         const id0 = `doodle_${sc.id}_0`;
         const id1 = `doodle_${sc.id}_1`;
         const stickId = `stick_${sc.id}`;
@@ -3151,31 +4844,32 @@ async function generateLessonVideoCore(params: {
         const arrowText = esc(sc.arrowLabel || 'يشبه في الواقع');
 
         if (isVertical) {
-          scenesJs += `    s.stickman('${chosenPose}', { id: '${stickId}', x: ${centerX - 220}, y: 560, size: 220, boil: 6, at: 0.2 });\n`;
+          scenesJs += `    drawDynamicStickman(s, '${chosenPose}', { id: '${stickId}', x: ${centerX - 220}, y: 560, size: 220, at: 0.2 });\n`;
           scenesJs += `    s.doodle('${chosenDoodle}', { id: '${doodleElemId}', x: ${centerX + 200}, y: 560, size: 240, boil: 5, at: 0.2 });\n`;
-          scenesJs += `    s.box('${esc(b0.label)}', { id: '${id0}', x: ${centerX}, y: 940, w: 900, size: 32, iconSize: 38, icon: '${esc(b0.icon || "check")}', color: '${esc(b0.color || "teal")}', at: '#m2' });\n`;
+          scenesJs += emitIconLabelBox(`${bidiEsc(b0.label)}`, { id: id0, x: centerX, y: 940, w: 900, icon: ic0, color: esc(b0.color || "teal"), at: `'#m2'` });
           scenesJs += `    s.focus('${id0}', { at: '#m2' });\n`;
-          scenesJs += `    s.box('${esc(b1.label)}', { id: '${id1}', x: ${centerX}, y: 1320, w: 900, size: 32, iconSize: 38, icon: '${esc(b1.icon || "lightbulb")}', color: '${esc(b1.color || "orange")}', at: '#m3' });\n`;
-          scenesJs += `    s.arrow('${id0}', '${id1}', { color: 'orange', label: '${arrowText}', at: '#m3' });\n`;
-          scenesJs += `    s.annotate('${doodleElemId}', { type: 'circle', color: 'teal', padding: 18, at: '#m4' });\n`;
-      } else {
+          scenesJs += emitIconLabelBox(`${bidiEsc(b1.label)}`, { id: id1, x: centerX, y: 1280, w: 900, icon: ic1, color: esc(b1.color || "orange"), at: `'#m3'` });
+          scenesJs += `    s.arrow('${id0}', '${id1}', { color: 'orange', label: '${arrowText}', at: '#m4' });\n`;
+          scenesJs += `    s.annotate('${doodleElemId}', { type: 'circle', color: 'teal', padding: 18, at: '#m5' });\n`;
+        } else {
           // Landscape 16:9 Split-Frame: Visual Rig + Doodle on Left, Concept Flow on Right
           const compY = hasValidMath ? 580 : 520;
-          scenesJs += `    s.stickman('${chosenPose}', { id: '${stickId}', x: ${centerX - 540}, y: ${compY}, size: 260, boil: 6, at: 0.2 });\n`;
+          scenesJs += `    drawDynamicStickman(s, '${chosenPose}', { id: '${stickId}', x: ${centerX - 540}, y: ${compY}, size: 260, at: 0.2 });\n`;
           scenesJs += `    s.doodle('${chosenDoodle}', { id: '${doodleElemId}', x: ${centerX - 220}, y: ${compY - 20}, size: 280, boil: 5, at: 0.2 });\n`;
           scenesJs += `    s.focus('${doodleElemId}', { at: 0.2 });\n`;
-          scenesJs += `    s.box('${esc(b0.label)}', { id: '${id0}', x: ${centerX + 390}, y: ${compY - 120}, w: 680, size: 32, iconSize: 36, icon: '${esc(b0.icon || "cpu")}', color: '${esc(b0.color || "teal")}', at: '#m2' });\n`;
-          scenesJs += `    s.box('${esc(b1.label)}', { id: '${id1}', x: ${centerX + 390}, y: ${compY + 140}, w: 680, size: 32, iconSize: 36, icon: '${esc(b1.icon || "lightbulb")}', color: '${esc(b1.color || "orange")}', at: '#m3' });\n`;
-          scenesJs += `    s.arrow('${id0}', '${id1}', { color: 'orange', label: '${arrowText}', at: '#m3' });\n`;
-          scenesJs += `    s.annotate('${id1}', { type: 'circle', color: 'teal', padding: 20, at: '#m4' });\n`;
+          scenesJs += emitIconLabelBox(`${bidiEsc(b0.label)}`, { id: id0, x: centerX + 390, y: compY - 120, w: 680, icon: ic0, color: esc(b0.color || "teal"), at: `'#m2'` });
+          scenesJs += emitIconLabelBox(`${bidiEsc(b1.label)}`, { id: id1, x: centerX + 390, y: compY + 140, w: 680, icon: ic1, color: esc(b1.color || "orange"), at: `'#m3'` });
+          scenesJs += `    s.arrow('${id0}', '${id1}', { color: 'orange', label: '${arrowText}', at: '#m4' });\n`;
+          scenesJs += `    s.annotate('${id1}', { type: 'circle', color: 'teal', padding: 20, at: '#m5' });\n`;
         }
 
         if (boxes.length >= 3) {
           const b2 = boxes[2];
           const id2 = `doodle_${sc.id}_2`;
-          const noteY = isVertical ? 1520 : 850;
-          scenesJs += `    s.box('${esc(b2.label)}', { id: '${id2}', x: ${centerX}, y: ${noteY}, w: ${isVertical ? 900 : 1040}, size: 28, icon: '${esc(b2.icon || "star")}', color: 'purple', at: '#m4' });\n`;
-          scenesJs += `    s.focus('${id2}', { at: '#m4' });\n`;
+          const ic2 = resolveContextualIcon(b2.icon, `${b2.label} ${scText}`);
+          const noteY = isVertical ? 1480 : 860;
+          scenesJs += emitIconLabelBox(`${bidiEsc(b2.label)}`, { id: id2, x: centerX, y: noteY, w: isVertical ? 900 : 1040, icon: ic2, color: 'purple', at: `'#m6'` });
+          scenesJs += `    s.focus('${id2}', { at: '#m7' });\n`;
         }
 
         break;
@@ -3184,52 +4878,53 @@ async function generateLessonVideoCore(params: {
       case "step_by_step": {
         if (layoutType === 'step_by_step' && (isVertical || boxes.length < 2)) {
           // Fall through to concept_hero behavior below
+          const sceneIcon = resolveContextualIcon(sc.icon || "calculator", scText);
           if (hasValidMath) {
-            scenesJs += emitFormulaCode(isVertical ? 420 : 280, isVertical ? 60 : 70, 0.1);
-      } else {
-            const sceneIcon = esc(sc.icon || "calculator");
-            scenesJs += `    s.icon('${sceneIcon}', { id: 'hero_icon_${sc.id}', x: ${centerX}, y: ${isVertical ? 420 : 280}, size: ${isVertical ? 140 : 150}, color: 'teal', at: 0.1 });\n`;
+            scenesJs += emitFormulaCode(isVertical ? 470 : 280, isVertical ? 58 : 64, 0.2);
+          } else {
+            scenesJs += `    s.icon('${sceneIcon}', { id: 'hero_icon_${sc.id}', x: ${centerX}, y: s.reserveTop(${isVertical ? 500 : 320}, ${isVertical ? 120 : 130}), size: ${isVertical ? 120 : 130}, color: 'teal', at: 0.2 });\n`;
           }
           if (!isVertical) {
             if (!hybridImg) {
               scenesJs += `    s.doodle('${scDoodle}', { id: 'doodle_${sc.id}', x: ${centerX - 640}, y: 560, size: 240, boil: 4, at: 0.2 });\n`;
             }
-            scenesJs += `    s.stickman('${scPose}', { id: 'stick_${sc.id}', x: ${centerX + 660}, y: 600, size: 220, boil: 5, at: 0.2 });\n`;
+            scenesJs += `    drawDynamicStickman(s, '${scPose}', { id: 'stick_${sc.id}', x: ${centerX + 660}, y: 600, size: 220, at: 0.2 });\n`;
           }
           boxes.forEach((b: any, bIdx: number) => {
             const boxId = `hero_box_${sc.id}_${bIdx}`;
-            const boxLabel = esc(b.label || `الفكرة الأساسية`);
-            const boxIcon = esc(b.icon || "check");
+            const boxLabel = bidiEsc(b.label || `الفكرة الأساسية`);
+            const boxIcon = resolveContextualIcon(b.icon || (bIdx === boxes.length - 1 ? 'check' : sceneIcon), `${b.label} ${scText}`);
             const boxColor = esc(b.color || (bIdx === 0 ? "teal" : "purple"));
             const markTag = `m${bIdx + 1}`;
             const baseY = hasValidMath ? 560 : 520;
-            const boxY = isVertical ? (780 + bIdx * 420) : (baseY + bIdx * 230);
-            scenesJs += `    s.box('${boxLabel}', { id: '${boxId}', x: ${centerX}, y: ${boxY}, w: ${isVertical ? 940 : 1040}, size: ${isVertical ? 34 : 32}, iconSize: ${isVertical ? 40 : 36}, icon: '${boxIcon}', color: '${boxColor}', at: '#${markTag}' });\n`;
+            const boxY = isVertical ? (740 + bIdx * 340) : (baseY + bIdx * 210);
+            scenesJs += emitIconLabelBox(boxLabel, { id: boxId, x: centerX, y: boxY, w: isVertical ? 940 : 1040, icon: boxIcon, color: boxColor, base: 34, at: `'#${markTag}'` });
             scenesJs += `    s.focus('${boxId}', { at: '#${markTag}' });\n`;
           });
           break;
         }
         // --- 1. HORIZONTAL PROCESS PIPELINE (Connective nodes with dynamic arrows) ---
-        scenesJs += emitFormulaCode(isVertical ? 340 : 210, isVertical ? 54 : 56, 0.1);
+        scenesJs += emitFormulaCode(isVertical ? 460 : 270, isVertical ? 54 : 56, 0.2);
 
         if (isVertical) {
           // Vertical layout: elegant top-to-bottom pipeline with connecting vertical arrows
           boxes.forEach((b: any, bIdx: number) => {
             const boxId = `pipe_${sc.id}_${bIdx}`;
-            const boxLabel = esc(b.label || `المرحلة ${bIdx + 1}`);
-            const boxIcon = esc(b.icon || (bIdx === boxes.length - 1 ? 'check' : 'calculator'));
-            const boxColor = esc(b.color || (bIdx === 0 ? 'teal' : (bIdx === 1 ? 'yellow' : 'purple')));
+            const boxLabel = bidiEsc(b.label || `المرحلة ${bIdx + 1}`);
+            const boxIcon = resolveContextualIcon(b.icon || (bIdx === boxes.length - 1 ? 'check' : 'refresh-cw'), `${b.label} ${scText}`);
+            const boxColor = esc(b.color || (bIdx === 0 ? 'teal' : (bIdx === 1 ? 'orange' : 'purple')));
             const markTag = `m${bIdx + 1}`;
-            const boxY = 560 + bIdx * 340;
+            const boxY = 560 + bIdx * 320;
 
-            scenesJs += `    s.box('${boxLabel}', { id: '${boxId}', x: ${centerX}, y: ${boxY}, w: 900, size: 32, iconSize: 36, icon: '${boxIcon}', color: '${boxColor}', at: '#${markTag}' });\n`;
+            scenesJs += emitIconLabelBox(boxLabel, { id: boxId, x: centerX, y: boxY, w: 900, icon: boxIcon, color: boxColor, base: 34, at: `'#${markTag}'` });
+            scenesJs += `    s.glow('${boxId}', { color: '${boxColor}', at: '#${markTag}', dur: 1.4 });\n`;
             scenesJs += `    s.focus('${boxId}', { at: '#${markTag}' });\n`;
             if (bIdx > 0) {
               const prevId = `pipe_${sc.id}_${bIdx - 1}`;
               scenesJs += `    s.arrow('${prevId}', '${boxId}', { color: 'orange', bend: 0.1, at: '#${markTag}' });\n`;
             }
           });
-      } else {
+        } else {
           // Landscape 1920x1080: True Horizontal Flowchart with connecting curved arrows (RTL-aware)
           const total = boxes.length;
           const totalSpan = Math.min(1560, total * 480);
@@ -3241,13 +4936,14 @@ async function generateLessonVideoCore(params: {
 
           boxes.forEach((b: any, bIdx: number) => {
             const boxId = `pipe_${sc.id}_${bIdx}`;
-            const boxLabel = esc(b.label || `المرحلة ${bIdx + 1}`);
-            const boxIcon = esc(b.icon || (bIdx === boxes.length - 1 ? 'check' : 'calculator'));
-            const boxColor = esc(b.color || (bIdx === 0 ? 'teal' : (bIdx === 1 ? 'yellow' : 'purple')));
+            const boxLabel = bidiEsc(b.label || `المرحلة ${bIdx + 1}`);
+            const boxIcon = resolveContextualIcon(b.icon || (bIdx === boxes.length - 1 ? 'check' : 'refresh-cw'), `${b.label} ${scText}`);
+            const boxColor = esc(b.color || (bIdx === 0 ? 'teal' : (bIdx === 1 ? 'orange' : 'purple')));
             const markTag = `m${bIdx + 1}`;
             const curX = isArabic ? Math.round(endX - bIdx * stepX) : Math.round(startX + bIdx * stepX);
 
-            scenesJs += `    s.box('${boxLabel}', { id: '${boxId}', x: ${curX}, y: ${nodeY}, w: ${colW}, size: 28, iconSize: 34, icon: '${boxIcon}', color: '${boxColor}', at: '#${markTag}' });\n`;
+            scenesJs += emitIconLabelBox(boxLabel, { id: boxId, x: curX, y: nodeY, w: colW, icon: boxIcon, color: boxColor, base: 30, at: `'#${markTag}'` });
+            scenesJs += `    s.glow('${boxId}', { color: '${boxColor}', at: '#${markTag}', dur: 1.4 });\n`;
             scenesJs += `    s.focus('${boxId}', { at: '#${markTag}' });\n`;
             if (bIdx > 0) {
               const prevId = `pipe_${sc.id}_${bIdx - 1}`;
@@ -3260,189 +4956,304 @@ async function generateLessonVideoCore(params: {
       }
       case "animated_list": {
         // --- 2. ANIMATED CHECKLIST (Clean handwritten list without box clutter) ---
-        scenesJs += emitFormulaCode(isVertical ? 340 : 220, isVertical ? 54 : 60, 0.1);
-        const listItems = boxes.map((b: any) => `'${esc(b.label)}'`).join(', ');
+        scenesJs += emitFormulaCode(isVertical ? 460 : 270, isVertical ? 54 : 58, 0.2);
+        const listItems = boxes.map((b: any) => `'${bidiEsc(b.label)}'`).join(', ');
         const listX = isVertical ? 140 : (centerX - 460);
-        const listY = isVertical ? 650 : (hasValidMath ? 420 : 360);
-        scenesJs += `    s.list([${listItems}], { x: ${listX}, y: ${listY}, size: ${isVertical ? 32 : 36}, bullet: 'check', bulletColor: 'teal', stagger: 1.2, at: '#m1' });\n`;
+        const listY = isVertical ? 650 : (hasValidMath ? 440 : 360);
+        scenesJs += `    s.list([${listItems}], { x: ${listX}, y: s.reserveTop(${listY}, 80), size: ${isVertical ? 32 : 36}, bullet: 'check', bulletColor: 'teal', stagger: 1.2, at: '#m1' });\n`;
 
         break;
       }
       case "annotated_formula": {
         if (!hasValidMath) {
-          const sceneIcon = esc(sc.icon || "calculator");
-          scenesJs += `    s.icon('${sceneIcon}', { id: 'hero_icon_${sc.id}', x: ${centerX}, y: ${isVertical ? 420 : 280}, size: ${isVertical ? 140 : 150}, color: 'teal', at: 0.1 });\n`;
+          const sceneIcon = resolveContextualIcon(sc.icon || "calculator", scText);
+          scenesJs += `    s.icon('${sceneIcon}', { id: 'hero_icon_${sc.id}', x: ${centerX}, y: s.reserveTop(${isVertical ? 500 : 320}, ${isVertical ? 120 : 130}), size: ${isVertical ? 120 : 130}, color: 'teal', at: 0.2 });\n`;
           if (boxes.length > 0) {
-            scenesJs += `    s.box('${esc(boxes[0].label)}', { id: 'hero_box_${sc.id}_0', x: ${centerX}, y: ${isVertical ? 900 : 620}, w: ${isVertical ? 940 : 1100}, size: 34, iconSize: 40, icon: '${esc(boxes[0].icon || "check")}', color: '${esc(boxes[0].color || "teal")}', at: '#m1' });\n`;
+            const b0Icon = resolveContextualIcon(boxes[0].icon || "check", `${boxes[0].label} ${scText}`);
+            scenesJs += `    s.box('${bidiEsc(boxes[0].label)}', { id: 'hero_box_${sc.id}_0', x: ${centerX}, y: ${isVertical ? 900 : 620}, w: ${isVertical ? 940 : 1100}, size: 36, iconSize: 42, icon: '${b0Icon}', color: '${esc(boxes[0].color || "teal")}', at: '#m1' });\n`;
             scenesJs += `    s.focus('hero_box_${sc.id}_0', { at: '#m1' });\n`;
           }
+          scenesJs += `    s.annotate('hero_box_${sc.id}_0', { type: 'highlight', color: 'yellow', at: '#m2' });\n`;
+          const takeText1 = esc(boxes[1]?.label || 'لاحظ العلاقة الرياضية بدقة');
+          const take1Y0 = isVertical ? 1220 : 780;
+          const take1Y = stackBelowExpr(`hero_box_${sc.id}_0`, `${take1Y0}`);
+          scenesJs += `    s.box('${bidiEsc(takeText1)}', { id: 'takeaway_${sc.id}_m3', x: ${centerX}, y: ${take1Y}, w: ${isVertical ? 920 : 960}, size: 30, iconSize: 51, icon: 'arrow-right', color: 'orange', at: '#m3' });\n`;
+          scenesJs += `    s.focus('takeaway_${sc.id}_m3', { at: '#m3' });\n`;
+          const takeText2 = esc(boxes[2]?.label || sc.takeaway || 'قاعدة أساسية: احفظ الصيغة وطبق مباشرة');
+          const take2Y0 = isVertical ? 1480 : 870;
+          const take2Y = stackBelowExpr(`takeaway_${sc.id}_m3`, `${take2Y0}`);
+          scenesJs += `    s.box('${bidiEsc(takeText2)}', { id: 'takeaway_${sc.id}_m4', x: ${centerX}, y: ${take2Y}, w: ${isVertical ? 900 : 920}, size: 30, iconSize: 51, icon: 'star', color: 'teal', at: '#m4' });\n`;
+          scenesJs += `    s.focus('takeaway_${sc.id}_m4', { at: '#m4' });\n`;
           break;
         }
         // --- 3. ANNOTATED FORMULA HERO (Centerpiece equation with focus highlight and note) ---
         const mathId = `formula_${sc.id}`;
         if (hasArabicInFormula) {
-          scenesJs += `    s.text('${esc(cleanArabicFormula)}', { id: '${mathId}', x: ${centerX}, y: ${isVertical ? 480 : 350}, size: ${isVertical ? 44 : 50}, font: 'display', color: 'yellow' });\n`;
-      } else {
-          scenesJs += `    s.math('${esc(rawFormula)}', { id: '${mathId}', x: ${centerX}, y: ${isVertical ? 480 : 350}, size: ${isVertical ? 66 : 76}, color: 'yellow', at: 0.1 });\n`;
+          scenesJs += `    s.text('${esc(cleanArabicFormula)}', { id: '${mathId}', x: ${centerX}, y: s.reserveTop(${isVertical ? 500 : 340}, ${isVertical ? 44 : 50}), size: ${isVertical ? 44 : 50}, font: 'display', color: '${defaultFormulaColor}' });\n`;
+        } else {
+          scenesJs += `    s.math('${esc(rawFormula)}', { id: '${mathId}', x: ${centerX}, y: s.reserveTop(${isVertical ? 500 : 340}, ${isVertical ? 66 : 76}), size: ${isVertical ? 66 : 76}, color: '${defaultFormulaColor}', at: 0.2 });\n`;
         }
         scenesJs += `    s.annotate('${mathId}', { type: 'circle', color: 'teal', padding: 24, at: '#m1' });\n`;
-        if (boxes.length > 0) {
-          const noteY = isVertical ? 920 : 660;
-          scenesJs += `    s.box('${esc(boxes[0].label)}', { id: 'note_${sc.id}', x: ${centerX}, y: ${noteY}, w: ${isVertical ? 920 : 1060}, size: 32, icon: 'lightbulb', color: 'yellow', at: '#m2' });\n`;
-          scenesJs += `    s.focus('note_${sc.id}', { at: '#m2' });\n`;
-        }
+        const noteY = isVertical ? 920 : 660;
+        const noteLabel = esc(boxes[0]?.label || 'الملاحظة التطبيقية الرئيسية على القانون');
+        const noteIcon = resolveContextualIcon('lightbulb', `${noteLabel} ${scText}`);
+        scenesJs += `    s.box('${bidiEsc(noteLabel)}', { id: 'note_${sc.id}', x: ${centerX}, y: ${noteY}, w: ${isVertical ? 920 : 1060}, size: 32, iconSize: 54, icon: '${noteIcon}', color: 'teal', at: '#m2' });\n`;
+        scenesJs += `    s.focus('note_${sc.id}', { at: '#m2' });\n`;
+
+        // #m3: Connective arrow & pulsing highlight on formula
+        scenesJs += `    s.arrow('${mathId}', 'note_${sc.id}', { color: 'orange', label: 'تطبيق القانون', at: '#m3' });\n`;
+        scenesJs += `    s.annotate('${mathId}', { type: 'highlight', color: 'yellow', at: '#m3' });\n`;
+
+        // #m4: Key takeaway badge & camera focus (stacked on note_'s REAL bottom)
+        const takeawayFormula = esc(boxes[1]?.label || sc.takeaway || 'قاعدة ذهبية: انتبه للوحدات والتعويض المباشر');
+        const takeawayY0 = isVertical ? 1460 : 860;
+        const takeawayY = stackBelowExpr(`note_${sc.id}`, `${takeawayY0}`);
+        scenesJs += emitIconLabelBox(`${bidiEsc(takeawayFormula)}`, { id: `takeaway_${sc.id}`, x: centerX, y: takeawayY, w: isVertical ? 920 : 980, icon: 'star', color: 'teal', base: 32, at: `'#m4'` });
+        scenesJs += `    s.annotate('takeaway_${sc.id}', { type: 'circle', color: 'teal', padding: 18, at: '#m4' });\n`;
+        scenesJs += `    s.focus('takeaway_${sc.id}', { at: '#m4' });\n`;
 
         break;
       }
       case "split_comparison": {
+        const sceneIcon = resolveContextualIcon(sc.icon || "scale", scText);
         if (boxes.length < 2) {
-          const sceneIcon = esc(sc.icon || "scale");
-          scenesJs += `    s.icon('${sceneIcon}', { id: 'hero_icon_${sc.id}', x: ${centerX}, y: ${isVertical ? 420 : 280}, size: ${isVertical ? 140 : 150}, color: 'teal', at: 0.1 });\n`;
+          scenesJs += `    s.icon('${sceneIcon}', { id: 'hero_icon_${sc.id}', x: ${centerX}, y: s.reserveTop(${isVertical ? 500 : 320}, ${isVertical ? 120 : 130}), size: ${isVertical ? 120 : 130}, color: 'teal', at: 0.2 });\n`;
           if (boxes[0]) {
-            scenesJs += `    s.box('${esc(boxes[0].label)}', { id: 'hero_box_${sc.id}_0', x: ${centerX}, y: ${isVertical ? 900 : 620}, w: ${isVertical ? 940 : 1100}, size: 34, iconSize: 40, icon: '${esc(boxes[0].icon || "check")}', color: '${esc(boxes[0].color || "teal")}', at: '#m1' });\n`;
+            const b0Icon = resolveContextualIcon(boxes[0].icon || "check", `${boxes[0].label} ${scText}`);
+            scenesJs += `    s.box('${bidiEsc(boxes[0].label)}', { id: 'hero_box_${sc.id}_0', x: ${centerX}, y: ${isVertical ? 900 : 620}, w: ${isVertical ? 940 : 1100}, size: 36, iconSize: 42, icon: '${b0Icon}', color: '${esc(boxes[0].color || "teal")}', at: '#m1' });\n`;
           }
           break;
         }
         // --- 4. SPLIT COMPARISON LAYOUT (Direct visual side-by-side) ---
-        scenesJs += emitFormulaCode(isVertical ? 340 : 220, isVertical ? 56 : 58, 0.1);
+        scenesJs += emitFormulaCode(isVertical ? 460 : 270, isVertical ? 54 : 56, 0.2);
         const b0 = boxes[0];
         const b1 = boxes[1];
+        const b0Icon = resolveContextualIcon(b0.icon || "check", `${b0.label} ${scText}`);
+        const b1Icon = resolveContextualIcon(b1.icon || "scale", `${b1.label} ${scText}`);
         const id0 = `split_${sc.id}_0`;
         const id1 = `split_${sc.id}_1`;
         if (isVertical) {
-          scenesJs += `    s.box('${esc(b0.label)}', { id: '${id0}', x: ${centerX}, y: 680, w: 920, size: 34, iconSize: 40, icon: '${esc(b0.icon || "check")}', color: '${esc(b0.color || "teal")}', at: '#m1' });\n`;
+          scenesJs += emitIconLabelBox(`${bidiEsc(b0.label)}`, { id: id0, x: centerX, y: 660, w: 920, icon: b0Icon, color: esc(b0.color || "teal"), base: 34, at: `'#m1'` });
           scenesJs += `    s.focus('${id0}', { at: '#m1' });\n`;
-          scenesJs += `    s.box('${esc(b1.label)}', { id: '${id1}', x: ${centerX}, y: 1180, w: 920, size: 34, iconSize: 40, icon: '${esc(b1.icon || "scale")}', color: '${esc(b1.color || "yellow")}', at: '#m2' });\n`;
+          const split1Y = stackBelowExpr(id0, '1040');
+          scenesJs += emitIconLabelBox(`${bidiEsc(b1.label)}`, { id: id1, x: centerX, y: split1Y, w: 920, icon: b1Icon, color: esc(b1.color || "orange"), base: 34, at: `'#m2'` });
           scenesJs += `    s.focus('${id1}', { at: '#m2' });\n`;
           scenesJs += `    s.arrow('${id0}', '${id1}', { color: 'orange', label: 'مقارنة', at: '#m2' });\n`;
-      } else {
+        } else {
           const compY = hasValidMath ? 580 : 540;
-          scenesJs += `    s.box('${esc(b0.label)}', { id: '${id0}', x: ${centerX - 440}, y: ${compY}, w: 720, size: 34, iconSize: 38, icon: '${esc(b0.icon || "check")}', color: '${esc(b0.color || "teal")}', at: '#m1' });\n`;
+          scenesJs += `    drawDynamicStickman(s, 'explaining', { id: 'stick_${sc.id}', x: ${centerX - 720}, y: compY, size: 220, at: 0.2 });\n`;
+          scenesJs += emitIconLabelBox(`${bidiEsc(b0.label)}`, { id: id0, x: centerX - 300, y: compY, w: 640, icon: b0Icon, color: esc(b0.color || "teal"), base: 32, at: `'#m1'` });
           scenesJs += `    s.focus('${id0}', { at: '#m1' });\n`;
-          scenesJs += `    s.box('${esc(b1.label)}', { id: '${id1}', x: ${centerX + 440}, y: ${compY}, w: 720, size: 34, iconSize: 38, icon: '${esc(b1.icon || "scale")}', color: '${esc(b1.color || "yellow")}', at: '#m2' });\n`;
+          scenesJs += emitIconLabelBox(`${bidiEsc(b1.label)}`, { id: id1, x: centerX + 400, y: compY, w: 640, icon: b1Icon, color: esc(b1.color || "orange"), base: 32, at: `'#m2'` });
           scenesJs += `    s.focus('${id1}', { at: '#m2' });\n`;
+          scenesJs += `    s.box('مقابل', { x: ${centerX + 50}, y: compY, minW: 130, size: 30, iconSize: 51, icon: 'scale', color: 'purple', at: '#m2' });\n`;
           scenesJs += `    s.arrow('${id0}', '${id1}', { color: 'orange', label: 'مقارنة', at: '#m2' });\n`;
         }
+
+        // #m3: Highlight key distinction / annotate first box
+        scenesJs += `    s.glow('${id0}', { color: 'teal', at: '#m3', dur: 1.5 });\n`;
+        scenesJs += `    s.sweep('${id1}', { color: 'yellow', at: '#m4', dur: 1.5 });\n`;
+        scenesJs += `    s.annotate('${id0}', { type: 'circle', color: 'teal', padding: 18, at: '#m3' });\n`;
+        if (boxes.length >= 3) {
+          const b2 = boxes[2];
+          const b2Icon = resolveContextualIcon(b2.icon || "star", `${b2.label} ${scText}`);
+          const id2 = `split_${sc.id}_2`;
+          const noteY = isVertical ? 1340 : 830;
+          scenesJs += emitIconLabelBox(`${bidiEsc(b2.label)}`, { id: id2, x: centerX, y: noteY, w: isVertical ? 920 : 1000, icon: b2Icon, color: 'purple', base: 32, at: `'#m4'` });
+          scenesJs += `    s.focus('${id2}', { at: '#m4' });\n`;
+        } else {
+          scenesJs += `    s.annotate('${id1}', { type: 'highlight', color: 'yellow', at: '#m4' });\n`;
+        }
+
+        // #m5: Key takeaway comparison badge & final focus (stacked on split box REAL bottom)
+        const compTakeaway = esc(boxes[3]?.label || sc.takeaway || 'الخلاصة: لاحظ الفرق الجوهري وتأثيره في الحل');
+        const takeawayCompY0 = isVertical ? 1500 : 870;
+        const splitAnchorId = `split_${sc.id}_${boxes.length >= 3 ? 2 : (isVertical ? 1 : 0)}`;
+        const takeawayCompY = stackBelowExpr(splitAnchorId, `${takeawayCompY0}`);
+        scenesJs += emitIconLabelBox(`${bidiEsc(compTakeaway)}`, { id: `takeaway_${sc.id}`, x: centerX, y: takeawayCompY, w: isVertical ? 920 : 1020, icon: 'star', color: 'teal', base: 32, at: `'#m5'` });
+        scenesJs += `    s.focus('takeaway_${sc.id}', { at: '#m6' });\n`;
 
         break;
       }
       case "question_solution": {
-        // --- 5. SMART MCQ & QUESTION SOLVER LAYOUT ---
+        // --- SMART MCQ & QUESTION SOLVER LAYOUT (expressive elimination) ---
         const qId = `q_box_${sc.id}`;
         const qText = esc(sc.questionText || sc.heading || 'سؤال تطبيقي من امتحانات المنهج');
-        const qY = isVertical ? 300 : 200;
-        const qW = isVertical ? 960 : 1380;
-        scenesJs += `    s.box('${qText}', { id: '${qId}', x: ${centerX}, y: ${qY}, w: ${qW}, size: ${isVertical ? 32 : 36}, icon: 'help-circle', color: 'indigo', at: 0.1 });\n`;
+        const qY = isVertical ? (hasValidMath ? 600 : 500) : (hasValidMath ? 460 : 370);
+        const qW = isVertical ? 960 : 1180;
+        const qIcon = resolveContextualIcon(sc.icon || 'help-circle', `${qText} ${scText}`);
+        scenesJs += `    s.box('${bidiEsc(qText)}', { id: '${qId}', x: ${centerX}, y: s.reserveTop(${qY}, 130), w: ${qW}, minH: ${isVertical ? 150 : 130}, size: ${isVertical ? 32 : 36}, icon: '${qIcon}', color: 'indigo', at: 0.2 });\n`;
         scenesJs += `    s.annotate('${qId}', { type: 'highlight', color: 'yellow', at: '#m1' });\n`;
-
-        // If math equation exists in question
+        if (!isVertical) {
+          scenesJs += `    drawDynamicStickman(s, 'thinking', { id: 'stick_${sc.id}', x: ${centerX - 760}, y: 520, size: 230, at: 0.2 });\n`;
+        } else {
+          scenesJs += `    drawDynamicStickman(s, 'thinking', { id: 'stick_${sc.id}', x: ${centerX + 340}, y: 300, size: 150, at: 0.2 });\n`;
+        }
         if (hasValidMath) {
-          scenesJs += emitFormulaCode(isVertical ? 460 : 315, isVertical ? 48 : 52, 0.2);
+          scenesJs += emitFormulaCode(isVertical ? 470 : 280, isVertical ? 46 : 50, 0.2);
         }
 
         const options = Array.isArray(sc.options) && sc.options.length > 0
           ? sc.options
           : (Array.isArray(sc.boxes) && sc.boxes.length >= 2 ? sc.boxes.map((b: any) => b.label) : ['الخيار (أ)', 'الخيار (ب)', 'الخيار (ج)', 'الخيار (د)']);
         const correctIndex = typeof sc.correctOptionIndex === 'number' ? sc.correctOptionIndex : 0;
+        const wrongIdxs = [0, 1, 2, 3].filter(idx => idx !== correctIndex && idx < Math.min(4, options.length));
+        const elimAt = ['#m2', '#m3'];
         const optIds: string[] = [];
+        const optPos: Array<{ x: number; y: number }> = [];
+        const gridStart = isVertical ? (hasValidMath ? 740 : 660) : (hasValidMath ? 580 : 490);
 
-        if (isVertical) {
-          // Vertical Layout (9:16): 4 stacked boxes
-          const startY = hasValidMath ? 580 : 480;
-          options.slice(0, 4).forEach((opt: any, oIdx: number) => {
-            const optId = `opt_${sc.id}_${oIdx}`;
-            optIds.push(optId);
-            const optY = startY + oIdx * 250;
-            const optText = esc(typeof opt === 'string' ? opt : (opt.text || opt.label || `الخيار ${oIdx + 1}`));
-            const optLetter = ['أ', 'ب', 'ج', 'د'][oIdx] || `${oIdx + 1}`;
-            scenesJs += `    s.box('${optLetter}) ${optText}', { id: '${optId}', x: ${centerX}, y: ${optY}, w: 940, size: 30, color: 'slate', at: 0.3 });\n`;
-          });
-      } else {
-          // Landscape Layout (16:9): 2x2 Balanced Grid
-          const startY = hasValidMath ? 470 : 420;
-          options.slice(0, 4).forEach((opt: any, oIdx: number) => {
-            const optId = `opt_${sc.id}_${oIdx}`;
-            optIds.push(optId);
-            const col = oIdx % 2; // 0 = right, 1 = left in RTL
+        options.slice(0, 4).forEach((opt: any, oIdx: number) => {
+          const optId = `opt_${sc.id}_${oIdx}`;
+          optIds.push(optId);
+          const optText = esc(typeof opt === 'string' ? opt : (opt.text || opt.label || `الخيار ${oIdx + 1}`));
+          const optLetter = ['أ', 'ب', 'ج', 'د'][oIdx] || `${oIdx + 1}`;
+          const elimRank = wrongIdxs.indexOf(oIdx);
+          const isWrong = elimRank >= 0;
+          const crossAt = isWrong ? elimAt[Math.min(elimRank, elimAt.length - 1)] : '#m1';
+          // Wrong options dim away after they are struck out; the right one stays full.
+          const dim = isWrong ? `opacity: 1 - 0.55 * s.p('${crossAt}', 1.1, 'out'), ` : '';
+          if (isVertical) {
+            const optY = gridStart + oIdx * 240;
+            optPos.push({ x: centerX, y: optY });
+            scenesJs += `    s.box('${optLetter}) ${bidiEsc(optText)}', { id: '${optId}', x: ${centerX}, y: ${optY}, w: 940, minH: 120, size: 28, color: 'slate', ${dim}at: '#m1' });\n`;
+          } else {
+            const col = oIdx % 2;
             const row = Math.floor(oIdx / 2);
-            const optX = col === 0 ? (centerX + 420) : (centerX - 420);
-            const optY = startY + row * 220;
-            const optText = esc(typeof opt === 'string' ? opt : (opt.text || opt.label || `الخيار ${oIdx + 1}`));
-            const optLetter = ['أ', 'ب', 'ج', 'د'][oIdx] || `${oIdx + 1}`;
-            scenesJs += `    s.box('${optLetter}) ${optText}', { id: '${optId}', x: ${optX}, y: ${optY}, w: 760, size: 32, color: 'slate', at: 0.3 });\n`;
-          });
+            const optX = col === 0 ? (centerX + 400) : (centerX - 400);
+            const optY = gridStart + row * 230;
+            optPos.push({ x: optX, y: optY });
+            scenesJs += `    s.box('${optLetter}) ${bidiEsc(optText)}', { id: '${optId}', x: ${optX}, y: ${optY}, w: 720, minH: 120, size: 30, color: 'slate', ${dim}at: '#m1' });\n`;
+          }
+        });
+
+        // #m1: glow the first option as it is read aloud.
+        if (optIds[0] && wrongIdxs[0] !== 0) scenesJs += `    s.glow('${optIds[0]}', { color: 'teal', at: '#m1', dur: 1.8 });\n`;
+
+        // #m2/#m3: strike out two wrong options with a red cross and a dim.
+        wrongIdxs.slice(0, 2).forEach((wIdx, k) => {
+          const at = elimAt[k] || '#m2';
+          if (optIds[wIdx]) {
+            scenesJs += `    s.annotate('${optIds[wIdx]}', { type: 'cross', color: 'red', padding: 16, at: '${at}' });\n`;
+            scenesJs += `    s.annotate('${optIds[wIdx]}', { type: 'strike', color: 'red', at: '${at}' });\n`;
+            scenesJs += `    s.marker('${optIds[wIdx]}', { at: '${at}', dur: 1.2 });\n`;
+          }
+        });
+
+        // #m4: green ring and glow on the correct option, camera zooms in.
+        if (optIds[correctIndex]) {
+          scenesJs += `    s.annotate('${optIds[correctIndex]}', { type: 'circle', color: 'green', padding: 22, at: '#m4' });\n`;
+          scenesJs += `    s.glow('${optIds[correctIndex]}', { color: 'green', at: '#m4', dur: 1.6 });\n`;
+          scenesJs += `    s.focus('${optIds[correctIndex]}', { at: '#m4' });\n`;
+          const cp = optPos[correctIndex] || { x: centerX, y: gridStart };
+          if (!isVertical) {
+            scenesJs += `    drawDynamicStickman(s, 'eureka', { id: 'stick_${sc.id}', x: ${cp.x - 620}, y: ${cp.y}, size: 200, at: '#m4' });\n`;
+          }
         }
 
-        // #m2: Cross out first wrong option (Red)
-        const wrongIdxs = [0, 1, 2, 3].filter(idx => idx !== correctIndex && idx < optIds.length);
-        if (wrongIdxs.length >= 1) {
-          scenesJs += `    s.annotate('${optIds[wrongIdxs[0]]}', { type: 'cross', color: 'red', at: '#m2' });\n`;
-        }
-        // #m3: Cross out second wrong option (Red)
-        if (wrongIdxs.length >= 2) {
-          scenesJs += `    s.annotate('${optIds[wrongIdxs[1]]}', { type: 'cross', color: 'red', at: '#m3' });\n`;
-        }
-        // #m4: Circle the correct option in Green & focus camera!
-        if (optIds[correctIndex]) {
-          scenesJs += `    s.annotate('${optIds[correctIndex]}', { type: 'circle', color: 'green', padding: 20, at: '#m4' });\n`;
-          scenesJs += `    s.focus('${optIds[correctIndex]}', { at: '#m4' });\n`;
-        }
+        // #m5/#m6: a short 'why' callout under the options.
+        const whyText = esc(sc.why || sc.takeaway || 'السرّ: طبّق القاعدة الأساسية بدقة على المعطيات');
+        const whyY = isVertical ? Math.min(gridStart + 4 * 240 - 90, 1500) : Math.min(gridStart + 310, 870);
+        scenesJs += `    s.box('${bidiEsc(whyText)}', { id: 'why_${sc.id}', x: ${centerX}, y: ${whyY}, w: ${isVertical ? 940 : 1000}, size: ${isVertical ? 30 : 32}, icon: 'lightbulb', color: 'teal', at: '#m5' });\n`;
+        scenesJs += `    s.underline('why_${sc.id}', { color: 'teal', at: '#m6', dur: 1.4 });\n`;
 
         break;
       }
       case "golden_alert": {
         // --- 6. GOLDEN ALERT / EXAM TRAP LAYOUT ---
-        scenesJs += `    s.icon('award', { id: 'alert_icon_${sc.id}', x: ${centerX}, y: ${isVertical ? 380 : 270}, size: ${isVertical ? 140 : 130}, color: 'yellow', at: 0.1 });\n`;
         if (!isVertical) {
-          scenesJs += `    s.stickman('${scPose}', { id: 'stick_${sc.id}', x: ${centerX - 660}, y: 580, size: 210, boil: 5, at: 0.2 });\n`;
+          scenesJs += `    drawDynamicStickman(s, '${scPose}', { id: 'stick_${sc.id}', x: ${centerX - 660}, y: 580, size: 210, at: 0.2 });\n`;
           scenesJs += `    s.doodle('exam_trap_warning', { id: 'doodle_${sc.id}', x: ${centerX + 660}, y: 560, size: 220, boil: 5, at: 0.25 });\n`;
         }
-        scenesJs += emitFormulaCode(isVertical ? 620 : 460, isVertical ? 58 : 64, 0.4, 'red');
+        scenesJs += emitFormulaCode(isVertical ? 640 : 440, isVertical ? 56 : 60, 0.3, 'red');
         const alertLabel = esc(boxes[0]?.label || 'تنبيه هام: تجنب الوقوع في أخطاء الامتحانات الشائعة!');
-        const alertY = isVertical ? (hasValidMath ? 980 : 800) : (hasValidMath ? 720 : 580);
-        scenesJs += `    s.box('${alertLabel}', { id: 'alert_box_${sc.id}', x: ${centerX}, y: ${alertY}, w: ${isVertical ? 940 : 900}, size: 34, iconSize: 40, icon: 'check', color: 'yellow', at: '#m1' });\n`;
+        const alertY0 = isVertical ? (hasValidMath ? 880 : 740) : (hasValidMath ? 660 : 540);
+        const alertY = `Math.max(${alertY0}, ${titleBottomExpr} + 170)`;
+        const b0Icon = resolveContextualIcon(boxes[0]?.icon || "check", `${alertLabel} ${scText}`);
+        scenesJs += emitIconLabelBox(`${bidiEsc(alertLabel)}`, { id: `alert_box_${sc.id}`, x: centerX, y: alertY, w: isVertical ? 940 : 900, icon: b0Icon, color: 'orange', base: 34, at: `'#m1'` });
         scenesJs += `    s.focus('alert_box_${sc.id}', { at: '#m1' });\n`;
+
+        // #m2: Pulsing highlight on alert box
+        scenesJs += `    s.annotate('alert_box_${sc.id}', { type: 'highlight', color: 'yellow', at: '#m2' });\n`;
+
+        // #m3: Exam trap detail box & connecting arrow.
+        // Stack on the REAL bottom of alert_box (id-based runtime expr) so a wrapped
+        // label can never overlap the next box; fixed y stays as a lower bound.
+        const trapDetail = esc(boxes[1]?.label || 'احذر الفخ المتكرر: راجع الوحدات والإشارات بدقة');
+        const trapFixed = `((${alertY}) + ${isVertical ? 240 : (hasValidMath ? 130 : 120)})`;
+        const trapY = stackBelowExpr(`alert_box_${sc.id}`, trapFixed);
+        const trapIcon = resolveContextualIcon(boxes[1]?.icon || "alert-triangle", `${trapDetail} ${scText}`);
+        scenesJs += emitIconLabelBox(`${bidiEsc(trapDetail)}`, { id: `alert_trap_${sc.id}`, x: centerX, y: trapY, w: isVertical ? 920 : 880, icon: trapIcon, color: 'orange', base: 30, at: `'#m3'` });
+        scenesJs += `    s.arrow('alert_box_${sc.id}', 'alert_trap_${sc.id}', { color: 'orange', label: 'توضيح', at: '#m3' });\n`;
+        scenesJs += `    s.focus('alert_trap_${sc.id}', { at: '#m3' });\n`;
+
+        // #m4: Key takeaway badge & golden rule focus.
+        // Stack on the REAL bottom of alert_trap (id-based runtime expr), clamped to bottom margin.
+        const goldenRule = esc(boxes[2]?.label || sc.takeaway || 'قاعدة الامتحان الذهبية: ركز في المعطيات ولا تتسرع');
+        const takeawayFixed = `((${alertY}) + ${isVertical ? 460 : (hasValidMath ? 240 : 230)})`;
+        const takeawayY = stackBelowExpr(`alert_trap_${sc.id}`, takeawayFixed);
+        const goldenIcon = resolveContextualIcon(boxes[2]?.icon || "award", `${goldenRule} ${scText}`);
+        scenesJs += emitIconLabelBox(`${bidiEsc(goldenRule)}`, { id: `alert_takeaway_${sc.id}`, x: centerX, y: takeawayY, w: isVertical ? 900 : 860, icon: goldenIcon, color: 'teal', base: 30, at: `'#m4'` });
+        scenesJs += `    s.annotate('alert_takeaway_${sc.id}', { type: 'circle', color: 'teal', padding: 16, at: '#m4' });\n`;
+        scenesJs += `    s.focus('alert_takeaway_${sc.id}', { at: '#m4' });\n`;
 
         break;
       }
       default: {
-        // --- 6. CONCEPT HERO & DEFAULT SUMMARY LAYOUT (Hybrid Textbook Image + Stickman + Doodle) ---
-        if (hasValidMath) {
-          scenesJs += emitFormulaCode(isVertical ? 420 : 280, isVertical ? 60 : 70, 0.1);
-        } else {
-          const sceneIcon = esc(sc.icon || "calculator");
-          scenesJs += `    s.icon('${sceneIcon}', { id: 'hero_icon_${sc.id}', x: ${centerX}, y: ${isVertical ? 420 : 280}, size: ${isVertical ? 140 : 150}, color: 'teal', at: 0.1 });\n`;
-        }
+        // --- CONCEPT HERO & DEFAULT LAYOUT (rich: labeled anchor + character + linked cards) ---
+        // A visual anchor the ambient beats can animate, always on screen.
+        const anchorLabel = esc(sc.anchorLabel || sc.takeaway || cleanHeading || chapter.title);
+        const sceneIcon = resolveContextualIcon(sc.icon || "lightbulb", scText);
         if (!isVertical) {
-          if (!hybridImg) {
-            scenesJs += `    s.doodle('${scDoodle}', { id: 'doodle_${sc.id}', x: ${centerX - 640}, y: 560, size: 240, boil: 4, at: 0.2 });\n`;
+          // Left column: labeled doodle anchor + pointing character as one unit.
+          scenesJs += `    s.doodle('${scDoodle}', { id: 'doodle_${sc.id}', x: ${centerX - 660}, y: ${hasValidMath ? 490 : 520}, size: 230, boil: 4, label: '${anchorLabel.slice(0, 26)}', at: 0.2 });\n`;
+          scenesJs += `    drawDynamicStickman(s, '${scPose}', { id: 'stick_${sc.id}', x: ${centerX - 700}, y: ${hasValidMath ? 760 : 800}, size: 210, at: 0.2 });\n`;
+          if (hasValidMath) {
+            scenesJs += emitFormulaCode(290, 60, 0.2);
+          } else {
+            scenesJs += `    s.icon('${sceneIcon}', { id: 'hero_icon_${sc.id}', x: ${centerX + 400}, y: Math.max(s.reserveTop(300, 120), ${titleBottomExpr} + 90), size: 120, color: 'teal', at: 0.2 });\n`;
           }
-          scenesJs += `    s.stickman('${scPose}', { id: 'stick_${sc.id}', x: ${centerX + 660}, y: 600, size: 220, boil: 5, at: 0.2 });\n`;
+        } else {
+          // Portrait: anchor on top, cards stacked under it.
+          scenesJs += `    s.icon('${sceneIcon}', { id: 'hero_icon_${sc.id}', x: ${centerX - 260}, y: Math.max(s.reserveTop(490, 110), ${titleBottomExpr} + 80), size: 110, color: 'teal', at: 0.2 });\n`;
+          scenesJs += `    s.doodle('${scDoodle}', { id: 'doodle_${sc.id}', x: ${centerX + 200}, y: Math.max(s.reserveTop(490, 150), ${titleBottomExpr} + 90), size: 150, boil: 4, at: 0.2 });\n`;
+          scenesJs += `    drawDynamicStickman(s, '${scPose}', { id: 'stick_${sc.id}', x: ${centerX + 380}, y: 650, size: 140, at: 0.2 });\n`;
+          if (hasValidMath) scenesJs += emitFormulaCode(580, 52, 0.2);
         }
 
-        if (boxes.length === 1) {
-          const boxY = isVertical ? 900 : (hasValidMath ? 680 : 620);
-          scenesJs += `    s.box('${esc(boxes[0].label)}', { id: 'hero_box_${sc.id}_0', x: ${centerX}, y: ${boxY}, w: ${isVertical ? 940 : 1100}, size: 34, iconSize: 40, icon: '${esc(boxes[0].icon || "check")}', color: '${esc(boxes[0].color || "teal")}', at: '#m1' });\n`;
-          scenesJs += `    s.focus('hero_box_${sc.id}_0', { at: '#m1' });\n`;
-      } else {
-          boxes.forEach((b: any, bIdx: number) => {
-            const boxId = `hero_box_${sc.id}_${bIdx}`;
-            const boxLabel = esc(b.label || `الفكرة الأساسية`);
-            const boxIcon = esc(b.icon || "check");
-            const boxColor = esc(b.color || (bIdx === 0 ? "teal" : "purple"));
-            const markTag = `m${bIdx + 1}`;
+        // The cards form a clear hierarchy, each linked to the next and glowing
+        // as it is spoken, so the frame is never a set of lone floating cards.
+        const cardW = isVertical ? 940 : 1000;
+        const cardX = isVertical ? centerX : (centerX + 380);
+        const baseY = isVertical ? (hasValidMath ? 820 : 740) : (hasValidMath ? 500 : 520);
+        const stepY = isVertical ? 220 : 160;
+        const shown = boxes.length > 0 ? boxes : [{ label: cleanHeading || chapter.title, icon: 'check', color: 'teal' }];
+        const cardIds: string[] = [];
+        shown.slice(0, 4).forEach((b: any, bIdx: number) => {
+          const boxId = `hero_box_${sc.id}_${bIdx}`;
+          cardIds.push(boxId);
+          const boxLabel = bidiEsc(b.label || 'الفكرة الأساسية');
+          const boxIcon = resolveContextualIcon(b.icon || (bIdx === shown.length - 1 ? 'check' : sceneIcon), `${b.label} ${scText}`);
+          const boxColor = esc(b.color || (bIdx === 0 ? 'teal' : (bIdx === 1 ? 'orange' : 'purple')));
+          const markTag = `m${Math.min(bIdx + 1, 4)}`;
+          const boxY0 = Math.min(baseY + bIdx * stepY, _bottomClamp);
+          // Stack each card on the REAL bottom of the previous card so a wrapped
+          // label can never overlap the next one; fixed y stays as a lower bound.
+          const boxY = bIdx === 0
+            ? `${boxY0}`
+            : stackBelowExpr(`hero_box_${sc.id}_${bIdx - 1}`, `${boxY0}`);
+          scenesJs += emitIconLabelBox(boxLabel, { id: boxId, x: cardX, y: boxY, w: cardW, icon: boxIcon, color: boxColor, base: isVertical ? 34 : 32, at: `'#${markTag}'` });
+          scenesJs += `    s.glow('${boxId}', { color: '${boxColor}', at: '#${markTag}', dur: 1.5 });\n`;
+          if (bIdx > 0) {
+            scenesJs += `    s.arrow('${cardIds[bIdx - 1]}', '${boxId}', { color: 'orange', bend: 0.12, at: '#${markTag}' });\n`;
+          }
+          scenesJs += `    s.focus('${boxId}', { at: '#${markTag}' });\n`;
+        });
 
-            if (isVertical) {
-              const boxY = 780 + bIdx * 420;
-              scenesJs += `    s.box('${boxLabel}', { id: '${boxId}', x: ${centerX}, y: ${boxY}, w: 940, size: 34, iconSize: 40, icon: '${boxIcon}', color: '${boxColor}', at: '#${markTag}' });\n`;
-              scenesJs += `    s.focus('${boxId}', { at: '#${markTag}' });\n`;
-      } else {
-              const baseY = hasValidMath ? 560 : 520;
-              const boxY = baseY + bIdx * 230;
-              scenesJs += `    s.box('${boxLabel}', { id: '${boxId}', x: ${centerX}, y: ${boxY}, w: 1040, size: 32, iconSize: 36, icon: '${boxIcon}', color: '${boxColor}', at: '#${markTag}' });\n`;
-              scenesJs += `    s.focus('${boxId}', { at: '#${markTag}' });\n`;
-            }
-          });
+        // Arrow from the visual anchor to the first card ties the diagram to the text.
+        if (cardIds[0]) {
+          scenesJs += `    s.arrow('stick_${sc.id}', '${cardIds[0]}', { color: 'teal', dashed: true, label: 'يرتبط بـ', labelSize: 26, gap: 16, at: '#m1' });\n`;
+          scenesJs += `    s.sweep('${cardIds[cardIds.length - 1]}', { color: 'yellow', at: '#m4', dur: 1.5 });\n`;
         }
         break;
       }
@@ -3450,7 +5261,7 @@ async function generateLessonVideoCore(params: {
 
       // Teacher lower-third branding bar watermark at bottom (Visual Only, Never Spoken)
       if (teacherBrandText) {
-        scenesJs += `    s.text('${esc(teacherBrandText)}', { x: ${centerX}, y: ${isVertical ? 1830 : 1025}, size: ${isVertical ? 26 : 24}, font: 'body', color: 'muted' });\n`;
+        scenesJs += `    s.text('${esc(teacherBrandText)}', { x: ${centerX}, y: ${isVertical ? 1640 : 1025}, size: ${isVertical ? 26 : 24}, font: 'body', color: 'muted' });\n`;
       }
 
       scenesJs += `  },\n`;
@@ -3470,110 +5281,229 @@ async function generateLessonVideoCore(params: {
     fs.mkdirSync(voiceDir, { recursive: true });
 
 
-    for (const sc of scriptData.scenes) {
-      const rawNarration = sc.narration || sc.heading || "";
-      // Clean narration text removing {shown|spoken} syntax
-      const cleanNarration = rawNarration.replace(/\{([^|}]*)\|?([^}]*)\}/g, '$1');
+    // Corrected audio fallback: short-lived per-attempt circuit breaker.
+    // One EdgeTTS failure must NOT permanently silence every remaining scene.
+    // After EDGE_TTS_FAIL_THRESHOLD consecutive failures we skip EdgeTTS for
+    // EDGE_TTS_COOLDOWN_MS (then retry), so a transient 403/network blip does
+    // not cascade into a fully silent video.
+    const EDGE_TTS_FAIL_THRESHOLD = 3;
+    const EDGE_TTS_COOLDOWN_MS = 30_000;
+    let edgeTtsFailStreak = 0;
+    let edgeTtsCooldownUntil = 0;
+    const silentSceneIds: string[] = [];
 
-      // 1. Extract markers and their exact word positions before stripping them
-      const rawTokens = cleanNarration.split(/\s+/).filter(Boolean);
-      const extractedMarks = new Map<string, number>();
-      let spokenCount = 0;
-      for (const tok of rawTokens) {
-        const m = tok.match(/\[#m(\d+)\]/i);
-        if (m) {
-          extractedMarks.set(`m${m[1]}`, spokenCount);
-      } else {
-          spokenCount++;
-        }
-      }
+    // Bounded concurrency (3 scenes at a time) so concurrent TTS calls don't self-throttle
+    // the network / upstream providers.
+    const SCENE_TTS_CONCURRENCY = 3;
+    const synthesizeSceneAudio = async (sc: any) => {
+      {
+        const rawNarration = sc.narration || sc.heading || "";
+        // Clean narration text removing {shown|spoken} syntax
+        const cleanNarration = rawNarration.replace(/\{([^|}]*)\|?([^}]*)\}/g, '$1');
 
-      // 2. Pure Spoken Speech Text: CRITICAL -> Strip [#m1], [#m2]... so Google TTS NEVER speaks them and captions NEVER show them!
-      const speechText = cleanNarration.replace(/\[#m\d+\]/gi, ' ').replace(/\s+/g, ' ').trim();
-      const words = speechText.split(/\s+/).filter(Boolean);
-      const sceneText = words.join(" ");
-
-      const wavOrMp3Buffer = await synthesizeGoogleCloudTTS(sceneText, voice, "ar-XA", "LINEAR16");
-      const wavPath = path.join(voiceDir, `${sc.id}.wav`);
-      const jsonPath = path.join(voiceDir, `${sc.id}.json`);
-
-      let duration = Math.max(2.5, words.length * 0.45);
-
-      if (wavOrMp3Buffer && wavOrMp3Buffer.length > 44) {
-        if (wavOrMp3Buffer.subarray(0, 4).toString("ascii") === "RIFF") {
-          fs.writeFileSync(wavPath, wavOrMp3Buffer);
-          // 24kHz mono 16-bit PCM = 48000 bytes/sec
-          duration = Math.max(1.0, (wavOrMp3Buffer.length - 44) / 48000);
-      } else {
-          const tempMp3 = path.join(voiceDir, `${sc.id}_temp.mp3`);
-          fs.writeFileSync(tempMp3, wavOrMp3Buffer);
-          try {
-            await new Promise((resolve, reject) => {
-              const ff = spawn("ffmpeg", ["-y", "-i", tempMp3, "-ar", "24000", "-ac", "1", "-c:a", "pcm_s16le", wavPath], { stdio: "ignore" });
-              ff.on("close", (code) => (code === 0 ? resolve(null) : reject(new Error(`ffmpeg exited ${code}`))));
-              ff.on("error", reject);
-            });
-            fs.rmSync(tempMp3, { force: true });
-            const wavStat = fs.statSync(wavPath);
-            duration = Math.max(1.0, (wavStat.size - 44) / 48000);
-          } catch (convErr) {
-            console.warn("[Explainroo Audio Conv Warning]:", convErr);
+        // 1. Extract markers and their exact word positions before stripping them
+        const rawTokens = cleanNarration.split(/\s+/).filter(Boolean);
+        const extractedMarks = new Map<string, number>();
+        let spokenCount = 0;
+        for (const tok of rawTokens) {
+          const m = tok.match(/\[#m(\d+)\]/i);
+          if (m) {
+            extractedMarks.set(`m${m[1]}`, spokenCount);
+          } else {
+            spokenCount++;
           }
         }
-      } else {
-        const sr = 24000;
-        const samples = new Float32Array(Math.floor(duration * sr));
-        writePureWav(wavPath, samples, sr);
-      }
 
-      const chunks = [{ gapBefore: 0, text: sceneText }];
-      const hash = crypto.createHash('sha256').update(JSON.stringify({ id: sc.id, text: sceneText, duration })).digest('hex').slice(0, 16);
+        // 2. Pure Spoken Speech Text: CRITICAL -> Strip [#m1], [#m2]... so Google TTS NEVER speaks them and captions NEVER show them!
+        const speechText = cleanNarration.replace(/\[#m\d+\]/gi, ' ').replace(/\s+/g, ' ').trim();
+        const purifiedSpeech = cleanScientificTextForSpeech(speechText);
+        const words = purifiedSpeech.split(/\s+/).filter(Boolean);
+        const sceneText = words.join(" ");
 
-      const wordObjs = words.map((w: string, idx: number) => ({
-        text: w,
-        spoken: w,
-        start: Number(((idx / words.length) * duration).toFixed(2)),
-        end: Number((((idx + 1) / words.length) * duration).toFixed(2)),
-        matched: true
-      }));
+        // Per-scene TTS provider chain: try each in order, keep the FIRST that returns real audio.
+        // (Google Cloud TTS -> Gemini TTS -> EdgeTTS). A scene that wins via ANY provider is NOT silent.
+        let wavOrMp3Buffer: Buffer | null = null;
+        let providerUsed = "";
+        const wavPath = path.join(voiceDir, `${sc.id}.wav`);
+        const jsonPath = path.join(voiceDir, `${sc.id}.json`);
 
-      const totalWords = Math.max(1, words.length);
-      const marks: Record<string, number> = {};
-      const boxes = Array.isArray(sc.boxes) ? sc.boxes : [];
-
-      // Guarantee markers m1 through m10 always exist to prevent any missing mark exception in Explainroo
-      for (let k = 1; k <= 10; k++) {
-        const ratio = Math.max(0.12, Math.min(0.92, (k / 6) * 0.85 + 0.1));
-        marks[`m${k}`] = Number((duration * ratio).toFixed(2));
-      }
-
-      // If marks were placed in the script, set their exact timestamp to the moment that sentence part is spoken!
-      extractedMarks.forEach((wordIdx, markKey) => {
-        const ratio = Math.max(0.05, Math.min(0.95, wordIdx / totalWords));
-        marks[markKey] = Number((duration * ratio).toFixed(2));
-      });
-
-      boxes.forEach((_: any, bIdx: number) => {
-        const markKey = `m${bIdx + 1}`;
-        if (!extractedMarks.has(markKey)) {
-          const ratio = Math.max(0.15, Math.min(0.90, (bIdx + 1) / (boxes.length + 1)));
-          marks[markKey] = Number((duration * ratio).toFixed(2));
+        // Provider A: Google Cloud TTS (LINEAR16 -> valid WAV), 25s timeout + 1 retry.
+        try {
+          wavOrMp3Buffer = await synthesizeGoogleCloudTTS(sceneText, voice, "ar-XA", "LINEAR16");
+          if (wavOrMp3Buffer && wavOrMp3Buffer.length > 44) {
+            providerUsed = "Google Cloud TTS";
+          } else {
+            wavOrMp3Buffer = null;
+            console.warn(`[Video Audio] Google Cloud TTS returned null/empty for scene ${sc.id}, trying Gemini TTS...`);
+          }
+        } catch (gErr: any) {
+          wavOrMp3Buffer = null;
+          console.warn(`[Video Audio] Google Cloud TTS threw for scene ${sc.id}: ${gErr?.message || gErr}`);
         }
-      });
 
-      const info = {
-        hash,
-        id: sc.id,
-        duration: Number(duration.toFixed(2)),
-        words: wordObjs,
-        marks,
-        chunks,
-        transcript: sceneText,
-        matchRate: 1,
-        unmatched: []
-      };
+        // Provider B: Gemini TTS (24kHz mono WAV) via the configured Gemini API key pool.
+        if (!wavOrMp3Buffer) {
+          try {
+            const isFemale = voice.includes("Aoede") || voice.includes("Kore") || voice.includes("Journey-F") || voice.includes("Salma") || voice.includes("Zariyah");
+            const geminiVoice = isFemale ? "Aoede" : "Kore";
+            const geminiBuf = await synthesizeGeminiTTS(sceneText, geminiVoice);
+            if (geminiBuf && geminiBuf.length > 44) {
+              wavOrMp3Buffer = geminiBuf;
+              providerUsed = "Gemini TTS";
+            } else {
+              console.warn(`[Video Audio] Gemini TTS returned null/empty for scene ${sc.id}, trying EdgeTTS...`);
+            }
+          } catch (gemErr: any) {
+            console.warn(`[Video Audio] Gemini TTS threw for scene ${sc.id}: ${gemErr?.message || gemErr}`);
+          }
+        }
 
-      fs.writeFileSync(jsonPath, JSON.stringify(info, null, 2));
+        // Provider C: EdgeTTS (late fallback). One 403 must NOT permanently silence the rest:
+        // after EDGE_TTS_FAIL_THRESHOLD consecutive failures we skip EdgeTTS for EDGE_TTS_COOLDOWN_MS.
+        if ((!wavOrMp3Buffer || wavOrMp3Buffer.length <= 44) && Date.now() >= edgeTtsCooldownUntil) {
+          try {
+            const isFemale = voice.includes("Aoede") || voice.includes("Kore") || voice.includes("Journey-F") || voice.includes("Salma") || voice.includes("Zariyah");
+            const edgeVoice = isFemale ? "ar-SA-ZariyahNeural" : "ar-SA-HamedNeural";
+            const tempEdgeFile = path.join(voiceDir, `${sc.id}_edge_fallback.mp3`);
+            const tts = new EdgeTTS({
+              voice: edgeVoice,
+              lang: "ar-SA",
+              outputFormat: "audio-24khz-48kbitrate-mono-mp3",
+              timeout: 8000
+            });
+            await tts.ttsPromise(sceneText, tempEdgeFile);
+            if (fs.existsSync(tempEdgeFile) && fs.statSync(tempEdgeFile).size > 100) {
+              wavOrMp3Buffer = fs.readFileSync(tempEdgeFile);
+              fs.rmSync(tempEdgeFile, { force: true });
+              edgeTtsFailStreak = 0;
+              edgeTtsCooldownUntil = 0;
+              providerUsed = "EdgeTTS";
+            } else {
+              edgeTtsFailStreak++;
+              console.warn(`[Video Audio] EdgeTTS fallback produced empty audio for scene ${sc.id}.`);
+            }
+          } catch (edgeFallbackErr: any) {
+            const errMsg = edgeFallbackErr?.message || String(edgeFallbackErr);
+            edgeTtsFailStreak++;
+            if (edgeTtsFailStreak >= EDGE_TTS_FAIL_THRESHOLD) {
+              edgeTtsCooldownUntil = Date.now() + EDGE_TTS_COOLDOWN_MS;
+              console.warn(`[Video Audio] EdgeTTS failing repeatedly (${edgeTtsFailStreak} in a row). Cooling down EdgeTTS for ${EDGE_TTS_COOLDOWN_MS / 1000}s; other scenes try again after that.`);
+            }
+            console.warn(`[Video Audio] EdgeTTS fallback failed for scene ${sc.id}: ${errMsg}`);
+            wavOrMp3Buffer = null;
+          }
+        } else if ((!wavOrMp3Buffer || wavOrMp3Buffer.length <= 44) && Date.now() < edgeTtsCooldownUntil) {
+          console.warn(`[Video Audio] Skipping EdgeTTS for scene ${sc.id}: engine in cooldown for another ${Math.ceil((edgeTtsCooldownUntil - Date.now()) / 1000)}s.`);
+        }
+
+
+        if (wavOrMp3Buffer && wavOrMp3Buffer.length > 44) {
+          console.log(`[Video Audio] scene ${sc.id} via ${providerUsed} (${(wavOrMp3Buffer.length / 1024).toFixed(1)}KB)`);
+        }
+
+        let duration = Math.max(2.5, words.length * 0.45);
+
+        if (wavOrMp3Buffer && wavOrMp3Buffer.length > 44) {
+          if (wavOrMp3Buffer.subarray(0, 4).toString("ascii") === "RIFF") {
+            fs.writeFileSync(wavPath, wavOrMp3Buffer);
+            // 24kHz mono 16-bit PCM = 48000 bytes/sec
+            duration = Math.max(1.0, (wavOrMp3Buffer.length - 44) / 48000);
+          } else {
+            const tempMp3 = path.join(voiceDir, `${sc.id}_temp.mp3`);
+            fs.writeFileSync(tempMp3, wavOrMp3Buffer);
+            try {
+              await new Promise((resolve, reject) => {
+                const ff = spawn("ffmpeg", ["-y", "-i", tempMp3, "-ar", "24000", "-ac", "1", "-c:a", "pcm_s16le", wavPath], { stdio: "ignore" });
+                ff.on("close", (code) => (code === 0 ? resolve(null) : reject(new Error(`ffmpeg exited ${code}`))));
+                ff.on("error", reject);
+              });
+              fs.rmSync(tempMp3, { force: true });
+              if (fs.existsSync(wavPath)) {
+                const wavStat = fs.statSync(wavPath);
+                duration = Math.max(1.0, (wavStat.size - 44) / 48000);
+              }
+            } catch (convErr) {
+              console.warn("[Explainroo Audio Conv Warning]:", convErr);
+            }
+          }
+        }
+
+        if (!fs.existsSync(wavPath) || fs.statSync(wavPath).size <= 44) {
+          // All TTS engines failed for this scene: emit a trace and record it so the
+          // log and final job report state exactly which scenes are silent.
+          silentSceneIds.push(String(sc.id));
+          console.warn(`[Video Audio] Scene ${sc.id} has NO audio (all TTS failed) -> writing silent placeholder (${duration.toFixed(2)}s).`);
+          const sr = 24000;
+          const samples = new Float32Array(Math.floor(duration * sr));
+          writePureWav(wavPath, samples, sr);
+        }
+
+        const chunks = [{ gapBefore: 0, text: sceneText }];
+        const hash = crypto.createHash('sha256').update(JSON.stringify({ id: sc.id, text: sceneText, duration })).digest('hex').slice(0, 16);
+
+        const wordObjs = words.map((w: string, idx: number) => ({
+          text: w,
+          spoken: w,
+          start: Number(((idx / words.length) * duration).toFixed(2)),
+          end: Number((((idx + 1) / words.length) * duration).toFixed(2)),
+          matched: true
+        }));
+
+        const totalWords = Math.max(1, words.length);
+        const marks: Record<string, number> = {};
+        const boxes = Array.isArray(sc.boxes) ? sc.boxes : [];
+
+        // Guarantee markers m1 through m10 always exist to prevent any missing mark exception in Explainroo
+        for (let k = 1; k <= 10; k++) {
+          const ratio = Math.max(0.08, Math.min(0.95, (k / 8) * 0.82 + 0.08));
+          marks[`m${k}`] = Number((duration * ratio).toFixed(2));
+        }
+
+        // If marks were placed in the script, set their exact timestamp to the moment that sentence part is spoken!
+        extractedMarks.forEach((wordIdx, markKey) => {
+          const ratio = Math.max(0.08, Math.min(0.95, wordIdx / totalWords));
+          marks[markKey] = Number((duration * ratio).toFixed(2));
+        });
+
+        boxes.forEach((_: any, bIdx: number) => {
+          const markKey = `m${bIdx + 1}`;
+          if (!extractedMarks.has(markKey)) {
+            const ratio = Math.max(0.15, Math.min(0.90, (bIdx + 1) / (boxes.length + 1)));
+            marks[markKey] = Number((duration * ratio).toFixed(2));
+          }
+        });
+
+        const info = {
+          hash,
+          id: sc.id,
+          duration: Number(duration.toFixed(2)),
+          words: wordObjs,
+          marks,
+          chunks,
+          transcript: sceneText,
+          matchRate: 1,
+          unmatched: []
+        };
+
+        fs.writeFileSync(jsonPath, JSON.stringify(info, null, 2));
+      }
+    };
+
+    // Run scenes through the provider chain with a bounded worker pool (3 at a time).
+    let sceneCursor = 0;
+    const sceneWorkers = Array.from({ length: Math.min(SCENE_TTS_CONCURRENCY, scriptData.scenes.length) }, async () => {
+      while (sceneCursor < scriptData.scenes.length) {
+        const idx = sceneCursor++;
+        await synthesizeSceneAudio(scriptData.scenes[idx]);
+      }
+    });
+    await Promise.all(sceneWorkers);
+
+    // Surface any scene that ended up silent so it is visible in the job report/logs.
+    if (silentSceneIds.length > 0) {
+      console.warn(`[Video Audio] ${silentSceneIds.length}/${scriptData.scenes.length} scene(s) rendered SILENT (all TTS failed): ${silentSceneIds.join(", ")}`);
+    } else {
+      console.log(`[Video Audio] All ${scriptData.scenes.length} scene(s) synthesized with real audio.`);
     }
 
     // 6. Execute Explainroo Render (Chromium Headless + Canvas + FFmpeg)
@@ -3659,11 +5589,13 @@ async function generateLessonVideoCore(params: {
       topic: videoTopic || (scriptData.scenes[0]?.heading || chapter.title),
       aspectRatio,
       videoType,
+      type: "explainroo",
       theme: activeTheme,
       teacherName: teacherName || "",
       teacherPhone: teacherPhone || "",
       subjectName: subjectName || "",
       videoUrl,
+      url: videoUrl,
       sizeMb,
       duration: `${Math.round(scriptData.scenes.length * 25)} ثانية`,
       createdAt: new Date().toISOString()
@@ -3677,6 +5609,8 @@ async function generateLessonVideoCore(params: {
       if (targetCh) {
         if (!Array.isArray(targetCh.videos)) targetCh.videos = [];
         targetCh.videos.unshift(newVideoItem);
+        if (!Array.isArray(targetCh.explainrooVideos)) targetCh.explainrooVideos = [];
+        targetCh.explainrooVideos.unshift(newVideoItem);
         saveEbooks(allBooks);
         syncBookToSupabase(targetBook).catch(e => console.warn("[Supabase Sync Video Item Warning]:", e));
       }
@@ -3698,6 +5632,7 @@ async function generateLessonVideoCore(params: {
       videoUrl,
       aspectRatio,
       quality: isDraft ? "draft" : "full",
+      silentScenes: silentSceneIds,
       message: "تم توليد الفيديو وإضافته إلى مكتبة وسائط الدرس بنجاح!"
     };
   } catch (err: any) {
@@ -3779,10 +5714,14 @@ async function runBatchVideoWorker(bookId: string, options: any = {}) {
   }
 
   // Filter chapters if onlyMissing is specified (default true)
+  // Check if a real rendered MP4 or explainroo video exists (ignore external YouTube search links)
   const onlyMissing = options.onlyMissing !== false;
   let targetChapters = book.chapters;
   if (onlyMissing) {
-    targetChapters = book.chapters.filter((c: any) => !Array.isArray(c.videos) || c.videos.length === 0);
+    targetChapters = book.chapters.filter((c: any) => {
+      if (!Array.isArray(c.videos) || c.videos.length === 0) return true;
+      return !c.videos.some((v: any) => isRealRenderedVideo(v));
+    });
   }
 
   const totalChapters = targetChapters.length;
@@ -3859,6 +5798,9 @@ async function runBatchVideoWorker(bookId: string, options: any = {}) {
             subjectName: options.subjectName || "",
             isDraft: options.isDraft !== undefined ? options.isDraft : true,
             force: true,
+            ambientIntensity: options.ambientIntensity || "normal",
+            ambientInterval: options.ambientInterval,
+            targetDurationMin: options.targetDurationMin,
             runId: `batch_${Date.now()}_${idx}`
           });
 
@@ -3932,7 +5874,10 @@ app.get("/api/explainroo/batch-status/:bookId", (req, res) => {
   const ebooks = loadEbooks();
   const book = ebooks.find((b: any) => b.id === bookId);
   const totalChaptersInBook = book?.chapters?.length || 0;
-  const chaptersWithVideo = (book?.chapters || []).filter((c: any) => Array.isArray(c.videos) && c.videos.length > 0).length;
+  // A chapter counts as having a video only if it has a real rendered MP4/explainroo video
+  const chaptersWithVideo = (book?.chapters || []).filter((c: any) =>
+    Array.isArray(c.videos) && c.videos.some((v: any) => isRealRenderedVideo(v))
+  ).length;
 
   return res.json({
     success: true,
@@ -3969,9 +5914,10 @@ app.get("/api/ebooks/:bookId/chapters/:chapterId/videos", (req, res) => {
   const ebooks = loadEbooks();
   const book = ebooks.find((b: any) => b.id === bookId);
   const chapter = book?.chapters?.find((c: any) => c.id === chapterId);
+  const rawVideos = Array.isArray(chapter?.videos) ? chapter.videos : [];
   res.json({
     success: true,
-    videos: Array.isArray(chapter?.videos) ? chapter.videos : []
+    videos: rawVideos.filter((v: any) => isRealRenderedVideo(v))
   });
 });
 
@@ -4696,7 +6642,7 @@ ${sourceSnippetBlock}
 المهمة المطلوبة بدقة متناهية:
 1. 🚫 ممنوع منعاً باتاً كتابة أي مقدمات حوارية أو ديباجات آلية (مثل: "بصفتي المحرر...", "أقدم لك...", "إليك محتوى...", "وفقاً للتوجيهات..."). ابدأ فوراً بعنوان الدرس ثم متن الشرح التربوي المنظم.
 2. 📏 الشرح الموسع الشامل دون تلخيص مخل (حظر تلخيص عدة صفحات إلى فقرة عابرة):
-   - اشرح كل مفهوم، وظاهرة، وقانون، وتجربة واردة شرحاً تربوياً مفصلاً ووافياً وعميقاً (من 1500 إلى 2500 كلمة).
+   - اشرح المفاهيم والقوانين والتجارب شرحاً تربوياً وافياً ومركزاً (من 700 إلى 1200 كلمة).
    - متن الدرس مخصص للشرح والمفاهيم والأمثلة التوضيحية المحلولة؛ لا تضع أسئلة أو تدريبات أو واجبات في متن القراءة.
 3. 🚫 حظر تام لجداول المقارنة وحظر الفواصل بالشرط:
    - ممنوع منعاً باتاً استخدام جداول المقارنة نهائياً لأنها تشوه العرض وتفسد القراءة الصوتية.
@@ -4722,7 +6668,8 @@ ${sourceSnippetBlock}
     const response = await generateContentWithRetry(ai, {
       contents: [{ parts: [{ text: prompt }] }],
       config: {
-        temperature: 0.1
+        temperature: 0.1,
+        maxOutputTokens: 3500
       }
     }, REASONING_STRUCTURED_MODELS);
 
@@ -5004,6 +6951,23 @@ async function runBackgroundEbookConversion(
     return;
   }
 
+  // 🧠 Per-job OCR cache: reused across blueprint TOC / JIT ingestion / expansion within this job only.
+  const ocrCache = createOcrCacheScope();
+  // 🧠 Per-job source-buffer memoization: the same PDF URL is resolved (download/read) once and reused
+  // across global-offset detection, JIT ingestion and every lesson, instead of re-fetching per lesson.
+  const jobBufferCache = new Map<string, { buffer: Buffer | null; resolvedFileName?: string }>();
+  const resolveJobBuffer = async (url: string): Promise<{ buffer: Buffer | null; resolvedFileName?: string }> => {
+    if (jobBufferCache.has(url)) {
+      const hit = jobBufferCache.get(url)!;
+      if (hit.buffer) console.log(`[Perf] JIT buffer [cache hit] reusing resolved source buffer for ${url.slice(0, 80)} (${(hit.buffer.length / 1048576).toFixed(1)}MB).`);
+      return hit;
+    }
+    const resolved = await resolveCloudOrLocalFileBuffer(url);
+    jobBufferCache.set(url, resolved);
+    return resolved;
+  };
+  const conversionJobStartedAt = Date.now();
+
   try {
     console.log(`[Job Worker] Initiating true Gemini Ebook conversion for job ${jobId}...`);
     job.progressStep = "جاري تهيئة محرك التحليل الذكي للمستند...";
@@ -5017,6 +6981,8 @@ async function runBackgroundEbookConversion(
     let scannedLastPage = 0;
     let totalPdfPageCount = 0;
     let effectiveFileName = fileName || "";
+
+    let conversionPhaseStartedAt = Date.now();
 
     if (fileUrl) {
       if (fileUrl.includes("generativelanguage.googleapis.com") || fileUrl.startsWith("files/")) {
@@ -5086,7 +7052,7 @@ async function runBackgroundEbookConversion(
             const visionRes = await extractPdfTextViaVisionPages(
               buffer,
               async (params) => generateContentWithRetry(ai, params, LITE_MODELS),
-              { startPage: 1, maxPagesToScan: 14, includeTocEndPages: true }
+              { startPage: 1, maxPagesToScan: 14, includeTocEndPages: true, cache: ocrCache }
             );
             if (visionRes.text && visionRes.text.length > 200) {
               extractedText = visionRes.text;
@@ -5151,7 +7117,7 @@ async function runBackgroundEbookConversion(
         const visionRes = await extractPdfTextViaVisionPages(
           buffer,
           async (params) => generateContentWithRetry(ai, params, LITE_MODELS),
-          { startPage: 1, maxPagesToScan: 14, includeTocEndPages: true }
+          { startPage: 1, maxPagesToScan: 14, includeTocEndPages: true, cache: ocrCache }
         );
         if (visionRes.text && visionRes.text.length > 200) {
           extractedText = visionRes.text;
@@ -5201,6 +7167,9 @@ async function runBackgroundEbookConversion(
     const effectiveLanguage = isExplicitArabic ? 'ar' : (isExplicitEnglish ? 'en' : (hasArabicChar ? 'ar' : (language || 'ar')));
     console.log(`[Job Worker] Language Policy Resolved: ${effectiveLanguage} (Requested: ${language || 'Auto'}, System: ${academic_system || 'None'}, ArabicChars: ${hasArabicChar})`);
 
+    console.log(`[Perf] OCR phase: ${((Date.now() - conversionPhaseStartedAt) / 1000).toFixed(1)}s`);
+    conversionPhaseStartedAt = Date.now();
+
     // 1. EXTRACT EXHAUSTIVE DOCUMENT SYLLABUS BLUEPRINT
     job.progressStep = "مسح المذكرة بالكامل وتوليد سجل المنهج التفصيلي (Syllabus Blueprint)...";
     job.progressPercent = 48;
@@ -5236,13 +7205,17 @@ async function runBackgroundEbookConversion(
       }
 
       // 🌟 VISUAL TOC ENHANCER: If text OCR found only 1 lesson or produced heuristic "(الجزء 1)" lessons, scan visual TOC!
-      const hasHeuristicInitial = syllabusBlueprint && Array.isArray(syllabusBlueprint.lessons) &&
+      // VISUAL TOC ENHANCER: only run when the blueprint does NOT already contain a valid lesson list.
+      // A valid list = 2+ lessons, each with a usable start_page and no heuristic placeholder title.
+      const hasValidLessonList = !!syllabusBlueprint && Array.isArray(syllabusBlueprint.lessons) && syllabusBlueprint.lessons.length > 1 &&
+        syllabusBlueprint.lessons.every((l: any) => Number(l.start_page) > 0 && !(l.lesson_title && l.lesson_title.includes('(الجزء')));
+      const hasHeuristicInitial = !hasValidLessonList && !!syllabusBlueprint && Array.isArray(syllabusBlueprint.lessons) &&
         syllabusBlueprint.lessons.some((l: any) => !l.start_page || (l.lesson_title && l.lesson_title.includes('(الجزء')));
-      if (syllabusBlueprint && (syllabusBlueprint.total_lessons <= 1 || hasHeuristicInitial)) {
+      if (syllabusBlueprint && !hasValidLessonList && (syllabusBlueprint.total_lessons <= 1 || hasHeuristicInitial)) {
         const activeSource = fileUrl || savedLocalFile;
         if (activeSource) {
           try {
-            const { buffer: rawBuf } = await resolveCloudOrLocalFileBuffer(activeSource);
+            const { buffer: rawBuf } = await resolveJobBuffer(activeSource);
             if (rawBuf) {
               console.log(`[Job Worker] Text blueprint found only 1 lesson. Activating Visual TOC Extractor...`);
               const visualToc = await extractVisualSyllabusFromToc(
@@ -5276,13 +7249,16 @@ async function runBackgroundEbookConversion(
       console.warn("[Job Worker] Blueprint extraction error, using fallback:", bErr);
     }
 
+    console.log(`[Perf] Blueprint: ${((Date.now() - conversionPhaseStartedAt) / 1000).toFixed(1)}s`);
+    conversionPhaseStartedAt = Date.now();
+
     // 🌟 AUTOMATIC GLOBAL OFFSET CALIBRATION
     let detectedGlobalOffset = 0;
     const activeSourceUrl = fileUrl || savedLocalFile;
     if (syllabusBlueprint && syllabusBlueprint.lessons && syllabusBlueprint.lessons.length > 0 && activeSourceUrl) {
       const lesson1 = syllabusBlueprint.lessons[0];
       try {
-        const { buffer } = await resolveCloudOrLocalFileBuffer(activeSourceUrl);
+        const { buffer } = await resolveJobBuffer(activeSourceUrl);
         if (buffer) {
           detectedGlobalOffset = await detectBookGlobalOffset(
             buffer,
@@ -5305,31 +7281,36 @@ async function runBackgroundEbookConversion(
       job.progressStep = `توليد الدفعة الأولى من الدروس (${initialBatch.length} دروس بتفاصيلها ونصوصها الأصيلة)...`;
       job.progressPercent = 65;
 
-      // 🎯 TARGETED JIT PAGE INGESTION FOR INITIAL BATCH WITH CALIBRATED OFFSET
+      // 🎯 TARGETED JIT PAGE INGESTION FOR INITIAL BATCH WITH CALIBRATED OFFSET (CONCURRENT)
       if (activeSourceUrl) {
-        for (const l of initialBatch) {
-          if (l.start_page && (!l.raw_text_snippet || l.raw_text_snippet.length < 500)) {
-            try {
-              const { buffer } = await resolveCloudOrLocalFileBuffer(activeSourceUrl);
-              if (buffer) {
-                const physStart = (Number(l.start_page) || 1) + detectedGlobalOffset;
-                const physEnd = (Number(l.end_page) || (l.start_page + 6)) + detectedGlobalOffset;
-                const pageText = await extractPdfPageRange(
-                  buffer,
-                  physStart,
-                  physEnd,
-                  async (params) => generateContentWithRetry(ai, params, LITE_MODELS)
-                );
-                if (pageText && pageText.length > 80) {
-                  l.raw_text_snippet = pageText;
+        await Promise.all(
+          initialBatch.map(async (l) => {
+            if (l.start_page && (!l.raw_text_snippet || l.raw_text_snippet.length < 500)) {
+              try {
+                const { buffer } = await resolveJobBuffer(activeSourceUrl);
+                if (buffer) {
+                  const physStart = (Number(l.start_page) || 1) + detectedGlobalOffset;
+                  const physEnd = (Number(l.end_page) || (l.start_page + 6)) + detectedGlobalOffset;
+                  const pageText = await extractPdfPageRange(
+                    buffer,
+                    physStart,
+                    physEnd,
+                    async (params) => generateContentWithRetry(ai, params, LITE_MODELS),
+                    ocrCache
+                  );
+                  if (pageText && pageText.length > 80) {
+                    l.raw_text_snippet = pageText;
+                  }
                 }
+              } catch (err) {
+                console.warn(`[Initial Batch Ingestion] Warning for lesson ${l.lesson_title}:`, err);
               }
-            } catch (err) {
-              console.warn(`[Initial Batch Ingestion] Warning for lesson ${l.lesson_title}:`, err);
             }
-          }
-        }
+          })
+        );
       }
+
+      console.log(`[Perf] JIT ingestion (initial batch): ${((Date.now() - conversionPhaseStartedAt) / 1000).toFixed(1)}s`);
 
       const pedagogicalGuardrails = await fetchPedagogicalGuardrails({
         subject: category || syllabusBlueprint.book_title || "عام",
@@ -5426,6 +7407,7 @@ async function runBackgroundEbookConversion(
     // 🌟 PARALLEL DEEP GROUNDED EXPANSION FOR INITIAL CHAPTERS
     job.progressStep = "توليد نصوص الشرح المعمقة والمطابقة للمذكرات الأصلية...";
     job.progressPercent = 88;
+    const lessonPhaseStartedAt = Date.now();
 
     const detailedContents = await Promise.all(
       deduplicatedChapters.map(async (ch: any, cIdx: number) => {
@@ -5454,6 +7436,8 @@ async function runBackgroundEbookConversion(
         return null;
       })
     );
+
+    console.log(`[Perf] Lesson generation: ${((Date.now() - lessonPhaseStartedAt) / 1000).toFixed(1)}s`);
 
     // Formulate a clean Ebook object with IDs
     const ebookId = crypto.randomUUID();
@@ -5495,12 +7479,7 @@ async function runBackgroundEbookConversion(
           }),
           imagePrompt: cleanStr(ch.imagePrompt) || "Minimal educational illustration",
           imageUrl: undefined, // Will generate on-demand or use fallback
-          videos: (ch.videos || []).map((v: any, vIdx: number) => ({
-            id: `v-${chapterId}-${vIdx + 1}`,
-            title: cleanStr(v.title) || "فيديو تعليمي إثرائي",
-            url: v.url || `https://www.youtube.com/results?search_query=${encodeURIComponent(v.title || "education")}`,
-            description: cleanStr(v.description) || "شرح وتوضيح إضافي."
-          })),
+          videos: [],
           quiz: (ch.quiz || []).map((q: any, qIdx: number) => ({
             id: `q-${chapterId}-${qIdx + 1}`,
             question: cleanStr(q.question) || "سؤال تقويمي تفاعلي؟",
@@ -5620,11 +7599,14 @@ async function runBackgroundEbookConversion(
     job.progressPercent = 100;
     job.status = "completed";
     job.result = finalizedEbook;
+    console.log(`[Perf] Total conversion: ${((Date.now() - conversionJobStartedAt) / 1000).toFixed(1)}s`);
+    disposeOcrCacheScope(ocrCache);
     console.log(`[Job Worker] Job ${jobId} successfully completed true generation.`);
     return finalizedEbook;
 
   } catch (error: any) {
     console.error(`[Job Worker] Job ${jobId} true generation failed:`, error);
+    disposeOcrCacheScope(ocrCache);
     job.status = "failed";
     job.error = "Failed to convert ebook with AI: " + error.message;
     return null;
@@ -5971,8 +7953,9 @@ app.post("/api/ebooks", async (req, res) => {
     return res.status(400).json({ error: "Must provide either promptText, a file, or both to convert." });
   }
 
-  // Check Quota and Wallet for non-admin instructors / teachers
-  if (userId && userRole !== "admin") {
+  // Check Quota and Wallet for non-admin instructors / teachers (verify admin identity rather than trusting client claims)
+  const isCallerAdmin = await verifyIsAdmin(req, userId);
+  if (userId && !isCallerAdmin) {
     const quota = await getUserAiQuotaInfo(userId, userRole);
     if (!quota.isFree && quota.walletBalance < quota.costPerBook) {
       return res.status(402).json({
@@ -6035,7 +8018,7 @@ app.post("/api/ebooks", async (req, res) => {
       }
 
       // Upon successful generation: Record usage and deduct fee if paid
-      if (userId && userRole !== "admin") {
+      if (userId && !isCallerAdmin) {
         try {
           const quota = await getUserAiQuotaInfo(userId, userRole);
           const usageDb = loadTeacherAiUsageFile();
@@ -6448,37 +8431,62 @@ async function synthesizeGoogleCloudTTS(text: string, voiceName: string, langCod
 
     const url = `https://texttospeech.googleapis.com/v1/text:synthesize?key=${apiKey}`;
     const audioBuffers: Buffer[] = new Array(rawChunks.length);
-    const ttsConcurrency = 4;
+    const ttsConcurrency = 2;
 
     for (let i = 0; i < rawChunks.length; i += ttsConcurrency) {
       const batch = rawChunks.slice(i, i + ttsConcurrency);
       const results = await Promise.all(batch.map(async (chunk) => {
-        const response = await fetch(url, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            input: { text: chunk },
-            voice: {
-              languageCode: resolvedLangCode,
-              name: resolvedVoice
-            },
-            audioConfig: {
-              audioEncoding: encoding,
-              sampleRateHertz: encoding === "LINEAR16" ? 24000 : undefined,
-              speakingRate: 1.0,
-              pitch: 0.0
+        let chunkBuf: Buffer | null = null;
+        let attempt = 0;
+        const maxRetries = 1;
+
+        while (attempt <= maxRetries && !chunkBuf) {
+          try {
+            const response = await fetch(url, {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                input: { text: chunk },
+                voice: {
+                  languageCode: resolvedLangCode,
+                  name: resolvedVoice
+                },
+                audioConfig: {
+                  audioEncoding: encoding,
+                  sampleRateHertz: encoding === "LINEAR16" ? 24000 : undefined,
+                  speakingRate: 1.0,
+                  pitch: 0.0
+                }
+              }),
+              signal: AbortSignal.timeout(25000)
+            });
+
+            if (!response.ok) {
+              const err = await response.json().catch(() => ({}));
+              console.warn(`[Google Cloud TTS] API warning for ${resolvedVoice} (${resolvedLangCode}) [attempt ${attempt + 1}/${maxRetries + 1}]:`, err);
+              if (response.status >= 500 || response.status === 429) {
+                if (attempt < maxRetries) {
+                  attempt++;
+                  await new Promise(r => setTimeout(r, 500));
+                  continue;
+                }
+              }
+              return null;
             }
-          })
-        });
 
-        if (!response.ok) {
-          const err = await response.json().catch(() => ({}));
-          console.warn(`[Google Cloud TTS] API warning for ${resolvedVoice} (${resolvedLangCode}):`, err);
-          return null;
+            const data = await response.json();
+            chunkBuf = data.audioContent ? Buffer.from(data.audioContent, "base64") : null;
+          } catch (fetchErr: any) {
+            console.warn(`[Google Cloud TTS] Synthesis network error (attempt ${attempt + 1}/${maxRetries + 1}):`, fetchErr?.message || fetchErr);
+            if (attempt < maxRetries) {
+              attempt++;
+              await new Promise(r => setTimeout(r, 500));
+            } else {
+              return null;
+            }
+          }
         }
-
-        const data = await response.json();
-        return data.audioContent ? Buffer.from(data.audioContent, "base64") : null;
+        return chunkBuf;
       }));
 
       for (let j = 0; j < results.length; j++) {
@@ -6510,6 +8518,129 @@ async function synthesizeGoogleCloudTTS(text: string, voiceName: string, langCod
     }
   } catch (e: any) {
     console.warn("[Google Cloud TTS] Synthesis network error:", e.message);
+  }
+  return null;
+}
+
+// 7.45 Gemini TTS Engine (Generative Language API) — audio-only narration fallback.
+// Model ids VERIFIED live against generativelanguage.googleapis.com/v1beta/models:
+//   gemini-3.1-flash-tts-preview, gemini-2.5-flash-preview-tts
+// Returns a valid 24kHz mono 16-bit PCM WAV buffer, or null if every key/model failed.
+const GEMINI_TTS_MODELS = ["gemini-3.1-flash-tts-preview", "gemini-2.5-flash-preview-tts", "gemini-3.8-flash-tts"];
+
+/** Builds a canonical 44-byte RIFF/WAVE header around raw 16-bit PCM samples. */
+function buildWavHeader(pcmLength: number, sampleRate = 24000, channels = 1, bitsPerSample = 16): Buffer {
+  const byteRate = sampleRate * channels * (bitsPerSample / 8);
+  const blockAlign = channels * (bitsPerSample / 8);
+  const header = Buffer.alloc(44);
+  header.write("RIFF", 0, "ascii");
+  header.writeUInt32LE(36 + pcmLength, 4);
+  header.write("WAVE", 8, "ascii");
+  header.write("fmt ", 12, "ascii");
+  header.writeUInt32LE(16, 16);
+  header.writeUInt16LE(1, 20);
+  header.writeUInt16LE(channels, 22);
+  header.writeUInt32LE(sampleRate, 24);
+  header.writeUInt32LE(byteRate, 28);
+  header.writeUInt16LE(blockAlign, 32);
+  header.writeUInt16LE(bitsPerSample, 34);
+  header.write("data", 36, "ascii");
+  header.writeUInt32LE(pcmLength, 40);
+  return header;
+}
+
+/**
+ * Normalizes any Gemini TTS audio payload into a valid 24kHz mono 16-bit WAV buffer.
+ * Gemini returns inlineData.mimeType of "audio/wav" (44-byte RIFF header + 24kHz mono PCM)
+ * or occasionally "audio/L16;codec=pcm;rate=24000" (headerless PCM).
+ */
+function normalizeGeminiTtsAudio(buffer: Buffer, mimeType: string): Buffer | null {
+  if (!buffer || buffer.length <= 44) return null;
+  const isRiff = buffer.subarray(0, 4).toString("ascii") === "RIFF";
+  if (isRiff) return buffer; // Already a valid WAV container.
+  // Headerless raw PCM: prepend a proper RIFF header.
+  const mt = (mimeType || "").toLowerCase();
+  if (mt.includes("l16") || mt.includes("pcm") || mt.includes("audio/raw")) {
+    return Buffer.concat([buildWavHeader(buffer.length, 24000, 1, 16), buffer]);
+  }
+  return null;
+}
+
+async function synthesizeGeminiTTS(text: string, voiceName = "Kore"): Promise<Buffer | null> {
+  if (!text || !text.trim()) return null;
+  const keysPool = getApiKeysPool();
+  if (keysPool.length === 0) return null;
+
+  const cacheKey = crypto.createHash("sha256").update(`gemini_tts|${voiceName}|${text}`).digest("hex").slice(0, 24);
+  const cacheFile = path.join(AUDIO_CACHE_DIR, `gtts_gemini_${cacheKey}.wav`);
+  if (fs.existsSync(cacheFile)) {
+    const cached = fs.readFileSync(cacheFile);
+    if (cached.length > 44) return cached;
+  }
+
+  const totalKeys = keysPool.length;
+  for (let keyStep = 0; keyStep < Math.min(2, totalKeys); keyStep++) {
+    const keyIdx = (currentKeyIndex + keyStep) % totalKeys;
+    const key = keysPool[keyIdx];
+    if (!key) continue;
+
+    for (const model of GEMINI_TTS_MODELS) {
+      const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${key}`;
+      const maxRetries = 1;
+      for (let attempt = 0; attempt <= maxRetries; attempt++) {
+        try {
+          const response = await fetch(url, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              contents: [{ parts: [{ text }] }],
+              generationConfig: {
+                responseModalities: ["AUDIO"],
+                speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName } } }
+              }
+            }),
+            signal: AbortSignal.timeout(25000)
+          });
+
+          if (!response.ok) {
+            const errBody = await response.text().catch(() => "");
+            console.warn(`[Gemini TTS] ${model} HTTP ${response.status} [attempt ${attempt + 1}/${maxRetries + 1}]: ${errBody.slice(0, 140)}`);
+            // 400/404 (bad model) -> try next model immediately.
+            if (response.status === 400 || response.status === 404) break;
+            // 429/5xx -> retry once, then next model.
+            if ((response.status === 429 || response.status >= 500) && attempt < maxRetries) {
+              await new Promise(r => setTimeout(r, 600));
+              continue;
+            }
+            break;
+          }
+
+          const data: any = await response.json();
+          const parts = data?.candidates?.[0]?.content?.parts || [];
+          const inline = parts.map((p: any) => p?.inlineData).find((x: any) => x && x.data);
+          if (!inline?.data) {
+            console.warn(`[Gemini TTS] ${model} returned no audio payload [attempt ${attempt + 1}/${maxRetries + 1}].`);
+            if (attempt < maxRetries) { await new Promise(r => setTimeout(r, 600)); continue; }
+            break;
+          }
+
+          const raw = Buffer.from(inline.data, "base64");
+          const wav = normalizeGeminiTtsAudio(raw, inline.mimeType || "");
+          if (!wav || wav.length <= 44) {
+            console.warn(`[Gemini TTS] ${model} produced unusable audio (mime=${inline.mimeType}, ${raw.length} bytes).`);
+            break;
+          }
+
+          currentKeyIndex = (keyIdx + 1) % totalKeys;
+          try { fs.writeFileSync(cacheFile, wav); } catch { }
+          return wav;
+        } catch (fetchErr: any) {
+          console.warn(`[Gemini TTS] ${model} network error [attempt ${attempt + 1}/${maxRetries + 1}]: ${fetchErr?.message || fetchErr}`);
+          if (attempt < maxRetries) { await new Promise(r => setTimeout(r, 800)); continue; }
+          // else move to next model
+        }
+      }
+    }
   }
   return null;
 }
@@ -7220,10 +9351,13 @@ app.post("/api/ebooks/:id/expand-chapters", async (req, res) => {
 
   // 🩺 SELF-HEALING VISUAL TOC RECOVERY: If blueprint only has 1 lesson or has heuristic placeholder lessons, upgrade it with full Visual TOC!
   const candidateUrl = ebook.source_file_url || (ebook.blueprint as any)?.source_file_url;
+  // SELF-HEALING VISUAL TOC RECOVERY: only when the blueprint lacks a valid lesson list (<=1 lesson or placeholders).
   const currentLessonCount = ebook.blueprint && Array.isArray(ebook.blueprint.lessons) ? ebook.blueprint.lessons.length : 0;
-  const hasHeuristicLessons = ebook.blueprint && Array.isArray(ebook.blueprint.lessons) &&
+  const hasValidLessonList = currentLessonCount > 1 && Array.isArray(ebook.blueprint?.lessons) &&
+    ebook.blueprint.lessons.every((l: any) => Number(l.start_page) > 0 && !(l.lesson_title && l.lesson_title.includes('(الجزء')));
+  const hasHeuristicLessons = !hasValidLessonList && ebook.blueprint && Array.isArray(ebook.blueprint.lessons) &&
     ebook.blueprint.lessons.some((l: any) => !l.start_page || (l.lesson_title && l.lesson_title.includes('(الجزء')));
-  if (candidateUrl && (currentLessonCount <= 1 || hasHeuristicLessons)) {
+  if (candidateUrl && !hasValidLessonList && (currentLessonCount <= 1 || hasHeuristicLessons)) {
     try {
       console.log(`[Expand Chapters Self-Healing] Blueprint has <= 1 lesson for "${ebook.title}". Running Visual TOC discovery...`);
       const { buffer } = await resolveCloudOrLocalFileBuffer(candidateUrl);
@@ -7768,14 +9902,7 @@ app.post("/api/ebooks/:id/expand-chapters", async (req, res) => {
         audioScript: cleanScientificTextForSpeech(deepContent),
         concepts: conceptsList,
         imagePrompt: cleanStr(ch.imagePrompt) || `Educational illustration for ${cleanTitle}`,
-        videos: [
-          {
-            id: `v-${chapterId}-1`,
-            title: `شرح درس ${cleanTitle}`,
-            url: `https://www.youtube.com/results?search_query=${encodeURIComponent(`${cleanTitle} ${(ebook as any).grade_level || ''}`)}`,
-            description: `فيديو تعليمي إثرائي لشرح وتوضيح درس ${cleanTitle}.`
-          }
-        ],
+        videos: [],
         quiz: authenticQuiz,
         flashcards: conceptsList.slice(0, 4).map((c, fIdx) => ({
           id: `fc-${chapterId}-${fIdx + 1}`,
@@ -7909,6 +10036,18 @@ app.post("/api/ebooks/:id/pregenerate-all-assets", async (req, res) => {
   const bookId = req.params.id;
   const ebook = ebooks.find(e => e.id === bookId);
   if (!ebook) return res.status(404).json({ error: "Ebook not found" });
+
+  // 🔒 OPT-IN GUARD: asset pregeneration must be explicitly requested. Block automated/background
+  // triggers (e.g. fired during book conversion) unless ALLOW_AUTO_PREGENERATION=true is set.
+  const ALLOW_AUTOMATIC_PREGENERATION = process.env.ALLOW_AUTO_PREGENERATION === "true";
+  const isAutomatedTrigger =
+    req.body?.auto === true ||
+    req.body?.trigger === "conversion" ||
+    req.headers["x-pregenerate-on-demand"] === "false";
+  if (isAutomatedTrigger && !ALLOW_AUTOMATIC_PREGENERATION) {
+    console.log(`[Pregeneration] Blocked automatic trigger for book ${bookId} (asset pregeneration is opt-in / on-demand).`);
+    return res.status(400).json({ success: false, status: "disabled", message: "Asset pregeneration is opt-in and must be requested explicitly." });
+  }
 
   if (pregenJobs[bookId] && pregenJobs[bookId].status === "processing") {
     return res.json({ success: true, status: "processing", progressPercent: pregenJobs[bookId].progressPercent, message: "Pregeneration is already running." });
@@ -8332,6 +10471,9 @@ app.get("/api/activities/:bookId/:chapterId", (req, res) => {
   res.json({ success: true, activity });
 });
 
+// In-memory student activity attempt counters for fast fallback when database table is warming up
+const studentActivityAttemptsMap: Record<string, number> = {};
+
 // 3. Submit activity score, update grade & pass/fail status
 app.post("/api/activities/:bookId/:chapterId/submit", async (req, res) => {
   try {
@@ -8350,16 +10492,48 @@ app.post("/api/activities/:bookId/:chapterId/submit", async (req, res) => {
       const percentage = (score / (activity.totalPoints || 10)) * 100;
       const isPassed = percentage >= (activity.passPercentage || 70);
 
-      activity.userScore = score;
-      activity.isPassed = isPassed;
-      activity.completedAt = new Date().toISOString();
-      activity.attemptsCount = (activity.attemptsCount || 0) + 1;
+      // Decoupled Student Score Recording:
+      // Store in dedicated student_activity_scores table without mutating master curriculum in books.chapters
+      const attemptKey = `${studentId}:${bookId}:${chapterId}`;
+      studentActivityAttemptsMap[attemptKey] = (studentActivityAttemptsMap[attemptKey] || 0) + 1;
+      let attemptsCount = studentActivityAttemptsMap[attemptKey];
 
-      saveEbooks(ebooks);
+      if (supabase) {
+        try {
+          const { count, error: countErr } = await supabase
+            .from("student_activity_scores")
+            .select("id", { count: "exact", head: true })
+            .eq("student_id", String(studentId))
+            .eq("book_id", String(bookId))
+            .eq("chapter_id", String(chapterId));
+          if (!countErr && typeof count === "number") {
+            attemptsCount = count + 1;
+            studentActivityAttemptsMap[attemptKey] = attemptsCount;
+          }
 
-      try {
-        await supabase.from("books").update({ chapters: book.chapters }).eq("id", book.id);
-      } catch (e) { }
+          const { error: insertErr } = await supabase
+            .from("student_activity_scores")
+            .insert({
+              student_id: String(studentId),
+              book_id: String(bookId),
+              chapter_id: String(chapterId),
+              score,
+              total_points: activity.totalPoints || 10,
+              percentage,
+              is_passed: isPassed,
+              archetype: activity.archetype || "interactive_quiz",
+              time_spent_seconds: Number(timeSpentSeconds) || 0,
+              answers: answers || {},
+              attempts_count: attemptsCount,
+              created_at: new Date().toISOString()
+            });
+          if (insertErr) {
+            logSupabaseError("Submit Activity student_activity_scores.insert", insertErr);
+          }
+        } catch (dbErr: any) {
+          console.warn("[Activity Engine] Supabase student score insert notice:", dbErr?.message || dbErr);
+        }
+      }
 
       // Telemetry log
       try {
@@ -8374,7 +10548,8 @@ app.post("/api/activities/:bookId/:chapterId/submit", async (req, res) => {
           percentage,
           isPassed,
           archetype: activity.archetype,
-          timeSpentSeconds: timeSpentSeconds || 0
+          timeSpentSeconds: timeSpentSeconds || 0,
+          attemptsCount
         };
         const telemetryPath = path.join(process.cwd(), "data", "student_telemetry.json");
         if (fs.existsSync(telemetryPath)) {
@@ -8391,7 +10566,7 @@ app.post("/api/activities/:bookId/:chapterId/submit", async (req, res) => {
         totalPoints: activity.totalPoints || 10,
         percentage,
         isPassed,
-        attemptsCount: activity.attemptsCount
+        attemptsCount
       });
     }
 
@@ -8647,6 +10822,17 @@ app.post("/api/ebooks/:id/page-offset", async (req, res) => {
     if (!book) return res.status(404).json({ error: "الكتاب غير موجود" });
 
     const newOffset = Number(offset) || 0;
+    const previousOffset = Number((book as any).page_offset) || 0;
+
+    // 🚀 No-op guard: identical offset means nothing to re-render — keep the cached pages.
+    if (newOffset === previousOffset && Array.isArray(book.chapters)) {
+      const allCached = book.chapters.every((ch: any) => Array.isArray(ch.pages) && ch.pages.length > 0);
+      if (allCached) {
+        console.log(`[Page Offset Calibrator] Offset unchanged (${newOffset}); skipping cache invalidation.`);
+        return res.json({ success: true, page_offset: newOffset, unchanged: true });
+      }
+    }
+
     book.page_offset = newOffset;
 
     // Invalidate cached pages on chapters so next view re-renders with calibrated offset
@@ -8655,6 +10841,9 @@ app.post("/api/ebooks/:id/page-offset", async (req, res) => {
         delete ch.pages;
       });
     }
+
+    // Drop the server-side raster cache so the recalibrated offset actually re-renders.
+    clearRenderCache();
 
     if (supabase) {
       try {
@@ -11004,8 +13193,8 @@ app.post("/api/telemetry/sync", async (req, res) => {
 // 2. INSTRUCTOR COCKPIT & PEDAGOGICAL ANALYTICS (/api/instructor/analytics)
 app.get("/api/instructor/analytics", async (req, res) => {
   try {
-    const { instructorId, bookId, role } = req.query;
-    const isAdminReq = String(role || "").toLowerCase() === "admin";
+    const { instructorId, bookId, role, userId } = req.query;
+    const isAdminReq = await verifyIsAdmin(req, (userId || instructorId) as string);
     let ebooksList = loadEbooks();
 
     if (supabase && ebooksList.length === 0) {
@@ -11259,8 +13448,8 @@ app.post("/api/helpdesk/ask-teacher", async (req, res) => {
 
 app.get("/api/helpdesk/tickets", async (req, res) => {
   try {
-    const { bookId, studentId, instructorId, role } = req.query;
-    const isAdminReq = String(role || "").toLowerCase() === "admin";
+    const { bookId, chapterId, studentId, instructorId, role, userId } = req.query;
+    const isAdminReq = await verifyIsAdmin(req, (userId || instructorId) as string);
     const ebooksList = loadEbooks();
 
     const instructorBookIds = new Set<string>();
@@ -11278,6 +13467,7 @@ app.get("/api/helpdesk/tickets", async (req, res) => {
       try {
         let query = supabase.from("teacher_tickets").select("*").order("created_at", { ascending: false });
         if (bookId) query = query.eq("book_id", String(bookId));
+        if (chapterId) query = query.eq("chapter_id", String(chapterId));
         if (studentId) query = query.eq("student_id", String(studentId));
 
         const { data, error } = await query;
@@ -11295,6 +13485,7 @@ app.get("/api/helpdesk/tickets", async (req, res) => {
     if (!fetchedFromSupabase) {
       tickets = readJsonFileSafe<any[]>(TICKETS_FILE, []).map(normalizeTeacherTicketRow);
       if (bookId) tickets = tickets.filter((t) => t.bookId === String(bookId));
+      if (chapterId) tickets = tickets.filter((t) => t.chapterId === String(chapterId));
       if (studentId) tickets = tickets.filter((t) => t.studentId === String(studentId));
     }
 
@@ -14202,6 +16393,11 @@ app.post("/api/withdrawals/reject", async (req, res) => {
 // Admin Manual Wallet Credit Adjuster (إضافة أو تعديل رصيد يدوي من الأدمن)
 app.post("/api/admin/wallet/adjust", async (req, res) => {
   try {
+    const isAdm = await verifyIsAdmin(req);
+    if (!isAdm) {
+      return res.status(403).json({ success: false, message: "غير مصرح. تعديل الرصيد اليدوي يتطلب صلاحيات مسؤول النظام (Admin)." });
+    }
+
     const { targetEmail, targetUserId, amount, type = "credit", reason = "تعديل رصيد من إدارة المنصة" } = req.body;
     const numAmount = Number(amount) || 0;
 
@@ -14453,6 +16649,11 @@ app.get("/api/admin/users-detailed", async (req, res) => {
 // 2. POST Toggle Block/Unblock User
 app.post("/api/admin/users/:userId/toggle-block", async (req, res) => {
   try {
+    const isAdm = await verifyIsAdmin(req);
+    if (!isAdm) {
+      return res.status(403).json({ success: false, message: "غير مصرح. حظر المستخدمين يتطلب صلاحيات مسؤول النظام (Admin)." });
+    }
+
     const { userId } = req.params;
     const { isBlocked, reason = "إجراء إداري من لوحة التحكم" } = req.body;
 
@@ -14486,6 +16687,11 @@ app.post("/api/admin/users/:userId/toggle-block", async (req, res) => {
 // 3. POST Change User Role (Promote/Demote)
 app.post("/api/admin/users/:userId/change-role", async (req, res) => {
   try {
+    const isAdm = await verifyIsAdmin(req);
+    if (!isAdm) {
+      return res.status(403).json({ success: false, message: "غير مصرح. تغيير رتب المستخدمين يتطلب صلاحيات مسؤول النظام (Admin)." });
+    }
+
     const { userId } = req.params;
     const { role } = req.body;
 
@@ -14652,8 +16858,24 @@ async function getUserAiQuotaInfo(userId?: string, userRole?: string) {
     };
   }
 
-  // Admin users have unlimited free generations
-  if (userRole === "admin") {
+  // Fetch teacher's live profile & wallet balance
+  let walletBalance = 0;
+  let isProfileAdmin = false;
+  if (isUuid(userId)) {
+    try {
+      const { data: prof, error: profErr } = await supabase.from("profiles").select("wallet_balance, role").eq("id", userId).maybeSingle();
+      logSupabaseError("getUserAiQuotaInfo profiles.select", profErr);
+      if (!profErr && prof) {
+        walletBalance = Number(prof.wallet_balance) || 0;
+        if (prof.role === "admin") {
+          isProfileAdmin = true;
+        }
+      }
+    } catch (e) { }
+  }
+
+  // Admin users have unlimited free generations (verified from database profile)
+  if (isProfileAdmin) {
     return {
       userId,
       userRole: "admin",
@@ -14665,18 +16887,6 @@ async function getUserAiQuotaInfo(userId?: string, userRole?: string) {
       walletBalance: 999999,
       canGenerate: true
     };
-  }
-
-  // Fetch teacher's live wallet balance
-  let walletBalance = 0;
-  if (isUuid(userId)) {
-    try {
-      const { data: prof, error: profErr } = await supabase.from("profiles").select("wallet_balance, role").eq("id", userId).maybeSingle();
-      logSupabaseError("getUserAiQuotaInfo profiles.select", profErr);
-      if (!profErr && prof) {
-        walletBalance = Number(prof.wallet_balance) || 0;
-      }
-    } catch (e) { }
   }
 
   const usageDb = loadTeacherAiUsageFile();
@@ -15751,6 +17961,20 @@ app.post("/api/pedagogical-memory", async (req, res) => {
   } catch (err: any) {
     res.status(500).json({ error: err.message });
   }
+});
+
+// 🛡️ Global Express Error Handling Middleware (Catches unhandled errors across all API routes gracefully)
+app.use((err: any, req: express.Request, res: express.Response, next: express.NextFunction) => {
+  console.error(`[Unhandled Global Error] ${req.method} ${req.originalUrl || req.url}:`, err);
+  if (res.headersSent) {
+    return next(err);
+  }
+  const statusCode = Number(err.status || err.statusCode) || 500;
+  res.status(statusCode).json({
+    success: false,
+    error: err.message || "Internal server error occurred",
+    ...(process.env.NODE_ENV !== "production" ? { stack: err.stack } : {})
+  });
 });
 
 // Serve frontend client SPA

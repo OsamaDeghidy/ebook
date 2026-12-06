@@ -1,0 +1,18 @@
+[
+  {
+    "id": "ticket_1796440861820_c81yw",
+    "full_name": "E2E Test Student",
+    "email": "e2e-student@example.com",
+    "phone_whatsapp": "+201099988877",
+    "category": "technical",
+    "priority": "high",
+    "subject": "E2E Support Lifecycle Check",
+    "message": "Testing full support ticket lifecycle via HTTP",
+    "role": "student",
+    "status": "resolved",
+    "created_at": "2026-12-05T03:21:01.820Z",
+    "admin_notes": "Investigating E2E",
+    "admin_reply": "Issue resolved in E2E verification.",
+    "resolved_at": "2026-12-05T03:21:10.097Z"
+  }
+]

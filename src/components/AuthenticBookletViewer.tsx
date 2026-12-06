@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { 
   ChevronRight, ChevronLeft, ZoomIn, ZoomOut, Maximize2, 
   Minimize2, RefreshCw, BookOpen, FileText, CheckCircle2,
@@ -45,13 +45,47 @@ export default function AuthenticBookletViewer({
   const [pageOffset, setPageOffset] = useState<number>(0);
   const [isCalibrating, setIsCalibrating] = useState(false);
 
+  // 🚀 Client-side page cache: avoids a second full render when the effect re-fires or the
+  // offset re-calibration produces the same pages. Keyed by bookId::chapterId::offset.
+  const pagesCacheRef = useRef<Map<string, { pages: BookletPage[]; pageOffset: number; message?: string }>>(new Map());
+  const inFlightRef = useRef<Map<string, Promise<any>>>(new Map());
+
+  const fetchChapterPages = useCallback(async (offsetKey: string) => {
+    const cacheKey = `${bookId}::${chapterId}::${offsetKey}`;
+    const cached = pagesCacheRef.current.get(cacheKey);
+    if (cached) return cached;
+    const existing = inFlightRef.current.get(cacheKey);
+    if (existing) return existing;
+
+    const request = fetch(`/api/ebooks/${bookId}/chapters/${chapterId}/pages`)
+      .then(res => res.json())
+      .then(data => {
+        const entry = {
+          pages: Array.isArray(data.pages) ? data.pages : [],
+          pageOffset: data.pageOffset !== undefined ? Number(data.pageOffset) || 0 : 0,
+          message: data.message,
+          success: data.success
+        };
+        // Only memoize successful, non-empty results so transient errors are retryable.
+        if (entry.success && entry.pages.length > 0) {
+          pagesCacheRef.current.set(cacheKey, entry);
+        }
+        return entry;
+      })
+      .finally(() => {
+        inFlightRef.current.delete(cacheKey);
+      });
+
+    inFlightRef.current.set(cacheKey, request);
+    return request;
+  }, [bookId, chapterId]);
+
   useEffect(() => {
     let isMounted = true;
     setIsLoading(true);
     setLoadError(null);
 
-    fetch(`/api/ebooks/${bookId}/chapters/${chapterId}/pages`)
-      .then(res => res.json())
+    fetchChapterPages('init')
       .then(data => {
         if (!isMounted) return;
         if (data.pageOffset !== undefined) {
@@ -65,7 +99,7 @@ export default function AuthenticBookletViewer({
           setLoadError(data.message || 'لم تتوفر صفحات مصورة مباشرة لهذا الفصل بعد.');
         }
       })
-      .catch(err => {
+      .catch(() => {
         if (!isMounted) return;
         setLoadError('تعذر الاتصال بخدمة استدعاء صفحات المذكرة.');
       })
@@ -76,7 +110,7 @@ export default function AuthenticBookletViewer({
     return () => {
       isMounted = false;
     };
-  }, [bookId, chapterId]);
+  }, [fetchChapterPages]);
 
   const handleAdjustOffset = async (delta: number) => {
     setIsCalibrating(true);
@@ -88,16 +122,19 @@ export default function AuthenticBookletViewer({
         body: JSON.stringify({ offset: newOffset })
       });
       const data = await res.json();
-      if (data.success) {
-        setPageOffset(newOffset);
-        // Reload pages with the calibrated offset
-        setIsLoading(true);
-        const pagesRes = await fetch(`/api/ebooks/${bookId}/chapters/${chapterId}/pages`);
-        const pagesData = await pagesRes.json();
-        if (pagesData.success && Array.isArray(pagesData.pages)) {
-          setPages(pagesData.pages);
-          setActivePageIndex(0);
-        }
+      if (!data.success) return;
+
+      setPageOffset(newOffset);
+
+      // Server confirmed the offset was unchanged -> reuse the already-rendered pages (no re-render).
+      if (data.unchanged && pages.length > 0) return;
+
+      // Serve from the client cache when this offset was already rendered; otherwise fetch once.
+      setIsLoading(true);
+      const pagesData = await fetchChapterPages(`off${newOffset}`);
+      if (pagesData.success && Array.isArray(pagesData.pages) && pagesData.pages.length > 0) {
+        setPages(pagesData.pages);
+        setActivePageIndex(0);
       }
     } catch (e) {
       console.warn("Offset adjustment error:", e);
@@ -345,24 +382,38 @@ export default function AuthenticBookletViewer({
       {/* 📑 BOTTOM THUMBNAILS CAROUSEL */}
       {totalPages > 1 && (
         <div className="bg-white border border-gray-200 rounded-2xl p-3 shadow-xs flex items-center justify-center gap-3 overflow-x-auto">
-          {pages.map((p, idx) => (
-            <button
-              key={idx}
-              onClick={() => setActivePageIndex(idx)}
-              className={`relative shrink-0 rounded-xl overflow-hidden border-2 transition-all p-1 cursor-pointer flex flex-col items-center gap-1 ${
-                activePageIndex === idx 
-                  ? 'border-indigo-600 ring-2 ring-indigo-300 scale-105 bg-indigo-50' 
-                  : 'border-gray-200 hover:border-gray-400 bg-gray-50 opacity-70 hover:opacity-100'
-              }`}
-            >
-              <img 
-                src={p.dataUrl} 
-                alt={`مصغرة ${p.pageNumber}`} 
-                className="w-16 h-20 object-cover rounded-lg shadow-2xs" 
-              />
-              <span className="text-[10px] font-bold text-slate-800">ص {p.pageNumber}</span>
-            </button>
-          ))}
+          {pages.map((p, idx) => {
+            const isVisibleWindow = Math.abs(idx - activePageIndex) <= 4;
+            return (
+              <button
+                key={idx}
+                onClick={() => setActivePageIndex(idx)}
+                className={`relative shrink-0 rounded-xl overflow-hidden border-2 transition-all p-1 cursor-pointer flex flex-col items-center gap-1 ${
+                  activePageIndex === idx 
+                    ? 'border-indigo-600 ring-2 ring-indigo-300 scale-105 bg-indigo-50' 
+                    : 'border-gray-200 hover:border-gray-400 bg-gray-50 opacity-70 hover:opacity-100'
+                }`}
+              >
+                <div className="w-16 h-20 bg-slate-100 rounded-lg overflow-hidden flex items-center justify-center shadow-2xs">
+                  {isVisibleWindow ? (
+                    <img 
+                      src={p.dataUrl} 
+                      alt={`مصغرة ${p.pageNumber}`} 
+                      loading="lazy"
+                      decoding="async"
+                      className="w-16 h-20 object-cover" 
+                    />
+                  ) : (
+                    <div className="w-full h-full flex flex-col items-center justify-center text-slate-400 bg-slate-100 text-[10px] font-medium">
+                      <span>📄</span>
+                      <span>{p.pageNumber}</span>
+                    </div>
+                  )}
+                </div>
+                <span className="text-[10px] font-bold text-slate-800">ص {p.pageNumber}</span>
+              </button>
+            );
+          })}
         </div>
       )}
 
