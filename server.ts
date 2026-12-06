@@ -5104,12 +5104,12 @@ async function generateLessonVideoCore(params: {
           scenesJs += `    s.arrow('${id0}', '${id1}', { color: 'orange', label: 'مقارنة', at: '#m2' });\n`;
         } else {
           const compY = hasValidMath ? 580 : 540;
-          scenesJs += `    drawDynamicStickman(s, 'explaining', { id: 'stick_${sc.id}', x: ${centerX - 720}, y: compY, size: 220, at: 0.2 });\n`;
+          scenesJs += `    drawDynamicStickman(s, 'explaining', { id: 'stick_${sc.id}', x: ${centerX - 720}, y: ${compY}, size: 220, at: 0.2 });\n`;
           scenesJs += emitIconLabelBox(`${bidiEsc(b0.label)}`, { id: id0, x: centerX - 300, y: compY, w: 640, icon: b0Icon, color: esc(b0.color || "teal"), base: 32, at: `'#m1'` });
           scenesJs += `    s.focus('${id0}', { at: '#m1' });\n`;
           scenesJs += emitIconLabelBox(`${bidiEsc(b1.label)}`, { id: id1, x: centerX + 400, y: compY, w: 640, icon: b1Icon, color: esc(b1.color || "orange"), base: 32, at: `'#m2'` });
           scenesJs += `    s.focus('${id1}', { at: '#m2' });\n`;
-          scenesJs += `    s.box('مقابل', { x: ${centerX + 50}, y: compY, minW: 130, size: 30, iconSize: 51, icon: 'scale', color: 'purple', at: '#m2' });\n`;
+          scenesJs += `    s.box('مقابل', { x: ${centerX + 50}, y: ${compY}, minW: 130, size: 30, iconSize: 51, icon: 'scale', color: 'purple', at: '#m2' });\n`;
           scenesJs += `    s.arrow('${id0}', '${id1}', { color: 'orange', label: 'مقارنة', at: '#m2' });\n`;
         }
 
