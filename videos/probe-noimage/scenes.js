@@ -42,13 +42,13 @@ function conceptMindmap(s, sc, boxes) {
   });
   const formulaBottom = () => { const b = s.get(formulaId); return b ? Math.round(b.y + b.h / 2) : 0; };
 
-  // Concept-only anchor: a drawn diagram hero card (NO s.image).
+  // Concept-only anchor: a drawn diagram hero card on the RIGHT in RTL.
   const anchorId = 'crop_hero_' + sc.id;
-  card(s, sc.heading, { id: anchorId, x: cx - 480, y: s.reserveTop(Math.max(420, formulaBottom() + 80), 140), w: 820, base: 34, icon: 'compass', color: 'indigo', at: 0.2 });
-  s.annotate(anchorId, { type: 'circle', color: 'indigo', padding: 20, at: '#m1' });
+  card(s, sc.heading, { id: anchorId, x: cx + 440, y: s.reserveTop(Math.max(420, formulaBottom() + 80), 140), w: 820, base: 34, icon: 'compass', color: 'indigo', at: 0.2 });
+  s.annotate(anchorId, { type: 'box', color: 'indigo', padding: 12, at: '#m1' });
 
-  const nodeX = cx + 480;
-  const nodeW = 680;
+  const nodeX = cx - 440;
+  const nodeW = 760;
   const nodeY0 = 400;
   const nodeGap = 280;
   const n0 = 'crop_box_0_' + sc.id;
@@ -56,17 +56,17 @@ function conceptMindmap(s, sc, boxes) {
   const n2 = 'crop_takeaway_' + sc.id;
 
   card(s, boxes[0], { id: n0, x: nodeX, y: s.reserveTop(Math.max(Math.min(nodeY0, bottomClamp), formulaBottom() + 80), 120), w: nodeW, icon: 'search', color: 'teal', at: '#m2' });
-  s.arrow(anchorId, n0, { color: 'teal', label: '\u0642\u0631\u0627\u0621\u0629 \u0627\u0644\u0634\u0643\u0644', labelSize: 26, bend: 0.42, at: '#m2' });
+  s.arrow(anchorId, n0, { color: 'teal', bend: -0.05, at: '#m2' });
   s.annotate(n0, { type: 'highlight', color: 'yellow', at: '#m3' });
 
   card(s, boxes[1], { id: n1, x: nodeX, y: Math.min(Math.max(s.reserveTop(Math.min(nodeY0 + nodeGap, bottomClamp), 120), Math.round(s.get(n0).y + s.get(n0).h + 90)), bottomClamp), w: nodeW, base: 32, icon: 'check', color: 'orange', at: '#m4' });
-  s.arrow(anchorId, n1, { color: 'orange', label: '\u062a\u062d\u0644\u064a\u0644', labelSize: 26, bend: -0.1, at: '#m4' });
+  s.arrow(anchorId, n1, { color: 'orange', bend: 0.05, at: '#m4' });
   s.arrow(n0, n1, { color: 'muted', label: '\u064a\u0631\u0628\u0637', labelSize: 24, bend: 0.14, at: '#m5' });
   s.annotate(n1, { type: 'highlight', color: 'orange', at: '#m5' });
 
-  card(s, boxes[2], { id: n2, x: cx, y: Math.min(Math.max(s.reserveTop(Math.min(880, bottomClamp), 120), Math.round(s.get(n1).y + s.get(n1).h + 90)), bottomClamp), w: 1060, icon: 'award', color: 'purple', at: '#m6' });
-  s.arrow(n1, n2, { color: 'purple', bend: 0.16, label: '\u0627\u0644\u0646\u062a\u064a\u062c\u0629', labelSize: 26, at: '#m6' });
-  s.annotate(n2, { type: 'circle', color: 'teal', padding: 18, at: '#m7' });
+  card(s, boxes[2], { id: n2, x: nodeX, y: Math.min(Math.max(s.reserveTop(Math.min(920, bottomClamp), 120), Math.round(s.get(n1).y + s.get(n1).h + 90)), bottomClamp), w: nodeW, icon: 'award', color: 'purple', at: '#m6' });
+  s.arrow(n1, n2, { color: 'purple', bend: 0.12, at: '#m6' });
+  s.annotate(n2, { type: 'box', color: 'teal', padding: 10, at: '#m7' });
   s.focus(n2, { at: '#m8' });
 }
 

@@ -9,12 +9,14 @@ import {
   fetchFreeVectorSvg,
   detectVisualElementsOnPage,
   extractBookletCrops,
+  extractAndPersistChapterVisualCrops,
   injectVisualAssetsIntoScenes,
   prepareChapterVisualAssets,
   normalizeIconKeyword,
   generateSvgPlaceholder,
   CropMetadata,
-  VectorSvgResult
+  VectorSvgResult,
+  ChapterVisualCrop
 } from "../../server/services/visualAssetExtractor";
 
 describe("Visual Assets Pipeline (Worker 3)", () => {
@@ -219,5 +221,73 @@ describe("Visual Assets Pipeline (Worker 3)", () => {
     assert.ok(Array.isArray(manifest.svgs));
     assert.ok(manifest.svgs.length >= 1, "Should have fetched vector SVGs");
     assert.ok(manifest.stagedPaths.length >= 1, "Should have staged paths recorded");
+  });
+
+  it("7. extractAndPersistChapterVisualCrops extracts diagrams and returns ChapterVisualCrop[]", async () => {
+    const testPagePath = path.join(tmpDir, "page_diagram.png");
+    await sharp({
+      create: {
+        width: 1000,
+        height: 1000,
+        channels: 4,
+        background: { r: 255, g: 255, b: 255, alpha: 1 }
+      }
+    })
+      .composite([
+        {
+          input: Buffer.from(`<svg width="300" height="200"><circle cx="150" cy="100" r="80" fill="#4F46E5"/></svg>`),
+          top: 100,
+          left: 100
+        }
+      ])
+      .png()
+      .toFile(testPagePath);
+
+    const mockAiRouter = async () => ({
+      success: true,
+      data: {
+        elements: [
+          {
+            description: "رسم توضيحي لتركيب الخلية",
+            type: "diagram",
+            box_2d: [100, 100, 300, 400]
+          }
+        ]
+      }
+    });
+
+    const pageCacheDir = path.join(tmpDir, "page_cache");
+    const crops = await extractAndPersistChapterVisualCrops({
+      bookId: "book_test",
+      chapterId: "ch_test",
+      pages: [{ pageNumber: 1, dataUrl: `data:image/png;base64,${fs.readFileSync(testPagePath).toString("base64")}` }],
+      pageCacheDir,
+      aiRouterFn: mockAiRouter
+    });
+
+    assert.strictEqual(crops.length, 1);
+    assert.strictEqual(crops[0].description, "رسم توضيحي لتركيب الخلية");
+    assert.ok(crops[0].url.includes("crop_1.png"));
+    assert.ok(fs.existsSync(path.join(pageCacheDir, "book_test", "ch_test", "crop_1.png")));
+  });
+
+  it("8. extractAndPersistChapterVisualCrops returns empty array when no drawings exist", async () => {
+    const mockAiRouterNoDrawings = async () => ({
+      success: true,
+      data: {
+        elements: []
+      }
+    });
+
+    const pageCacheDir = path.join(tmpDir, "page_cache_empty");
+    const crops = await extractAndPersistChapterVisualCrops({
+      bookId: "book_empty",
+      chapterId: "ch_empty",
+      pages: [{ pageNumber: 1, dataUrl: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAA=" }],
+      pageCacheDir,
+      aiRouterFn: mockAiRouterNoDrawings
+    });
+
+    assert.strictEqual(crops.length, 0, "Must return empty array when no illustrations are detected");
   });
 });

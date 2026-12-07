@@ -459,6 +459,13 @@ ${previewText}
       const startPg = Number(l.start_page) || (idx * 5 + 1);
       const endPg = Number(l.end_page) || Math.max(startPg + 3, (idx + 1) * 5);
 
+      // If start_page is beyond what was OCR'd/scanned, do not inject arbitrary front-matter slices
+      // so targeted JIT page extraction is correctly triggered on the authentic PDF pages.
+      const isLikelyFrontMatterSlice = (!hasEndingAnchor && extractedText.length < 40000 && startPg > 10);
+      if (isLikelyFrontMatterSlice) {
+        lessonRawText = "";
+      }
+
       return {
         lesson_order: idx + 1, // Strict sequential 1-based order
         lesson_title: (l.lesson_title || `الدرس ${idx + 1}`).trim(),

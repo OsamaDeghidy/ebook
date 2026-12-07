@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import remarkMath from 'remark-math';
@@ -11,7 +11,7 @@ import {
   ZoomIn, ZoomOut, Check, Clock, Maximize2, Minimize2,
   Headphones, X, Compass, FlaskConical, Scale,
   Edit3, Save, Undo, Redo, Bold, Italic, Heading1, Heading2, List, ListOrdered, Quote, Code, Eye,
-  MessageSquare, HelpCircle, Send, Bot, AlertTriangle
+  MessageSquare, HelpCircle, Send, Bot, AlertTriangle, Image as ImageIcon
 } from 'lucide-react';
 import { Chapter } from '../types';
 import { useGlobalAudio } from '../hooks/useGlobalAudio';
@@ -43,7 +43,7 @@ function extractRawText(node: any): string {
 }
 
 // Custom Markdown components for clean pedagogical rendering
-const markdownComponents = {
+const createMarkdownComponents = (onZoomImage?: (img: { src: string; alt?: string }) => void) => ({
   span: ({ className, children, ...props }: any) => {
     if (className?.includes('katex')) {
       return (
@@ -53,6 +53,44 @@ const markdownComponents = {
       );
     }
     return <span className={className} {...props}>{children}</span>;
+  },
+  img: ({ src, alt }: any) => {
+    if (!src) return null;
+    return (
+      <figure
+        className="my-5 clear-both block md:float-left md:ml-0 md:mr-6 md:mb-4 w-full md:w-5/12 lg:w-4/12 max-w-sm group text-start not-prose"
+        dir="rtl"
+      >
+        <div className="relative rounded-2xl overflow-hidden border-2 border-indigo-200/90 bg-white shadow-sm hover:shadow-md transition-all duration-300">
+          <div className="relative p-2.5 bg-gradient-to-b from-slate-50 to-indigo-50/30 flex items-center justify-center min-h-[160px] overflow-hidden">
+            <img
+              src={src}
+              alt={alt || "رسم توضيحي من المذكرة"}
+              className="max-h-72 w-auto object-contain rounded-xl transition-transform duration-300 group-hover:scale-102 cursor-pointer"
+              loading="lazy"
+              onClick={() => onZoomImage?.({ src, alt: alt || "رسم توضيحي من المذكرة" })}
+              onError={(e) => {
+                (e.target as HTMLElement).style.display = 'none';
+              }}
+            />
+            <button
+              type="button"
+              onClick={() => onZoomImage?.({ src, alt: alt || "رسم توضيحي من المذكرة" })}
+              className="absolute top-2.5 left-2.5 p-1.5 rounded-lg bg-slate-900/75 hover:bg-slate-900 text-white backdrop-blur-xs text-xs opacity-0 group-hover:opacity-100 transition-opacity flex items-center gap-1 cursor-pointer shadow-xs"
+              title="تكبير الرسم التوضيحي"
+            >
+              <Maximize2 className="w-3.5 h-3.5" />
+            </button>
+          </div>
+          {alt && (
+            <figcaption className="px-3 py-2 bg-slate-100/95 border-t border-indigo-100 text-[11px] font-bold text-slate-700 flex items-center gap-1.5 leading-snug">
+              <span className="w-2 h-2 rounded-full bg-indigo-600 shrink-0"></span>
+              <span className="line-clamp-2">{alt}</span>
+            </figcaption>
+          )}
+        </div>
+      </figure>
+    );
   },
   blockquote: ({ children }: any) => {
     const rawText = extractRawText(children);
@@ -204,7 +242,7 @@ const markdownComponents = {
       </pre>
     );
   }
-};
+});
 
 interface WorkedStep {
   stepNum: number;
@@ -741,6 +779,9 @@ export function ReadSection({ chapter, bookId, isInstructorOrAdmin, isEditMode, 
   const [scrollProgress, setScrollProgress] = useState(0);
   const [readerTab, setReaderTab] = useState<'booklet_pages' | 'interleaved' | 'teacher_sos'>(initialTab || 'booklet_pages');
   const activeBookId = (chapter as any).bookId || bookId || 'active_book';
+  const [selectedZoomImage, setSelectedZoomImage] = useState<{ src: string; alt?: string } | null>(null);
+
+  const markdownComponents = useMemo(() => createMarkdownComponents((img) => setSelectedZoomImage(img)), []);
 
   useEffect(() => {
     if (initialTab) {
@@ -861,15 +902,21 @@ export function ReadSection({ chapter, bookId, isInstructorOrAdmin, isEditMode, 
       });
       const data = await res.json();
       if (data.success && data.content) {
+        const updatedVisualCrops = data.visualCrops || chapter.visualCrops || [];
+        const updatedPages = data.chapter?.pages || data.pages || chapter.pages || [];
         if (onSaveChapter) {
           await onSaveChapter({
             ...chapter,
             content: data.content,
-            originalContent: data.content
+            originalContent: data.content,
+            visualCrops: updatedVisualCrops,
+            pages: updatedPages
           });
         } else {
           chapter.content = data.content;
           chapter.originalContent = data.content;
+          chapter.visualCrops = updatedVisualCrops;
+          chapter.pages = updatedPages;
         }
         setEditedContent(data.content);
         setReaderTab('interleaved');
@@ -1107,6 +1154,7 @@ export function ReadSection({ chapter, bookId, isInstructorOrAdmin, isEditMode, 
 
     const rawNarrative = (chapter as any).audioScript || fullNarrationText;
     const cleanText = rawNarrative
+      .replace(/!\[.*?\]\(.*?\)/g, ' ')
       .replace(/^[ \t]*>[ \t]*/gm, ' ')
       .replace(/(?:^|\n)\s*>\s*/g, ' ')
       .replace(/(?:نص المذكرة الأصلي المعتمد|المصدر النصي الموثق|ماذا ستتعلم وتتقن في هذا الدرس|التشريح العلمي وتفكيك المعنى|معجم القواعد والمصطلحات الحاكمة|المسائل التدريبية والحلول النموذجية|منظومة المسائل الثلاثية الإلزامية المتدرجة|مصيدة الامتحان والقاعدة الذهبية)/gi, ' ')
@@ -1602,6 +1650,12 @@ export function ReadSection({ chapter, bookId, isInstructorOrAdmin, isEditMode, 
                 <h4 className="text-base sm:text-lg font-black text-gray-900">{chapter.title}</h4>
               </div>
             </div>
+            {chapter.visualCrops && chapter.visualCrops.length > 0 && (
+              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-black">
+                <ImageIcon className="w-3.5 h-3.5 text-emerald-600" />
+                <span>{chapter.visualCrops.length} رسومات ومخططات من المذكرة</span>
+              </span>
+            )}
           </div>
 
           <div className={`prose prose-slate max-w-none text-gray-800 leading-relaxed ${getFontSizeClass()}`}>
@@ -1732,8 +1786,53 @@ export function ReadSection({ chapter, bookId, isInstructorOrAdmin, isEditMode, 
         </div>
       )}
 
+      {/* 🔍 FULLSCREEN ZOOM MODAL FOR BOOKLET DIAGRAMS */}
+      {selectedZoomImage && (
+        <div 
+          className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4 animate-fade-in"
+          onClick={() => setSelectedZoomImage(null)}
+          dir="rtl"
+        >
+          <div 
+            className="relative max-w-4xl max-h-[90vh] bg-white rounded-3xl p-4 sm:p-6 shadow-2xl flex flex-col items-center gap-4 overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="w-full flex items-center justify-between pb-3 border-b border-gray-100">
+              <div className="flex items-center gap-2">
+                <div className="w-8 h-8 rounded-xl bg-indigo-50 text-indigo-600 flex items-center justify-center font-bold">
+                  <ImageIcon className="w-4 h-4" />
+                </div>
+                <div>
+                  <h4 className="text-xs sm:text-sm font-black text-slate-900">رسم توضيحي أصلي من المذكرة</h4>
+                  <p className="text-[10px] text-slate-500">{selectedZoomImage.alt || chapter.title}</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSelectedZoomImage(null)}
+                className="w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-700 flex items-center justify-center transition cursor-pointer"
+                title="إغلاق"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
 
+            <div className="overflow-auto max-h-[70vh] flex items-center justify-center p-2 bg-slate-50 rounded-2xl w-full">
+              <img
+                src={selectedZoomImage.src}
+                alt={selectedZoomImage.alt || "رسم توضيحي"}
+                className="max-h-[65vh] w-auto object-contain rounded-xl shadow-xs"
+              />
+            </div>
 
+            {selectedZoomImage.alt && (
+              <p className="text-xs font-bold text-slate-700 text-center max-w-xl">
+                {selectedZoomImage.alt}
+              </p>
+            )}
+          </div>
+        </div>
+      )}
 
     </div>
   );

@@ -155,6 +155,18 @@ export interface InteractiveLab {
   exerciseBank: InteractiveLabExercise[];
 }
 
+export interface ChapterVisualCrop {
+  id: string;
+  url: string;
+  filename?: string;
+  description: string;
+  pageNumber?: number;
+  box_2d?: [number, number, number, number];
+  type?: string;
+  width?: number;
+  height?: number;
+}
+
 export interface Chapter {
   id: string;
   title: string;
@@ -180,6 +192,7 @@ export interface Chapter {
   end_page?: number;
   physical_start_page?: number;
   pages?: Array<{ pageNumber: number; dataUrl: string; pageType?: string }>;
+  visualCrops?: ChapterVisualCrop[];
   exercises?: any[];
 }
 

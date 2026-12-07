@@ -13,6 +13,18 @@ export interface DetectedVisualElement {
   confidence?: number;
 }
 
+export interface ChapterVisualCrop {
+  id: string;
+  url: string;
+  filename: string;
+  description: string;
+  pageNumber: number;
+  box_2d: [number, number, number, number];
+  type?: string;
+  width?: number;
+  height?: number;
+}
+
 export interface CropMetadata {
   id: string;
   path: string; // Relative asset path, e.g. "assets/crop_1.png"
@@ -462,6 +474,174 @@ export async function extractBookletCrops(opts: {
         cropIndex++;
       } catch (cropErr) {
         console.warn(`[extractBookletCrops] Failed to crop box ${JSON.stringify(element.box_2d)}:`, cropErr);
+      }
+    }
+  }
+
+  return crops;
+}
+
+/**
+ * Extracts and persists visual diagrams from chapter booklet pages.
+ * Saves cropped images to data/page-cache and optionally uploads to Supabase Storage 'book-pages'.
+ * If the page has NO drawings or diagrams (only explanation/text), returns an empty array.
+ */
+export async function extractAndPersistChapterVisualCrops(opts: {
+  bookId: string;
+  chapterId: string;
+  pages?: Array<{ pageNumber?: number; dataUrl?: string; pageType?: string }>;
+  pageCacheDir?: string;
+  maxPagesToScan?: number;
+  maxCropsTotal?: number;
+  aiRouterFn?: (params: any) => Promise<any>;
+  uploadBufferFn?: (bucket: 'booklets' | 'book-pages' | 'book-audios' | 'book-covers', storagePath: string, buffer: Buffer, contentType: string) => Promise<string | null>;
+}): Promise<ChapterVisualCrop[]> {
+  const {
+    bookId,
+    chapterId,
+    pages,
+    pageCacheDir = path.join(process.cwd(), "data", "page-cache"),
+    maxPagesToScan = 4,
+    maxCropsTotal = 5,
+    aiRouterFn,
+    uploadBufferFn
+  } = opts;
+
+  const cleanBookId = String(bookId || "book").replace(/[^a-zA-Z0-9_-]/g, "_");
+  const cleanChapterId = String(chapterId || "ch").replace(/[^a-zA-Z0-9_-]/g, "_");
+  const targetDir = path.join(pageCacheDir, cleanBookId, cleanChapterId);
+  try {
+    if (!fs.existsSync(targetDir)) {
+      fs.mkdirSync(targetDir, { recursive: true });
+    }
+  } catch (dirErr) {
+    console.warn("[extractAndPersistChapterVisualCrops] Directory creation notice:", dirErr);
+  }
+
+  interface PageSource {
+    pageNumber: number;
+    filePath?: string;
+    buffer?: Buffer;
+  }
+  const pageSources: PageSource[] = [];
+
+  // 1. Check disk targetDir for rendered p_*.png
+  if (fs.existsSync(targetDir)) {
+    const files = fs.readdirSync(targetDir)
+      .filter(f => /^p_\d+\.(png|jpg|jpeg)$/i.test(f))
+      .sort((a, b) => {
+        const numA = parseInt(a.replace(/\D/g, "")) || 0;
+        const numB = parseInt(b.replace(/\D/g, "")) || 0;
+        return numA - numB;
+      });
+
+    for (const f of files) {
+      const pageNum = parseInt(f.replace(/\D/g, "")) || (pageSources.length + 1);
+      pageSources.push({
+        pageNumber: pageNum,
+        filePath: path.join(targetDir, f)
+      });
+    }
+  }
+
+  // 2. Check chapter pages if pageSources is empty or insufficient
+  if (pageSources.length === 0 && Array.isArray(pages)) {
+    for (let i = 0; i < pages.length; i++) {
+      const pg = pages[i];
+      if (pg?.pageType === 'exercise') continue;
+      if (pg?.dataUrl && typeof pg.dataUrl === 'string') {
+        if (pg.dataUrl.startsWith('data:image/')) {
+          const b64 = pg.dataUrl.replace(/^data:image\/\w+;base64,/, '');
+          pageSources.push({
+            pageNumber: pg.pageNumber || (i + 1),
+            buffer: Buffer.from(b64, 'base64')
+          });
+        } else if (pg.dataUrl.startsWith('/api/page-cache/')) {
+          const rel = pg.dataUrl.replace(/^\/api\/page-cache\//, '');
+          const localPath = path.join(pageCacheDir, rel);
+          if (fs.existsSync(localPath)) {
+            pageSources.push({
+              pageNumber: pg.pageNumber || (i + 1),
+              filePath: localPath
+            });
+          }
+        }
+      }
+    }
+  }
+
+  if (pageSources.length === 0) {
+    return [];
+  }
+
+  const crops: ChapterVisualCrop[] = [];
+  const candidatePages = pageSources.slice(0, maxPagesToScan);
+  let cropIndex = 1;
+
+  for (const pageSrc of candidatePages) {
+    if (crops.length >= maxCropsTotal) break;
+
+    const inputData = pageSrc.filePath ? { filePath: pageSrc.filePath } : { buffer: pageSrc.buffer };
+    if (!inputData) continue;
+
+    const detectedElements = await detectVisualElementsOnPage(inputData, {
+      aiRouterFn,
+      customPrompt: `
+Inspect this textbook page carefully.
+Your task is to detect authentic educational drawings, diagrams, charts, scientific setups, or illustrations.
+CRITICAL RULES:
+1. Detect ONLY actual graphic illustrations, scientific diagrams, apparatus setups, chemical structures, biological drawings, geometric figures, or data charts.
+2. 🚫 STRICTLY EXCLUDE running text paragraphs, headings, page borders, banners, table of contents lines, or plain exercise questions.
+3. 🚫 If this page contains ONLY explanation text, paragraphs, questions, or formulas WITHOUT diagrams or illustrations, output {"elements": []}.
+For each valid visual element, output:
+- "description": Concise Arabic description of the diagram (e.g. "رسم توضيحي لتركيب الخلية النباتية", "مخطط سريان الطاقة", "شكل يوضح مسار الضوء في المنشور").
+- "type": "diagram" | "chart" | "formula" | "illustration".
+- "box_2d": [ymin, xmin, ymax, xmax] coordinates normalized from 0 to 1000.
+`
+    });
+
+    if (!Array.isArray(detectedElements) || detectedElements.length === 0) continue;
+
+    const rawInput = pageSrc.filePath || pageSrc.buffer;
+    if (!rawInput) continue;
+
+    for (const el of detectedElements) {
+      if (crops.length >= maxCropsTotal) break;
+      const cropFilename = `crop_${cropIndex}.png`;
+      const cropDestPath = path.join(targetDir, cropFilename);
+      let cropUrl = `/api/page-cache/${cleanBookId}/${cleanChapterId}/${cropFilename}`;
+
+      try {
+        const cropRes = await cropImageByBox(rawInput, el.box_2d, cropDestPath);
+
+        // Upload to Supabase Storage if uploadBufferFn provided
+        if (uploadBufferFn && fs.existsSync(cropDestPath)) {
+          try {
+            const cropBuf = fs.readFileSync(cropDestPath);
+            const storagePath = `${cleanBookId}/${cleanChapterId}/${cropFilename}`;
+            const cloudUrl = await uploadBufferFn('book-pages', storagePath, cropBuf, 'image/png');
+            if (cloudUrl) {
+              cropUrl = cloudUrl;
+            }
+          } catch (upErr) {
+            console.warn("[extractAndPersistChapterVisualCrops] Cloud upload notice:", upErr);
+          }
+        }
+
+        crops.push({
+          id: `crop_${cleanChapterId}_${cropIndex}`,
+          url: cropUrl,
+          filename: cropFilename,
+          description: el.description || "رسم توضيحي من المذكرة",
+          pageNumber: pageSrc.pageNumber,
+          box_2d: el.box_2d,
+          type: el.type || "diagram",
+          width: cropRes.width,
+          height: cropRes.height
+        });
+        cropIndex++;
+      } catch (cropErr) {
+        console.warn(`[extractAndPersistChapterVisualCrops] Failed to crop box ${JSON.stringify(el.box_2d)}:`, cropErr);
       }
     }
   }

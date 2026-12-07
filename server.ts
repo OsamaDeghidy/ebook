@@ -46,7 +46,7 @@ import { buildInteractiveExplanationPrompt } from "./server/services/interactive
 import { buildCurriculumMindMapPrompt } from "./server/services/curriculumMindMap";
 import { generateLessonActivity, detectActivityArchetype, GeneratedActivity } from "./server/services/activityEngine";
 import { transpileSTEMToSpokenArabic } from "./server/services/arabicSTEMLexicon";
-import { extractBookletCrops, CropMetadata } from "./server/services/visualAssetExtractor";
+import { extractBookletCrops, CropMetadata, extractAndPersistChapterVisualCrops, ChapterVisualCrop } from "./server/services/visualAssetExtractor";
 
 dotenv.config();
 
@@ -159,7 +159,7 @@ async function uploadAudioFileToSupabase(filePath: string, fileName: string): Pr
  * Upload arbitrary buffer directly to Supabase Storage bucket
  */
 export async function uploadBufferToSupabaseStorage(
-  bucket: 'booklets' | 'book-pages' | 'book-audios' | 'book-covers',
+  bucket: 'booklets' | 'book-pages' | 'book-audios' | 'book-covers' | 'videos',
   storagePath: string,
   buffer: Buffer,
   contentType: string
@@ -1364,10 +1364,20 @@ async function initSupabaseSync() {
           const mergedChapters = (dbBook.chapters || []).map((dbCh: any) => {
             const exCh = (existingBook.chapters || []).find((c: any) => c.id === dbCh.id || c.title === dbCh.title);
             if (!exCh) return dbCh;
+            const exVideos = Array.isArray(exCh.videos) ? exCh.videos : [];
+            const dbVideos = Array.isArray(dbCh.videos) ? dbCh.videos : [];
+            const combinedVideos = [...exVideos];
+            for (const dv of dbVideos) {
+              if (!combinedVideos.some((ev: any) => ev.id === dv.id || (dv.videoUrl && ev.videoUrl === dv.videoUrl) || (dv.url && ev.url === dv.url))) {
+                combinedVideos.push(dv);
+              }
+            }
             return {
               ...dbCh,
               pages: (exCh.pages && Array.isArray(exCh.pages) && exCh.pages.length > 0) ? exCh.pages : (dbCh.pages || []),
-              videos: (exCh.videos && Array.isArray(exCh.videos) && exCh.videos.length > 0) ? exCh.videos : (dbCh.videos || []),
+              videos: combinedVideos.length > 0 ? combinedVideos : (dbCh.videos || []),
+              video_url: exCh.video_url || dbCh.video_url,
+              explainroo_video_url: exCh.explainroo_video_url || dbCh.explainroo_video_url,
               start_page: exCh.start_page !== undefined ? exCh.start_page : dbCh.start_page,
               end_page: exCh.end_page !== undefined ? exCh.end_page : dbCh.end_page,
               physical_start_page: exCh.physical_start_page || dbCh.physical_start_page,
@@ -2254,7 +2264,7 @@ function isRealRenderedVideo(v: any): boolean {
 const explainrooProgressMap = new Map<string, { status: string; runId?: string; step: string; progress: number; videoUrl?: string; error?: string }>();
 
 // 🎬 Chapter Status API for Explainroo
-app.get("/api/explainroo/chapter-status/:chapterId", (req, res) => {
+app.get("/api/explainroo/chapter-status/:chapterId", async (req, res) => {
   const { chapterId } = req.params;
   const runId = typeof req.query.runId === "string" ? req.query.runId : undefined;
   const cleanId = String(chapterId).replace(/[^a-zA-Z0-9_-]/g, "_");
@@ -2294,32 +2304,73 @@ app.get("/api/explainroo/chapter-status/:chapterId", (req, res) => {
   let youtubeUrl: string | null = null;
   let hasExplainroo = isReady;
 
-  // Check chapter's saved videos in DB
+  // Check chapter's saved videos in local DB
   if (!videoUrl) {
     const ebooks = loadEbooks();
     for (const b of ebooks) {
-      const ch = b.chapters?.find((c: any) => c.id === chapterId);
-      if (ch && Array.isArray(ch.videos) && ch.videos.length > 0) {
-        // Look for genuine rendered MP4 or explainroo video first
-        const realVid = ch.videos.find((v: any) => isRealRenderedVideo(v));
-        if (realVid) {
-          videoUrl = realVid.videoUrl || (realVid.url && isRealRenderedVideo(realVid) ? realVid.url : null);
-          if (videoUrl) {
+      const ch = b.chapters?.find((c: any) => c.id === chapterId || c.id === cleanId);
+      if (ch) {
+        if (Array.isArray(ch.videos) && ch.videos.length > 0) {
+          // Look for genuine rendered MP4 or explainroo video first
+          const realVid = ch.videos.find((v: any) => isRealRenderedVideo(v));
+          if (realVid) {
+            videoUrl = realVid.videoUrl || (realVid.url && isRealRenderedVideo(realVid) ? realVid.url : null);
+            if (videoUrl) {
+              isReady = true;
+              hasExplainroo = true;
+              sizeMb = realVid.sizeMb || 0;
+              break;
+            }
+          }
+        }
+        if (!videoUrl && (ch.video_url || ch.explainroo_video_url)) {
+          const directCandidate = ch.video_url || ch.explainroo_video_url;
+          if (isRealRenderedVideo({ videoUrl: directCandidate })) {
+            videoUrl = directCandidate;
             isReady = true;
             hasExplainroo = true;
-            sizeMb = realVid.sizeMb || 0;
             break;
           }
         }
         // Check if there is an external YouTube link as fallback
-        const ytVid = ch.videos.find((v: any) => {
+        const ytVid = Array.isArray(ch.videos) ? ch.videos.find((v: any) => {
           const u = String(v.videoUrl || v.url || "");
           return (u.includes("youtube.com") || u.includes("youtu.be")) && !u.includes("youtube.com/results") && !u.includes("search_query=");
-        });
+        }) : null;
         if (ytVid) {
           youtubeUrl = ytVid.videoUrl || ytVid.url || null;
         }
       }
+    }
+  }
+
+  // Cloud Run Resilience Fallback: Query Supabase cloud database if not found in container memory
+  if (!videoUrl && supabase) {
+    try {
+      const { data: dbBooks } = await supabase.from('books').select('id, chapters').limit(50);
+      if (dbBooks && Array.isArray(dbBooks)) {
+        for (const dbB of dbBooks) {
+          const dbCh = dbB.chapters?.find((c: any) => c.id === chapterId || c.id === cleanId);
+          if (dbCh) {
+            const realVid = Array.isArray(dbCh.videos) ? dbCh.videos.find((v: any) => isRealRenderedVideo(v)) : null;
+            if (realVid) {
+              videoUrl = realVid.videoUrl || realVid.url;
+              sizeMb = realVid.sizeMb || 0;
+            } else if (dbCh.video_url && isRealRenderedVideo({ videoUrl: dbCh.video_url })) {
+              videoUrl = dbCh.video_url;
+            } else if (dbCh.explainroo_video_url && isRealRenderedVideo({ videoUrl: dbCh.explainroo_video_url })) {
+              videoUrl = dbCh.explainroo_video_url;
+            }
+            if (videoUrl) {
+              isReady = true;
+              hasExplainroo = true;
+              break;
+            }
+          }
+        }
+      }
+    } catch (supErr) {
+      console.warn("[Chapter Status Supabase Query Notice]:", supErr);
     }
   }
 
@@ -2810,17 +2861,17 @@ function buildExplainrooVideoPrompt(opts: {
       ? `قاعدة المطابقة الدلالية حتمية (SEMANTIC FIGURE MATCHING - إلزامية):
 0. لكل مشهد، اختر من القائمة أعلاه الشكل/الصفحة الأكثر ارتباطاً بمفهوم المشهد تحديداً (طابق الكلمات المفتاحية مثل: صلابة، فولاذ، مادة، حرارة... إلخ). ممنوع اختيار شكل غير ذي صلة بالموضوع المُشرَح!
    - إذا كان العنصر موسوماً [شكل توضيحي] فأعطه الأولوية القصوى للعرض، لأنه الرسم المقصود بالشرح. العنصر الموسوم [صفحة كاملة] يُستخدم فقط إذا لم يوجد شكل توضيحي مطابق.
-   - اضبط "image" على مسار الشكل المطابق، و"layoutType": "booklet_crop_focus" ليُعرض الرسم مكبّراً وبارزاً وليس الصفحة كاملة.
+   - اضبط "image" على مسار الشكل المطابق، واعتمد "layoutType": "booklet_crop_focus" كستايل افتراضي رئيسي ليُعرض الرسم مكبّراً وبارزاً على اليمين وشرحه على اليسار.
 
 قاعدة حتمية لدمج الرسوم والمخططات العلمية والفيزيائية الأصيلة (Authentic Figures & Physical Diagrams):
 1. عند شرح أي ظاهرة فيزيائية أو تجربة عملية أو جهاز (مثل: تجربة الغلاية وانتقال الحرارة بالحمل، حالات المادة وتراص الجزيئات، انتقال الحرارة بالإشعاع من الشمس، الدوائر الكهربائية، المسائل التوضيحية):
    - يمنع منعاً باتاً ترك الشاشة فارغة أو برجل عصا وصناديق معلقة بمفردها أو أشكال هندسية عشوائية لا تشرح الظاهرة!
    - يجب تضمين الرسم المطابق بتعيين "image" بأحد مسارات القائمة أعلاه (ممنوع اختراع مسار غير مذكور) في كائن المشهد.
-   - استخدم "layoutType": "booklet_crop_focus" لتحليل وقراءة الرسم التوضيحي وإبرازه مكبّراً، أو "physical_process" لمحاكاة عملية فيزيائية ذات اتجاهات وحركة حقيقية مع أسهم تدفق.`
-      : `قاعدة عرض المفهوم دون صور (NO FIGURES AVAILABLE - إلزامية):
-0. لا توجد أي صور أو أشكال مرفوعة لهذا الدرس، لذلك يُمنع منعاً باتاً تعيين حقل "image" أو طلب أي مسار صورة (مثل "assets/crop_1.png")، ويُمنع استخدام "layoutType": "booklet_crop_focus".
-   - بدلاً من ذلك، اشرح المفهوم برسوم دلالية مرسومة بالكامل: "layoutType": "concept_hero" أو "process_flow" أو "step_by_step" أو "split_comparison" أو "annotated_formula" مع أيقونات دلالية ورسوم تخطيطية (doodleId) وأسهم تدفق.
-   - للظواهر الفيزيائية والعمليات (مثل الحمل الحراري، التسخين والتبريد، حالات المادة): استخدم "layoutType": "physical_process" لرسم دورة العملية بأسهم صاعدة وهابطة وانتقال الحرارة دون الحاجة لصورة.`;
+   - استخدم "layoutType": "booklet_crop_focus" لتحليل وقراءة الرسم التوضيحي وإبرازه مكبّراً على اليمين، أو "physical_process" لمحاكاة عملية فيزيائية ذات اتجاهات وحركة حقيقية مع أسهم تدفق.`
+      : `قاعدة عرض المفهوم والشرح المعتمد:
+0. اعتمد "layoutType": "booklet_crop_focus" كستايل افتراضي رئيسي لشرح فقرات ومفاهيم الدرس (مع ترك "image": "" فارغاً إذا لم تكن هناك صور مرفوعة، ليقوم النظام تلقائياً بقص وعرض البطاقة التعليمية على اليمين والشرح على اليسار).
+   - يمكنك أيضاً تنويع المشاهد الإيضاحية برسوم دلالية: "layoutType": "concept_hero" أو "process_flow" أو "step_by_step" أو "split_comparison" أو "annotated_formula" مع أيقونات دلالية ورسوم تخطيطية (doodleId) وأسهم تدفق.
+   - للظواهر الفيزيائية والعمليات (مثل الحمل الحراري، التسخين والتبريد، حالات المادة): استخدم "layoutType": "physical_process" لرسم دورة العملية بأسهم صاعدة وهابطة وانتقال الحرارة.`;
 
     const authenticFiguresDirective = `
 === المخططات والرسوم الأصلية من مذكرة الدرس (Booklet Figures) ===
@@ -3086,7 +3137,7 @@ ${authenticFiguresDirective}
     {
       "id": "scene1",
       "heading": "عنوان المفهوم الأول بالدرس",
-${hasAvailableFigures ? '      "layoutType": "booklet_crop_focus",\n      "image": "' + availableFigures[0].assetPath + '",' : '      "layoutType": "concept_hero",\n      "image": "",'}
+${hasAvailableFigures ? '      "layoutType": "booklet_crop_focus",\n      "image": "' + availableFigures[0].assetPath + '",' : '      "layoutType": "booklet_crop_focus",\n      "image": "",'}
       "doodleId": "atom_orbit",
       "stickmanPose": "teach_pointer",
       "mathFormula": "",
@@ -3215,7 +3266,7 @@ function pickRelevantCandidate<T extends { assetPath: string; isFigure?: boolean
   return scored[0].c;
 }
 
-function stageExplainrooHybridAssets(opts: { projDir: string; bookId: string; cleanChapterId: string; chapter: any; scenes?: any[]; }): StagedFigureInfo[] {
+async function stageExplainrooHybridAssets(opts: { projDir: string; bookId: string; cleanChapterId: string; chapter: any; scenes?: any[]; }): Promise<StagedFigureInfo[]> {
   const { projDir, bookId, cleanChapterId, chapter, scenes } = opts;
   // 1.6 Hybrid Textbook Visual Asset Staging (copy real study page PNGs into projDir/assets/ for s.image)
   const stagedAssets: StagedFigureInfo[] = [];
@@ -3224,8 +3275,56 @@ function stageExplainrooHybridAssets(opts: { projDir: string; bookId: string; cl
     fs.mkdirSync(assetsDir, { recursive: true });
     const cleanBookIdForAssets = String(bookId || 'book').replace(/[^a-zA-Z0-9_-]/g, '_');
 
-    // Source A: chapter.pageImages, chapter.bookletPages, or chapter.pages
-    const rawPages: any[] = Array.isArray(chapter?.pageImages) && chapter.pageImages.length > 0
+    // Priority 1: Visual Crops (diagrams, figures, science experiments extracted by Vision/AI)
+    if (Array.isArray(chapter?.visualCrops) && chapter.visualCrops.length > 0) {
+      for (let cIdx = 0; cIdx < chapter.visualCrops.length; cIdx++) {
+        const crop = chapter.visualCrops[cIdx];
+        if (!crop) continue;
+        let cropUrl = crop.url || crop.imageUrl || (typeof crop === 'string' ? crop : '');
+        if (cropUrl.startsWith("//")) cropUrl = "https:" + cropUrl;
+        const pageNum = crop.pageNumber || (cIdx + 1);
+        const desc = crop.description || `شكل توضيحي صفحة ${pageNum}`;
+        const destFile = `crop_fig_${cIdx + 1}.png`;
+        const destPath = path.join(assetsDir, destFile);
+
+        let staged = false;
+        if (cropUrl.startsWith("data:image/")) {
+          const b64 = cropUrl.replace(/^data:image\/\w+;base64,/, "");
+          fs.writeFileSync(destPath, Buffer.from(b64, "base64"));
+          staged = true;
+        } else if (cropUrl.startsWith("http://") || cropUrl.startsWith("https://")) {
+          try {
+            const resp = await fetch(cropUrl, { headers: { "User-Agent": "Osera-Engine/1.0" } });
+            if (resp.ok) {
+              const buf = Buffer.from(await resp.arrayBuffer());
+              fs.writeFileSync(destPath, buf);
+              staged = true;
+            }
+          } catch (dlErr) {
+            console.warn(`[Explainroo Assets] Could not fetch visual crop ${cIdx + 1}:`, dlErr);
+          }
+        } else if (cropUrl && fs.existsSync(cropUrl)) {
+          fs.copyFileSync(cropUrl, destPath);
+          staged = true;
+        }
+
+        if (staged) {
+          stagedAssets.push({
+            assetPath: `assets/${destFile}`,
+            pageNumber: pageNum,
+            label: desc,
+            heading: desc,
+            description: desc,
+            isFigure: true,
+            figureType: 'diagram',
+            box_2d: crop.box_2d
+          });
+        }
+      }
+    }
+
+    // Priority 2: Full study pages / booklet pages
+    let rawPages: any[] = Array.isArray(chapter?.pageImages) && chapter.pageImages.length > 0
       ? chapter.pageImages
       : Array.isArray(chapter?.bookletPages) && chapter.bookletPages.length > 0
       ? chapter.bookletPages
@@ -3233,13 +3332,37 @@ function stageExplainrooHybridAssets(opts: { projDir: string; bookId: string; cl
       ? (chapter as any).pages
       : [];
 
+    // Fallback if rawPages is empty: Query Supabase chapter_pages
+    if (rawPages.length === 0 && supabase) {
+      try {
+        const { data: dbPages } = await supabase.from('chapter_pages')
+          .select('*')
+          .eq('book_id', bookId)
+          .or(`chapter_id.eq.${cleanChapterId},chapter_id.eq.${chapter?.id || cleanChapterId}`)
+          .order('page_number', { ascending: true })
+          .limit(8);
+        if (dbPages && dbPages.length > 0) {
+          rawPages = dbPages.map((dp: any) => ({
+            url: dp.image_url,
+            pageNumber: dp.page_number,
+            heading: dp.heading,
+            pageLabel: dp.page_label,
+            pageType: dp.page_type
+          }));
+        }
+      } catch (sbErr) {
+        console.warn("[Explainroo Assets] Supabase chapter_pages query notice:", sbErr);
+      }
+    }
+
     const candidateStudyPages = rawPages
       .filter((p: any) => p && (typeof p === 'string' || p?.pageType !== 'exercise'))
-      .slice(0, 6);
+      .slice(0, 8);
 
     for (let aIdx = 0; aIdx < candidateStudyPages.length; aIdx++) {
       const pg = candidateStudyPages[aIdx];
-      const urlStr = typeof pg === 'string' ? pg : String(pg?.dataUrl || pg?.image || pg?.url || "");
+      let urlStr = typeof pg === 'string' ? pg : String(pg?.dataUrl || pg?.image || pg?.url || pg?.image_url || "");
+      if (urlStr.startsWith("//")) urlStr = "https:" + urlStr;
       const pageNum = (typeof pg === 'object' && pg?.pageNumber) ? pg.pageNumber : (aIdx + 1);
       const pageHeading = typeof pg === 'object' ? pg?.heading : undefined;
       const pageLabel = typeof pg === 'object' ? (pg?.pageLabel || pg?.heading) : undefined;
@@ -3257,6 +3380,24 @@ function stageExplainrooHybridAssets(opts: { projDir: string; bookId: string; cl
           description: pageHeading,
           isFigure: false
         });
+      } else if (urlStr.startsWith("http://") || urlStr.startsWith("https://")) {
+        try {
+          const resp = await fetch(urlStr, { headers: { "User-Agent": "Osera-Engine/1.0" } });
+          if (resp.ok) {
+            const buf = Buffer.from(await resp.arrayBuffer());
+            fs.writeFileSync(destPath, buf);
+            stagedAssets.push({
+              assetPath: `assets/${destFile}`,
+              pageNumber: pageNum,
+              label: pageLabel || `صفحة ${pageNum} من المذكرة المعتمدة`,
+              heading: pageHeading,
+              description: pageHeading,
+              isFigure: false
+            });
+          }
+        } catch (dlErr) {
+          console.warn(`[Explainroo Assets] Download failed for page ${pageNum} (${urlStr}):`, dlErr);
+        }
       } else if (urlStr.startsWith("/api/page-cache/")) {
         const relFile = urlStr.split("/").pop();
         if (relFile) {
@@ -3543,7 +3684,7 @@ async function generateLessonVideoCore(params: {
   fs.mkdirSync(projDir, { recursive: true });
 
   // 1.0 Stage authentic textbook figures right at the start so Gemini prompt knows available authentic figures
-  const stagedFigures = stageExplainrooHybridAssets({ projDir, bookId, cleanChapterId, chapter });
+  const stagedFigures = await stageExplainrooHybridAssets({ projDir, bookId, cleanChapterId, chapter });
 
   // 1.0b PRIORITISE real explanatory figures: ask the Vision crop engine to detect
   // diagrams/illustrations on the chapter pages and crop them tightly. Those crops
@@ -3786,7 +3927,7 @@ async function generateLessonVideoCore(params: {
     console.log(`[Explainroo Engine] Total pedagogical scenes prepared: ${scriptData.scenes.length}`);
 
     // Stage authentic textbook page assets selectively to hybrid scenes and bind sc.image
-    stageExplainrooHybridAssets({ projDir, bookId, cleanChapterId, chapter, scenes: scriptData.scenes });
+    await stageExplainrooHybridAssets({ projDir, bookId, cleanChapterId, chapter, scenes: scriptData.scenes });
 
     // 1.5 Deterministic Semantic Routing for Visuals
     // Rule-based layout overrides:
@@ -4307,9 +4448,9 @@ async function generateLessonVideoCore(params: {
           break;
         }
         case "booklet_crop_focus": {
-          // --- 1. BOOKLET CROP FOCUS -> EVOLVING MIND-MAP ---
-          // Booklet page sits on one side (kenburns kept); a radial mind-map of
-          // idea nodes fans out from the page. Every node has a REAL arrow from
+          // --- 1. BOOKLET CROP FOCUS -> EVOLVING MIND-MAP (RTL Arabic: Booklet on RIGHT, Ideas on LEFT) ---
+          // Booklet page sits on the RIGHT (kenburns kept); a radial mind-map of
+          // idea nodes fans out to the LEFT. Every node has a REAL arrow from
           // the page (or from the previous hub node), and endpoints are computed
           // from actual element boxes by s.arrow(id, id) -> no magic x offsets.
           // The formula lives in its OWN band directly below the title's REAL bottom
@@ -4344,11 +4485,12 @@ async function generateLessonVideoCore(params: {
           const _isFigureScene = !!(_hasCropImage && (sc.figureIsCrop || _fallbackCandidate?.isFigure));
           // Figures are the pedagogical point of the scene -> shown LARGER and zoomed so the
           // explanatory diagram fills the visual anchor. A whole BOOKLET PAGE is also shown
-          // LARGE and given a subtle focus/zoom crop on its figure region so the student can
+          // LARGE on the RIGHT and given a subtle focus/zoom crop on its figure/content region so the student can
           // actually read it on screen.
-          const imgX = isVertical ? centerX : (centerX - (_isFigureScene ? 430 : 500));
-          const imgW = isVertical ? (_isFigureScene ? 980 : 960) : (_isFigureScene ? 820 : 860);
-          const imgH = isVertical ? (_isFigureScene ? 540 : 520) : (_isFigureScene ? 500 : 500);
+          // RTL Layout: Booklet card sits on the RIGHT (centerX + 440), mind-map explanation nodes on the LEFT (centerX - 440).
+          const imgX = isVertical ? centerX : (centerX + 440);
+          const imgW = isVertical ? (_isFigureScene ? 980 : 960) : (_isFigureScene ? 820 : 820);
+          const imgH = isVertical ? (_isFigureScene ? 540 : 520) : (_isFigureScene ? 520 : 520);
           // The image must sit in its OWN band BELOW the formula (and below the title band).
           // Floor = max(baseY, formulaBottom + cardPadding + gap + imgH/2) so the card-framed
           // image top never climbs back up into the formula. reserveTop keeps it off the top clip.
@@ -4357,38 +4499,37 @@ async function generateLessonVideoCore(params: {
           const _imgFloorY = `Math.max(${_imgBaseY}, ${formulaBottomExpr} + ${_imgCardPad + 60 + Math.round(imgH / 2)})`;
           const imgY = `s.reserveTop(${_imgFloorY}, ${Math.round(imgH * 0.5) + _imgCardPad})`;
 
-          // The mind-map arrows originate from the visual anchor. When a real crop/page exists
-          // it IS the anchor; otherwise we draw a concept-only hero diagram as the anchor so the
-          // scene still renders meaningfully and never emits s.image() for a missing asset.
+          // The mind-map arrows originate from the visual anchor on the RIGHT. When a real crop/page exists
+          // it IS the anchor; otherwise we draw a concept-only hero diagram on the RIGHT.
           let anchorId = `crop_${sc.id}`;
           if (_hasCropImage) {
             scenesJs += emitImageOrFallback(cropAsset, { id: anchorId, x: imgX, y: imgY, w: imgW, h: imgH, frame: 'card', kenburns: true, fit: _isFigureScene ? 'contain' : undefined, at: 0.2 });
             // Subtle focus crop on the relevant figure region (center zoom) so the page reads clearly.
             scenesJs += `    s.focus('${anchorId}', { at: '#m1' });\n`;
           } else {
-            // No staged figure/page at all -> concept-only layout (drawn diagram + mind-map).
+            // No staged figure/page at all -> concept-only layout (drawn diagram on the RIGHT + mind-map on the LEFT).
             anchorId = `crop_hero_${sc.id}`;
             const heroLabel = esc(sc.heading || sc.takeaway || 'المفهوم المحوري' );
-            const heroX = isVertical ? centerX : (centerX - 480);
+            const heroX = isVertical ? centerX : (centerX + 440);
             const heroW = isVertical ? 940 : 820;
             const heroIcon = resolveContextualIcon(sc.icon, `${heroLabel} ${scText}`);
             scenesJs += emitIconLabelBox(`${bidiEsc(heroLabel)}`, { id: anchorId, x: heroX, y: `s.reserveTop(Math.max(${isVertical ? 620 : 420}, ${formulaBottomExpr} + 80), 140)`, w: heroW, icon: heroIcon, color: 'indigo', base: isVertical ? 36 : 34, at: 0.2 });
-            scenesJs += `    s.annotate('${anchorId}', { type: 'circle', color: 'indigo', padding: 20, at: '#m1' });\n`;
+            scenesJs += `    s.annotate('${anchorId}', { type: 'box', color: 'indigo', padding: 12, at: '#m1' });\n`;
           }
 
           // Real bottom of the visual anchor (image band) so mind-map nodes never overlap it.
           const anchorBottomExpr = `(function(){var _ab=s.get('${anchorId}');return _ab?Math.round(_ab.y+_ab.h/2):0;})()`;
 
-          const b0 = boxes[0] || { label: 'قراءة الشكل: تحديد المعطيات الأساسية من الرسم', icon: 'search', color: 'teal' };
+          const b0 = boxes[0] || { label: _isFigureScene ? 'قراءة الشكل: تحديد المعطيات الأساسية من الرسم' : 'استيعاب الفكرة: تحديد المعطيات الأساسية من المذكرة', icon: 'search', color: 'teal' };
           const b1 = boxes[1] || { label: 'استخراج العلاقة الرياضية والقانون', icon: 'check', color: 'orange' };
-          const b2 = boxes[2] || sc.takeaway || 'الخلاصة: الربط المباشر بين الشكل وقانون الحل';
+          const b2 = boxes[2] || sc.takeaway || 'الخلاصة: الربط المباشر بين المفهوم وقانون الحل';
           const ic0 = resolveContextualIcon(b0.icon || "search", `${b0.label} ${scText}`);
           const ic1 = resolveContextualIcon(b1.icon || "check", `${b1.label} ${scText}`);
           const ic2 = resolveContextualIcon(b2.icon || "award", `${b2.label || b2} ${scText}`);
 
-          // Idea nodes fan out radially to the side OPPOSITE the page.
-          const nodeX = isVertical ? centerX : (centerX + 480);
-          const nodeW = isVertical ? 900 : 680;
+          // Idea nodes fan out on the LEFT (opposite the booklet on the right) in RTL
+          const nodeX = isVertical ? centerX : (centerX - 440);
+          const nodeW = isVertical ? 900 : 760;
           const nodeSize = isVertical ? 32 : 30;
           // Vertical spread of idea nodes, clamped so none clips the bottom.
           const nodeY0 = isVertical ? 1040 : 400;
@@ -4404,21 +4545,21 @@ async function generateLessonVideoCore(params: {
           const n0Floor = `Math.min(${nodeY0}, ${_bottomClamp})`;
           const n0AnchorFloor = isVertical ? `${anchorBottomExpr} + 90` : `${formulaBottomExpr} + 80`;
           scenesJs += emitIconLabelBox(`${bidiEsc(b0.label)}`, { id: n0, x: nodeX, y: `s.reserveTop(Math.max(${n0Floor}, ${n0AnchorFloor}), 120)`, w: nodeW, icon: ic0, color: esc(b0.color || "teal"), at: `'#m2'` });
-          // Arrow label pushed BELOW the line (positive bend) so it clears the centered title band.
-          scenesJs += `    s.arrow('${anchorId}', '${n0}', { color: '${esc(b0.color || "teal")}', label: 'قراءة الشكل', labelSize: 26, bend: 0.42, at: '#m2' });\n`;
+          // Smooth RTL arrow from anchor on right to n0 on left
+          scenesJs += `    s.arrow('${anchorId}', '${n0}', { color: '${esc(b0.color || "teal")}', bend: -0.05, at: '#m2' });\n`;
           scenesJs += `    s.annotate('${n0}', { type: 'highlight', color: 'yellow', at: '#m3' });\n`;
 
           const n1Y = stackBelowExpr(n0, `s.reserveTop(Math.min(${nodeY0 + nodeGap}, ${_bottomClamp}), 120)`);
           scenesJs += emitIconLabelBox(`${bidiEsc(b1.label)}`, { id: n1, x: nodeX, y: n1Y, w: nodeW, icon: ic1, color: esc(b1.color || "orange"), base: nodeSize, at: `'#m4'` });
-          scenesJs += `    s.arrow('${anchorId}', '${n1}', { color: '${esc(b1.color || "orange")}', label: 'تحليل', labelSize: 26, bend: 0.18, at: '#m4' });\n`;
+          scenesJs += `    s.arrow('${anchorId}', '${n1}', { color: '${esc(b1.color || "orange")}', bend: 0.05, at: '#m4' });\n`;
           scenesJs += `    s.arrow('${n0}', '${n1}', { color: 'muted', label: 'يربط', labelSize: 24, bend: 0.14, at: '#m5' });\n`;
           scenesJs += `    s.annotate('${n1}', { type: 'highlight', color: 'orange', at: '#m5' });\n`;
 
-          const n2Y0 = isVertical ? 1500 : 880;
+          const n2Y0 = isVertical ? 1500 : 920;
           const n2Y = stackBelowExpr(n1, `s.reserveTop(${n2Y0}, 120)`);
-          scenesJs += emitIconLabelBox(`${bidiEsc(String(b2.label || b2))}`, { id: n2, x: centerX, y: n2Y, w: isVertical ? 920 : 1060, icon: ic2, color: 'purple', at: `'#m6'` });
-          scenesJs += `    s.arrow('${n1}', '${n2}', { color: 'purple', bend: 0.16, label: 'النتيجة', labelSize: 26, at: '#m6' });\n`;
-          scenesJs += `    s.annotate('${n2}', { type: 'circle', color: 'teal', padding: 18, at: '#m7' });\n`;
+          scenesJs += emitIconLabelBox(`${bidiEsc(String(b2.label || b2))}`, { id: n2, x: nodeX, y: n2Y, w: nodeW, icon: ic2, color: 'purple', at: `'#m6'` });
+          scenesJs += `    s.arrow('${n1}', '${n2}', { color: 'purple', bend: 0.12, at: '#m6' });\n`;
+          scenesJs += `    s.annotate('${n2}', { type: 'box', color: 'teal', padding: 10, at: '#m7' });\n`;
           scenesJs += `    s.focus('${n2}', { at: '#m8' });\n`;
           break;
         }
@@ -5664,6 +5805,20 @@ async function generateLessonVideoCore(params: {
             console.warn("[GCS Video Backup Warning, falling back to container stream]:", gcsVideoErr);
           }
         }
+
+        // Secondary cloud backup to Supabase Storage if GCS was not configured or failed
+        if (!videoUrl.startsWith("http") && supabase) {
+          try {
+            const vidBuf = fs.readFileSync(targetOutMp4);
+            const sbUrl = await uploadBufferToSupabaseStorage('videos', `${cleanChapterId}_${videoInstanceId}.mp4`, vidBuf, 'video/mp4');
+            if (sbUrl) {
+              videoUrl = sbUrl;
+              console.log(`[Supabase Storage] Rendered video backed up to Supabase storage: ${videoUrl}`);
+            }
+          } catch (sbErr) {
+            console.warn("[Supabase Video Storage Backup Warning]:", sbErr);
+          }
+        }
       }
     } catch (e) { }
 
@@ -5686,18 +5841,53 @@ async function generateLessonVideoCore(params: {
       createdAt: new Date().toISOString()
     };
 
-    // Update ebooks-db.json to persist video library
+    // Mandatory live update on active chapter object
+    chapter.video_url = videoUrl;
+    chapter.explainroo_video_url = videoUrl;
+    if (!Array.isArray(chapter.videos)) chapter.videos = [];
+    chapter.videos = [newVideoItem, ...chapter.videos.filter((v: any) => v.id !== videoInstanceId && v.videoUrl !== videoUrl && v.url !== videoUrl)];
+    if (!Array.isArray(chapter.explainrooVideos)) chapter.explainrooVideos = [];
+    chapter.explainrooVideos = [newVideoItem, ...chapter.explainrooVideos.filter((v: any) => v.id !== videoInstanceId && v.videoUrl !== videoUrl && v.url !== videoUrl)];
+
+    // Update ebooks-db.json and MANDATORY await sync to Supabase for durability
     const allBooks = loadEbooks();
-    const targetBook = allBooks.find((b: any) => b.id === bookId);
+    let targetBook = allBooks.find((b: any) => b.id === bookId);
+    if (!targetBook) {
+      targetBook = allBooks.find((b: any) => b.chapters?.some((c: any) => c.id === chapterId || c.id === cleanChapterId));
+    }
     if (targetBook) {
-      const targetCh = targetBook.chapters?.find((c: any) => c.id === chapterId);
+      const targetCh = targetBook.chapters?.find((c: any) => c.id === chapterId || c.id === cleanChapterId);
       if (targetCh) {
+        targetCh.video_url = videoUrl;
+        targetCh.explainroo_video_url = videoUrl;
         if (!Array.isArray(targetCh.videos)) targetCh.videos = [];
-        targetCh.videos.unshift(newVideoItem);
+        targetCh.videos = [newVideoItem, ...targetCh.videos.filter((v: any) => v.id !== videoInstanceId && v.videoUrl !== videoUrl && v.url !== videoUrl)];
         if (!Array.isArray(targetCh.explainrooVideos)) targetCh.explainrooVideos = [];
-        targetCh.explainrooVideos.unshift(newVideoItem);
-        saveEbooks(allBooks);
-        syncBookToSupabase(targetBook).catch(e => console.warn("[Supabase Sync Video Item Warning]:", e));
+        targetCh.explainrooVideos = [newVideoItem, ...targetCh.explainrooVideos.filter((v: any) => v.id !== videoInstanceId && v.videoUrl !== videoUrl && v.url !== videoUrl)];
+      }
+      saveEbooks(allBooks);
+      try {
+        await syncBookToSupabase(targetBook);
+        console.log(`[Supabase Video Sync] Permanently saved video for chapter ${cleanChapterId} to Supabase: ${videoUrl}`);
+      } catch (syncErr) {
+        console.warn("[Supabase Video Sync Warning]:", syncErr);
+      }
+    } else if (supabase) {
+      try {
+        const { data: dbBook } = await supabase.from('books').select('*').eq('id', bookId).maybeSingle();
+        if (dbBook && Array.isArray(dbBook.chapters)) {
+          const dbCh = dbBook.chapters.find((c: any) => c.id === chapterId || c.id === cleanChapterId);
+          if (dbCh) {
+            dbCh.video_url = videoUrl;
+            dbCh.explainroo_video_url = videoUrl;
+            if (!Array.isArray(dbCh.videos)) dbCh.videos = [];
+            dbCh.videos = [newVideoItem, ...dbCh.videos.filter((v: any) => v.id !== videoInstanceId && v.videoUrl !== videoUrl && v.url !== videoUrl)];
+            await supabase.from('books').update({ chapters: dbBook.chapters }).eq('id', bookId);
+            console.log(`[Supabase Direct Fallback] Saved video to Supabase books for book ${bookId}`);
+          }
+        }
+      } catch (dbErr) {
+        console.warn("[Supabase Direct Fallback Warning]:", dbErr);
       }
     }
 
@@ -6079,12 +6269,50 @@ app.post("/api/explainroo/batch-cancel/:bookId", (req, res) => {
 });
 
 // 🎬 Get all videos in a chapter library
-app.get("/api/ebooks/:bookId/chapters/:chapterId/videos", (req, res) => {
+app.get("/api/ebooks/:bookId/chapters/:chapterId/videos", async (req, res) => {
   const { bookId, chapterId } = req.params;
   const ebooks = loadEbooks();
-  const book = ebooks.find((b: any) => b.id === bookId);
-  const chapter = book?.chapters?.find((c: any) => c.id === chapterId);
-  const rawVideos = Array.isArray(chapter?.videos) ? chapter.videos : [];
+  let book = ebooks.find((b: any) => b.id === bookId);
+  if (!book) {
+    book = ebooks.find((b: any) => b.chapters?.some((c: any) => c.id === chapterId));
+  }
+  let chapter = book?.chapters?.find((c: any) => c.id === chapterId);
+  let rawVideos = Array.isArray(chapter?.videos) ? chapter.videos : [];
+
+  // Query Supabase if no videos found in local memory or to ensure fresh sync across containers
+  if (rawVideos.length === 0 && supabase) {
+    try {
+      const { data: dbBook } = await supabase.from('books').select('*').eq('id', bookId).maybeSingle();
+      if (dbBook && Array.isArray(dbBook.chapters)) {
+        const dbCh = dbBook.chapters.find((c: any) => c.id === chapterId);
+        if (dbCh) {
+          const dbVideos = Array.isArray(dbCh.videos) ? dbCh.videos : [];
+          if (dbVideos.length > 0) {
+            rawVideos = dbVideos;
+            if (chapter) {
+              chapter.videos = dbVideos;
+              if (dbCh.video_url) chapter.video_url = dbCh.video_url;
+              if (dbCh.explainroo_video_url) chapter.explainroo_video_url = dbCh.explainroo_video_url;
+              saveEbooks(ebooks);
+            }
+          } else if (dbCh.video_url || dbCh.explainroo_video_url) {
+            const singleUrl = dbCh.video_url || dbCh.explainroo_video_url;
+            rawVideos = [{
+              id: `vid_${chapterId}`,
+              title: dbCh.title || "فيديو الدرس",
+              videoUrl: singleUrl,
+              url: singleUrl,
+              type: "explainroo",
+              createdAt: new Date().toISOString()
+            }];
+          }
+        }
+      }
+    } catch (supErr) {
+      console.warn("[API Videos Supabase Fetch Notice]:", supErr);
+    }
+  }
+
   res.json({
     success: true,
     videos: rawVideos.filter((v: any) => isRealRenderedVideo(v))
@@ -6780,9 +7008,10 @@ export async function generateFaithfulLessonContent(params: {
   grade_level?: string;
   coveredTopicsOutline?: string[];
   nextLessonTitle?: string;
+  visualCrops?: ChapterVisualCrop[];
   ai: any;
 }): Promise<string> {
-  const { chapterTitle, startPage, endPage, extractedText, category, grade_level, coveredTopicsOutline, nextLessonTitle, ai } = params;
+  const { chapterTitle, startPage, endPage, extractedText, category, grade_level, coveredTopicsOutline, nextLessonTitle, visualCrops, ai } = params;
 
   // Separate study explanation from exercise worksheets
   const { studyText } = separateStudyAndExerciseText(extractedText || "");
@@ -6805,9 +7034,32 @@ ${effectiveStudyText}
 `;
   }
 
+  let visualAssetsInstructions = "";
+  if (visualCrops && visualCrops.length > 0) {
+    visualAssetsInstructions = `
+🖼️ الرسومات والصور التوضيحية الحقيقية المستخرجة مباشرة من صفحات المذكرة لهذا الدرس:
+${visualCrops.map((c, idx) => `- صورة [${idx + 1}]: ![${c.description}](${c.url}) — (الوصف: ${c.description} - صفحة ${c.pageNumber})`).join('\n')}
+
+قواعد إلزامية لتنسيق وإدراج صور المذكرة مع الشرح:
+1. قم بتوزيع هذه الصور الحقيقية المستخرجة من المذكرة في أماكنها الطبيعية تماماً؛ بحيث ترتبط كل صورة بالمفهوم أو التجربة أو القاعدة المعبرة عنها.
+2. استخدم التنسيق التالي لكل مفهوم مصحوب برسم:
+### 🔹 [اسم المفهوم المشروح بالصورة]
+![${visualCrops[0]?.description}](${visualCrops[0]?.url})
+**الشرح والخصائص:** تفصيل المفهوم وشرحه كاملاً وفق نصوص المذكرة...
+3. 🚫 ممنوع تعديل أو استبدال روابط الصور المعطاة نهائياً. استخدم نفس الرابط الدقيق لكل صورة.
+`;
+  } else {
+    visualAssetsInstructions = `
+🚫 قاعدة حاسمة لعدم وجود صور:
+- لا توجد أي رسومات أو صور في صفحات هذه المذكرة لهذا الدرس.
+- يُمنع منعاً باتاً اختلاق أي صور وهمية أو كتابة وسوم صور markdown إطلاقاً. اجعل الشرح مركزاً على النصوص والمعادلات والمفاهيم فقط.
+`;
+  }
+
   const prompt = `
 أنت معلم خبير وموثق رقمي دقيق للمناهج التعليمية المعتمدة.
 ${sourceSnippetBlock}
+${visualAssetsInstructions}
 
 المهمة المطلوبة بدقة متناهية:
 1. 🚫 ممنوع منعاً باتاً كتابة أي مقدمات حوارية أو ديباجات آلية (مثل: "بصفتي المحرر...", "أقدم لك...", "إليك محتوى...", "وفقاً للتوجيهات..."). ابدأ فوراً بعنوان الدرس ثم متن الشرح التربوي المنظم.
@@ -7446,21 +7698,42 @@ async function runBackgroundEbookConversion(
     // 2. GENERATE INITIAL GROUNDED BATCH (FIRST 4 LESSONS WITH DEEP GROUNDING)
     const initialBatch = syllabusBlueprint ? getPendingLessons(syllabusBlueprint, 4) : [];
     let parsedEbook: any = null;
+    const ebookId = crypto.randomUUID();
+    const initialBatchChapterPages = new Map<number, any[]>();
+    const initialBatchChapterCrops = new Map<number, ChapterVisualCrop[]>();
 
     if (initialBatch.length > 0 && syllabusBlueprint) {
       job.progressStep = `توليد الدفعة الأولى من الدروس (${initialBatch.length} دروس بتفاصيلها ونصوصها الأصيلة)...`;
       job.progressPercent = 65;
 
-      // 🎯 TARGETED JIT PAGE INGESTION FOR INITIAL BATCH WITH CALIBRATED OFFSET (CONCURRENT)
+      // 🎯 TARGETED JIT PAGE INGESTION & VISUAL ASSET EXTRACTION FOR INITIAL BATCH (CONCURRENT)
       if (activeSourceUrl) {
         await Promise.all(
-          initialBatch.map(async (l) => {
-            if (l.start_page && (!l.raw_text_snippet || l.raw_text_snippet.length < 500)) {
-              try {
-                const { buffer } = await resolveJobBuffer(activeSourceUrl);
-                if (buffer) {
-                  const physStart = (Number(l.start_page) || 1) + detectedGlobalOffset;
-                  const physEnd = (Number(l.end_page) || (l.start_page + 6)) + detectedGlobalOffset;
+          initialBatch.map(async (l, idx) => {
+            const chapterId = `ch-${ebookId}-${idx + 1}`;
+            const sPage = Number(l.start_page) || (idx * 8 + 1);
+            const ePage = Number(l.end_page) || (sPage + 6);
+            const physStart = sPage + detectedGlobalOffset;
+            const physEnd = ePage + detectedGlobalOffset;
+
+            try {
+              const { buffer } = await resolveJobBuffer(activeSourceUrl);
+              if (buffer) {
+                // 1. Render and persist high-res physical pages to disk & Supabase
+                try {
+                  console.log(`[Initial Batch Ingestion] Rendering pages ${sPage}..${ePage} (offset: ${detectedGlobalOffset}) for "${l.lesson_title}"...`);
+                  const rendered = await renderPdfPagesToImages(buffer, sPage, ePage, detectedGlobalOffset);
+                  if (rendered && rendered.length > 0) {
+                    const persisted = await persistPageImagesToDisk(ebookId, chapterId, rendered);
+                    initialBatchChapterPages.set(idx, persisted);
+                  }
+                } catch (rErr) {
+                  console.warn(`[Initial Batch Ingestion] Page rendering warning for ${l.lesson_title}:`, rErr);
+                }
+
+                // 2. Targeted OCR for authentic lesson body text
+                try {
+                  console.log(`[Initial Batch Ingestion] Extracting authentic physical pages ${physStart}..${physEnd} for "${l.lesson_title}"...`);
                   const pageText = await extractPdfPageRange(
                     buffer,
                     physStart,
@@ -7470,11 +7743,32 @@ async function runBackgroundEbookConversion(
                   );
                   if (pageText && pageText.length > 80) {
                     l.raw_text_snippet = pageText;
+                    console.log(`[Initial Batch Ingestion] Successfully extracted ${pageText.length} characters of authentic curriculum text for ${l.lesson_title}.`);
                   }
+                } catch (pErr) {
+                  console.warn(`[Initial Batch Ingestion] Page OCR warning for ${l.lesson_title}:`, pErr);
                 }
-              } catch (err) {
-                console.warn(`[Initial Batch Ingestion] Warning for lesson ${l.lesson_title}:`, err);
+
+                // 3. Extract and persist visual diagrams & illustrations from the notebook pages
+                const persistedPages = initialBatchChapterPages.get(idx) || [];
+                try {
+                  const crops = await extractAndPersistChapterVisualCrops({
+                    bookId: ebookId,
+                    chapterId,
+                    pages: persistedPages,
+                    aiRouterFn: async (params) => generateContentWithRetry(ai, params, LITE_MODELS),
+                    uploadBufferFn: uploadBufferToSupabaseStorage
+                  });
+                  if (crops && crops.length > 0) {
+                    initialBatchChapterCrops.set(idx, crops);
+                    console.log(`[Initial Batch Ingestion] Extracted ${crops.length} authentic diagrams from booklet for "${l.lesson_title}".`);
+                  }
+                } catch (cErr) {
+                  console.warn(`[Initial Batch Ingestion] Visual crops notice for ${l.lesson_title}:`, cErr);
+                }
               }
+            } catch (err) {
+              console.warn(`[Initial Batch Ingestion] General warning for lesson ${l.lesson_title}:`, err);
             }
           })
         );
@@ -7584,8 +7878,9 @@ async function runBackgroundEbookConversion(
         const matchedLesson = initialBatch[cIdx] || syllabusBlueprint?.lessons?.[cIdx];
         const rawSlice = matchedLesson?.raw_text_snippet || "";
         const chTitle = ch.title || matchedLesson?.lesson_title || `الدرس ${cIdx + 1}`;
+        const lessonCrops = initialBatchChapterCrops.get(cIdx) || [];
         if (ai) {
-          console.log(`[Job Worker] Generating high-fidelity transcription for chapter ${cIdx + 1}: "${chTitle}"...`);
+          console.log(`[Job Worker] Generating high-fidelity transcription for chapter ${cIdx + 1}: "${chTitle}" (Images: ${lessonCrops.length})...`);
           try {
             const detailed = await generateFaithfulLessonContent({
               chapterTitle: chTitle,
@@ -7594,6 +7889,7 @@ async function runBackgroundEbookConversion(
               extractedText: rawSlice,
               category,
               grade_level,
+              visualCrops: lessonCrops,
               ai
             });
             if (detailed && detailed.trim().length > 200) {
@@ -7608,9 +7904,6 @@ async function runBackgroundEbookConversion(
     );
 
     console.log(`[Perf] Lesson generation: ${((Date.now() - lessonPhaseStartedAt) / 1000).toFixed(1)}s`);
-
-    // Formulate a clean Ebook object with IDs
-    const ebookId = crypto.randomUUID();
 
     const finalizedEbook: any = {
       id: ebookId,
@@ -7630,12 +7923,16 @@ async function runBackgroundEbookConversion(
         const lessonStart = Number(matchedLesson?.start_page) || (cIdx * 8 + 1);
         const lessonEnd = Number(matchedLesson?.end_page) || ((cIdx + 1) * 8);
         const deepContent = detailedContents[cIdx] || sanitizeServerContent(ch.content) || "محتوى الدرس قيد المعالجة.";
+        const chapterPages = initialBatchChapterPages.get(cIdx) || [];
+        const chapterCrops = initialBatchChapterCrops.get(cIdx) || [];
         return {
           id: chapterId,
           title: cleanStr(ch.title) || cleanStr(matchedLesson?.lesson_title) || `الدرس ${cIdx + 1}`,
           start_page: lessonStart,
           end_page: lessonEnd,
           physical_start_page: lessonStart + detectedGlobalOffset,
+          pages: chapterPages,
+          visualCrops: chapterCrops,
           content: deepContent,
           originalContent: deepContent,
           summary: sanitizeServerContent(ch.summary) || "",
@@ -9744,32 +10041,71 @@ app.post("/api/ebooks/:id/expand-chapters", async (req, res) => {
 
   try {
     let expansionPrompt = "";
+    const pendingChapterCrops = new Map<number, ChapterVisualCrop[]>();
+    const pendingChapterPages = new Map<number, any[]>();
 
     if (pendingLessons.length > 0) {
       console.log(`[Expand Chapters] Generating grounded micro-batch for ${pendingLessons.length} pending lessons...`);
 
-      // 🎯 TARGETED JIT PAGE INGESTION:
-      // If the lesson has start_page and sourceFileUrl exists, extract authentic pages on-demand using page_offset!
-      for (const l of pendingLessons) {
-        if (sourceFileUrl && l.start_page && (!l.raw_text_snippet || l.raw_text_snippet.length < 500)) {
+      // 🎯 TARGETED JIT PAGE INGESTION & VISUAL ASSET EXTRACTION FOR EXPANDED LESSONS
+      for (let lIdx = 0; lIdx < pendingLessons.length; lIdx++) {
+        const l = pendingLessons[lIdx];
+        if (sourceFileUrl && l.start_page) {
           try {
             const pageOffset = Number((ebook as any).page_offset) || 0;
             const sPage = Number(l.start_page) || 1;
             const ePage = Math.max(sPage + 3, Number(l.end_page) || (sPage + 6));
             const physStart = calculatePhysicalPage(sPage, pageOffset, 1000);
             const physEnd = calculatePhysicalPage(ePage, pageOffset, 1000);
-            console.log(`[Targeted Ingestion] Fetching exact physical pages ${physStart}..${physEnd} (Printed ${sPage}..${ePage}, offset: ${pageOffset}) for "${l.lesson_title}"...`);
+            const chapterOrder = currentChapters.length + lIdx + 1;
+            const tempChapterId = `ch-${ebook.id}-${chapterOrder}`;
+
             const { buffer } = await resolveCloudOrLocalFileBuffer(sourceFileUrl);
             if (buffer) {
-              const targetedText = await extractPdfPageRange(
-                buffer,
-                physStart,
-                physEnd,
-                async (params) => generateContentWithRetry(ai, params, REASONING_STRUCTURED_MODELS)
-              );
-              if (targetedText && targetedText.length > 80) {
-                l.raw_text_snippet = targetedText;
-                console.log(`[Targeted Ingestion] Successfully extracted ${targetedText.length} characters of authentic curriculum text for ${l.lesson_title}.`);
+              // 1. Render and persist pages
+              try {
+                const rendered = await renderPdfPagesToImages(buffer, sPage, ePage, pageOffset);
+                if (rendered && rendered.length > 0) {
+                  const persisted = await persistPageImagesToDisk(ebook.id, tempChapterId, rendered);
+                  pendingChapterPages.set(lIdx, persisted);
+                }
+              } catch (rErr) {
+                console.warn(`[Expand Chapters] Page rendering notice for ${l.lesson_title}:`, rErr);
+              }
+
+              // 2. Targeted OCR for exact curriculum pages
+              try {
+                console.log(`[Targeted Ingestion] Fetching exact physical pages ${physStart}..${physEnd} (Printed ${sPage}..${ePage}, offset: ${pageOffset}) for "${l.lesson_title}"...`);
+                const targetedText = await extractPdfPageRange(
+                  buffer,
+                  physStart,
+                  physEnd,
+                  async (params) => generateContentWithRetry(ai, params, REASONING_STRUCTURED_MODELS)
+                );
+                if (targetedText && targetedText.length > 80) {
+                  l.raw_text_snippet = targetedText;
+                  console.log(`[Targeted Ingestion] Successfully extracted ${targetedText.length} characters of authentic curriculum text for ${l.lesson_title}.`);
+                }
+              } catch (pErr) {
+                console.warn(`[Targeted Ingestion] Targeted OCR notice for ${l.lesson_title}:`, pErr);
+              }
+
+              // 3. Extract and persist visual crops
+              const persisted = pendingChapterPages.get(lIdx) || [];
+              try {
+                const crops = await extractAndPersistChapterVisualCrops({
+                  bookId: ebook.id,
+                  chapterId: tempChapterId,
+                  pages: persisted,
+                  aiRouterFn: async (params) => generateContentWithRetry(ai, params, REASONING_STRUCTURED_MODELS),
+                  uploadBufferFn: uploadBufferToSupabaseStorage
+                });
+                if (crops && crops.length > 0) {
+                  pendingChapterCrops.set(lIdx, crops);
+                  console.log(`[Expand Chapters] Extracted ${crops.length} diagrams for "${l.lesson_title}".`);
+                }
+              } catch (cErr) {
+                console.warn(`[Expand Chapters] Visual crops notice for ${l.lesson_title}:`, cErr);
               }
             }
           } catch (tErr) {
@@ -9927,8 +10263,9 @@ app.post("/api/ebooks/:id/expand-chapters", async (req, res) => {
         const matchedLesson = pendingLessons[idx];
         const rawSlice = matchedLesson?.raw_text_snippet || "";
         const cleanTitle = cleanStr(ch.title) || cleanStr(matchedLesson?.lesson_title) || `الدرس ${currentChapters.length + idx + 1}`;
+        const lessonCrops = pendingChapterCrops.get(idx) || [];
         if (ai) {
-          console.log(`[Expand Chapters] Generating high-fidelity transcription for "${cleanTitle}"...`);
+          console.log(`[Expand Chapters] Generating high-fidelity transcription for "${cleanTitle}" (Images: ${lessonCrops.length})...`);
           try {
             const detailed = await generateFaithfulLessonContent({
               chapterTitle: cleanTitle,
@@ -9937,6 +10274,7 @@ app.post("/api/ebooks/:id/expand-chapters", async (req, res) => {
               extractedText: rawSlice,
               category: ebook.category,
               grade_level: (ebook as any).grade_level,
+              visualCrops: lessonCrops,
               ai
             });
             if (detailed && detailed.trim().length > 200) {
@@ -10061,11 +10399,16 @@ app.post("/api/ebooks/:id/expand-chapters", async (req, res) => {
         difficulty: eIdx === 0 ? "easy" : (eIdx === 1 ? "medium" : "hard")
       }));
 
+      const chapterPages = pendingChapterPages.get(idx) || [];
+      const chapterCrops = pendingChapterCrops.get(idx) || [];
+
       newChapters.push({
         id: chapterId,
         title: cleanTitle,
         start_page: startPg,
         end_page: endPg,
+        pages: chapterPages,
+        visualCrops: chapterCrops,
         content: deepContent,
         originalContent: deepContent,
         summary: cleanStr(ch.summary) || `ملخص وشرح شامل لدرس ${cleanTitle}.`,
@@ -10109,6 +10452,7 @@ app.post("/api/ebooks/:id/expand-chapters", async (req, res) => {
         const resolvedPdf = await resolveCloudOrLocalFileBuffer(candidateUrl);
         if (resolvedPdf.buffer) {
           for (const ch of newChapters) {
+            if (ch.pages && ch.pages.length > 0) continue;
             const startP = Number(ch.start_page) || 1;
             const endP = Number(ch.end_page) || (startP + 4);
             console.log(`[Expand Chapters Image Rendering] Rendering pages ${startP}..${endP} (offset: ${pageOffset}) for "${ch.title}"...`);
@@ -11126,6 +11470,21 @@ app.post("/api/ebooks/:id/chapters/:chapterId/transcribe", async (req, res) => {
     }
 
     console.log(`[Authentic Transcriber] Extracting authentic physical pages ${physicalStart}..${physicalEnd} (Logical: ${startPage}..${endPage}, Offset: ${offset}) for chapter "${chapter.title}"...`);
+
+    // 1. Ensure chapter pages are rendered and persisted
+    if (!chapter.pages || chapter.pages.length === 0) {
+      try {
+        console.log(`[Authentic Transcriber] Rendering page images ${startPage}..${endPage} (offset: ${offset})...`);
+        const rendered = await renderPdfPagesToImages(pdfBuffer, startPage, endPage, offset);
+        if (rendered && rendered.length > 0) {
+          chapter.pages = await persistPageImagesToDisk(book.id, chapter.id, rendered);
+        }
+      } catch (rErr) {
+        console.warn("[Authentic Transcriber] Page rendering warning:", rErr);
+      }
+    }
+
+    // 2. Targeted OCR for authentic lesson body text
     const extractedText = await extractPdfPageRange(
       pdfBuffer,
       physicalStart,
@@ -11137,7 +11496,25 @@ app.post("/api/ebooks/:id/chapters/:chapterId/transcribe", async (req, res) => {
       return res.status(500).json({ error: "تعذر استخراج نص مقروء من هذه الصفحات." });
     }
 
-    // Clean and organize the raw extracted text into pure, faithful booklet Markdown using unified engine
+    // 3. Extract authentic visual diagrams & illustrations from the notebook pages
+    let visualCrops: ChapterVisualCrop[] = [];
+    try {
+      visualCrops = await extractAndPersistChapterVisualCrops({
+        bookId: book.id,
+        chapterId: chapter.id,
+        pages: chapter.pages,
+        aiRouterFn: async (params) => generateContentWithRetry(ai, params, LITE_MODELS),
+        uploadBufferFn: uploadBufferToSupabaseStorage
+      });
+      chapter.visualCrops = visualCrops;
+      if (visualCrops.length > 0) {
+        console.log(`[Authentic Transcriber] Extracted ${visualCrops.length} diagrams for "${chapter.title}".`);
+      }
+    } catch (cErr) {
+      console.warn("[Authentic Transcriber] Visual crops extraction warning:", cErr);
+    }
+
+    // 4. Clean and organize the raw extracted text with integrated visual diagrams
     const cleanLessonContent = await generateFaithfulLessonContent({
       chapterTitle: chapter.title,
       startPage,
@@ -11145,6 +11522,7 @@ app.post("/api/ebooks/:id/chapters/:chapterId/transcribe", async (req, res) => {
       extractedText,
       category: book.category,
       grade_level: (book as any).grade_level,
+      visualCrops,
       ai
     });
 
@@ -11172,6 +11550,7 @@ app.post("/api/ebooks/:id/chapters/:chapterId/transcribe", async (req, res) => {
     return res.json({
       success: true,
       content: cleanLessonContent,
+      visualCrops,
       chapter
     });
   } catch (err: any) {
