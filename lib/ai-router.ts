@@ -502,7 +502,7 @@ export async function generateWithRouter(options: GenerateWithRouterOptions): Pr
             taskType,
           });
 
-          console.log(`[AI Router] Task: ${taskType} | Provider: Vertex | Model: ${model} | Fallback: false`);
+          console.log(`[AI Router] Task: ${taskType} | Provider: Vertex | Model: ${model}`);
           return response;
         } catch (vertexErr: any) {
           const status = vertexErr?.status || vertexErr?.code || "n/a";
@@ -529,7 +529,7 @@ export async function generateWithRouter(options: GenerateWithRouterOptions): Pr
         taskType,
       });
 
-      console.log(`[AI Router] Task: ${taskType} | Provider: GoogleAPI | Model: ${model} | Fallback: ${isFallback}`);
+      console.log(`[AI Router] Task: ${taskType} | Provider: GoogleAPI | Model: ${model}${isFallback ? ' (Fallback)' : ''}`);
       return response;
     } catch (apiErr: any) {
       const status = apiErr?.status || apiErr?.code || "n/a";

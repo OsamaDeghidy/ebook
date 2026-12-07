@@ -4651,5 +4651,35 @@
     "maxScore": 10,
     "isPassed": true,
     "questionText": "علل: الذرة متعادلة كهربياً في حالتها العادية."
+  },
+  {
+    "studentId": "std_curr",
+    "studentName": "طالب المنصة",
+    "studentEmail": "",
+    "bookId": "active_book",
+    "bookTitle": "",
+    "chapterId": "ch-fa4dcce7-56c8-4f77-a426-f989912df891-2",
+    "chapterTitle": "الدرس الثاني: التهديدات السيبرانية المتقدمة",
+    "activeReadingSeconds": 26,
+    "audioListenPercentage": 14,
+    "quizScore": null,
+    "quizAttempts": [],
+    "isCompleted": false,
+    "lastActive": "2026-12-07T17:31:52.496Z"
+  },
+  {
+    "studentId": "std_curr",
+    "studentName": "طالب المنصة",
+    "studentEmail": "",
+    "bookId": "active_book",
+    "bookTitle": "",
+    "chapterId": "ch-fa4dcce7-56c8-4f77-a426-f989912df891-1",
+    "chapterTitle": "الدرس الأول: الأنظمة الذكية وتأثيرها على التغيرات المناخية",
+    "activeReadingSeconds": 79,
+    "audioListenPercentage": 44,
+    "quizScore": null,
+    "quizAttempts": [],
+    "isCompleted": false,
+    "lastActive": "2026-12-07T17:33:02.918Z"
   }
 ]

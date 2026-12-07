@@ -7474,7 +7474,7 @@ async function runBackgroundEbookConversion(
             const visionRes = await extractPdfTextViaVisionPages(
               buffer,
               async (params) => generateContentWithRetry(ai, params, LITE_MODELS),
-              { startPage: 1, maxPagesToScan: 14, includeTocEndPages: true, cache: ocrCache }
+              { startPage: 1, maxPagesToScan: 6, includeTocEndPages: true, cache: ocrCache }
             );
             if (visionRes.text && visionRes.text.length > 200) {
               extractedText = visionRes.text;
@@ -7539,7 +7539,7 @@ async function runBackgroundEbookConversion(
         const visionRes = await extractPdfTextViaVisionPages(
           buffer,
           async (params) => generateContentWithRetry(ai, params, LITE_MODELS),
-          { startPage: 1, maxPagesToScan: 14, includeTocEndPages: true, cache: ocrCache }
+          { startPage: 1, maxPagesToScan: 6, includeTocEndPages: true, cache: ocrCache }
         );
         if (visionRes.text && visionRes.text.length > 200) {
           extractedText = visionRes.text;
@@ -7695,8 +7695,8 @@ async function runBackgroundEbookConversion(
       }
     }
 
-    // 2. GENERATE INITIAL GROUNDED BATCH (FIRST 4 LESSONS WITH DEEP GROUNDING)
-    const initialBatch = syllabusBlueprint ? getPendingLessons(syllabusBlueprint, 4) : [];
+    // 2. GENERATE INITIAL GROUNDED BATCH (FIRST 2 LESSONS WITH DEEP GROUNDING)
+    const initialBatch = syllabusBlueprint ? getPendingLessons(syllabusBlueprint, 2) : [];
     let parsedEbook: any = null;
     const ebookId = crypto.randomUUID();
     const initialBatchChapterPages = new Map<number, any[]>();

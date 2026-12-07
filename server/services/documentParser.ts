@@ -429,7 +429,7 @@ export async function extractPdfTextViaVisionPages(
     const shotResult = await withSilencedPdfWarnings(() =>
       shotParser!.getScreenshot({
         partial: pagesToRender,
-        scale: 0.85,
+        scale: 0.55,
       } as any)
     );
     renderedPages = shotResult?.pages || [];
@@ -528,8 +528,8 @@ export async function extractPdfPageRange(
   cache?: OcrCacheScope
 ): Promise<string> {
   const safeStart = Math.max(1, startPage);
-  // Cap at 10 pages maximum per single lesson request to guarantee speed & avoid timeout
-  const safeEnd = Math.max(safeStart, Math.min(endPage, safeStart + 9));
+  // Cap at 6 pages maximum per single lesson request to guarantee high speed and avoid timeout
+  const safeEnd = Math.max(safeStart, Math.min(endPage, safeStart + 5));
   const pagesToRender: number[] = [];
   for (let p = safeStart; p <= safeEnd; p++) {
     pagesToRender.push(p);
@@ -560,7 +560,7 @@ export async function extractPdfPageRange(
     const shotResult = await withSilencedPdfWarnings(() =>
       pdfParser!.getScreenshot({
         partial: pagesToRender,
-        scale: 0.85,
+        scale: 0.55,
       } as any)
     );
 
@@ -649,7 +649,7 @@ export async function extractVisualSyllabusFromToc(
     const shotResult = await withSilencedPdfWarnings(() =>
       pdfParser!.getScreenshot({
         partial: tocPages,
-        scale: 0.85,
+        scale: 0.55,
       } as any)
     );
 

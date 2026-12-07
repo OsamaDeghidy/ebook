@@ -501,8 +501,8 @@ export async function extractAndPersistChapterVisualCrops(opts: {
     chapterId,
     pages,
     pageCacheDir = path.join(process.cwd(), "data", "page-cache"),
-    maxPagesToScan = 4,
-    maxCropsTotal = 5,
+    maxPagesToScan = 2,
+    maxCropsTotal = 4,
     aiRouterFn,
     uploadBufferFn
   } = opts;

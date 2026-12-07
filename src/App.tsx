@@ -565,12 +565,12 @@ function AppContent() {
       let generatedEbook: any = data.ebook || null;
       if (!generatedEbook && data.jobId) {
         let attempts = 0;
-        const maxAttempts = 200; // ~12-14 minutes maximum polling time
-        const maxDurationMs = 12 * 60 * 1000; // 12 minutes hard threshold (prevents false timeouts during 4-6 min generations)
+        const maxAttempts = 400; // ~20-25 minutes maximum polling time
+        const maxDurationMs = 25 * 60 * 1000; // 25 minutes hard threshold
         const pollStartTime = Date.now();
         let delayMs = 2500;
         let consecutiveFailures = 0;
-        const maxConsecutiveFailures = 10; // Tolerate transient network or server glitches
+        const maxConsecutiveFailures = 15; // Tolerate transient network or server glitches
 
         while (!generatedEbook) {
           attempts++;
