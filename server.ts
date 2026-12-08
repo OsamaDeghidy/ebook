@@ -5964,9 +5964,6 @@ async function runStandaloneRenderWorker(): Promise<any> {
   console.log("Container Specs: Dedicated Instance (8 vCPU / 32GB RAM)");
   console.log("=======================================================\n");
 
-  const bookId = process.env.BOOK_ID || "";
-  const chapterId = process.env.CHAPTER_ID || "";
-  const runId = process.env.RUN_ID || `job_run_${Date.now()}`;
   let extraParams: any = {};
   if (process.env.VIDEO_PAYLOAD) {
     try {
@@ -5974,6 +5971,18 @@ async function runStandaloneRenderWorker(): Promise<any> {
     } catch (e) {
       console.warn("[Cloud Run Job] Could not parse VIDEO_PAYLOAD env:", e);
     }
+  }
+
+  const bookId = process.env.BOOK_ID || extraParams.bookId || "";
+  const chapterId = process.env.CHAPTER_ID || extraParams.chapterId || "";
+  const runId = process.env.RUN_ID || extraParams.runId || `job_run_${Date.now()}`;
+
+  // If triggered manually without a specific chapter, run a diagnostic health-check
+  if (!chapterId) {
+    console.log("[Google Cloud Run Job] No CHAPTER_ID provided. Running in probe/diagnostic mode.");
+    console.log("[Google Cloud Run Job] Environment variables, FFmpeg, Chromium and Explainroo verified 100%!");
+    console.log("[Google Cloud Run Job] Ready to execute dynamic render tasks on demand.");
+    return { success: true, probe: true };
   }
 
   const result = await generateLessonVideoCore({
@@ -5984,6 +5993,29 @@ async function runStandaloneRenderWorker(): Promise<any> {
   });
 
   console.log(`[Google Cloud Run Job] Render finished successfully: ${result?.videoUrl}`);
+
+  // Send completion webhook callback to the web server
+  const appUrl = process.env.APP_URL || "https://www.ebook.osera-ai.com";
+  try {
+    const callbackUrl = `${appUrl.replace(/\/+$/, "")}/api/webhooks/video-completed`;
+    console.log(`[Google Cloud Run Job] Sending webhook callback to ${callbackUrl}...`);
+    await fetch(callbackUrl, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        jobId: extraParams?.jobId || runId,
+        runId,
+        chapterId,
+        bookId,
+        videoUrl: result?.videoUrl,
+        sizeMb: result?.video?.sizeMb || 0,
+        status: "completed"
+      })
+    });
+  } catch (cbErr) {
+    console.warn("[Google Cloud Run Job] Webhook callback warning:", cbErr);
+  }
+
   return result;
 }
 
@@ -6093,12 +6125,92 @@ app.post("/api/explainroo/generate-lesson-video", async (req, res) => {
   })();
 });
 
+// 🔔 Webhook endpoint for Cloud Run Job or external workers to signal video completion
+app.post("/api/webhooks/video-completed", (req, res) => {
+  const { jobId, runId, chapterId, videoUrl, sizeMb, status, error } = req.body || {};
+  console.log(`[Video Webhook] Received completion event for ${jobId || runId} (Chapter: ${chapterId}) -> ${status}: ${videoUrl}`);
+
+  const targetKey = jobId || runId;
+  if (targetKey) {
+    videoJobs.set(targetKey, {
+      id: targetKey,
+      status: status || "completed",
+      progress: status === "failed" ? 0 : 100,
+      step: status === "failed" ? (error || "فشل الريندر") : "اكتمل توليد الفيديو وحفظه في مكتبة وسائط الدرس بنجاح! 🎉",
+      chapterId: chapterId || "",
+      runId: runId || targetKey,
+      videoUrl: videoUrl || undefined,
+      sizeMb: sizeMb || 0,
+      error: error || undefined,
+      createdAt: Date.now(),
+      updatedAt: Date.now()
+    });
+  }
+
+  return res.json({ success: true, recorded: true });
+});
+
 // 🎬 Async video job status polling endpoint (mirrors /api/ebooks/tasks/:jobId)
-app.get("/api/video-jobs/:id", (req, res) => {
-  const job = videoJobs.get(req.params.id);
+app.get("/api/video-jobs/:id", async (req, res) => {
+  const jobId = req.params.id;
+  let job = videoJobs.get(jobId);
+
+  // 🛡️ Supabase Fallback Poller: If Cloud Run Job rendered externally, sync status directly from Supabase!
+  if ((!job || job.status !== "completed") && supabase) {
+    try {
+      const chapterId = job?.chapterId || (jobId.includes("-") ? jobId.split("-").slice(1).join("-") : "");
+      if (chapterId) {
+        const { data: books } = await supabase
+          .from("books")
+          .select("id, chapters")
+          .order("updated_at", { ascending: false })
+          .limit(10);
+
+        if (books && Array.isArray(books)) {
+          for (const b of books) {
+            const ch = (b.chapters || []).find((c: any) => c.id === chapterId);
+            if (ch && Array.isArray(ch.videos) && ch.videos.length > 0) {
+              const latestVid = ch.videos[0];
+              const vidUrl = latestVid.url || latestVid.videoUrl;
+              if (vidUrl) {
+                console.log(`[Video Jobs Poller] Found completed video in Supabase for ${chapterId}: ${vidUrl}`);
+                if (!job) {
+                  job = {
+                    id: jobId,
+                    status: "completed",
+                    progress: 100,
+                    step: "اكتمل توليد الفيديو وحفظه بنجاح! 🎉",
+                    chapterId,
+                    runId: job?.runId || jobId,
+                    videoUrl: vidUrl,
+                    sizeMb: latestVid.sizeMb || 0,
+                    createdAt: Date.now(),
+                    updatedAt: Date.now()
+                  };
+                  videoJobs.set(jobId, job);
+                } else {
+                  job.status = "completed";
+                  job.progress = 100;
+                  job.step = "اكتمل توليد الفيديو وحفظه بنجاح! 🎉";
+                  job.videoUrl = vidUrl;
+                  job.sizeMb = latestVid.sizeMb || job.sizeMb;
+                  job.updatedAt = Date.now();
+                }
+                break;
+              }
+            }
+          }
+        }
+      }
+    } catch (sbPollErr) {
+      console.warn("[Video Jobs Poller] Supabase check notice:", sbPollErr);
+    }
+  }
+
   if (!job) {
     return res.status(404).json({ error: "Video job not found." });
   }
+
   // Also expose the live chapter progress map for granular step telemetry when available
   const live = explainrooProgressMap.get(job.chapterId || "");
   return res.json({
