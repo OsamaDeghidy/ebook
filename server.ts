@@ -18791,7 +18791,14 @@ const startServer = async () => {
 };
 
 if (!process.env.VERCEL) {
-  if (process.env.JOB_TYPE === "video_render" || process.env.RUN_AS_JOB === "true") {
+  const isCloudRunJob = Boolean(
+    process.env.CLOUD_RUN_JOB ||
+    process.env.JOB_TYPE === "video_render" ||
+    process.env.RUN_AS_JOB === "true" ||
+    process.argv.includes("--job")
+  );
+
+  if (isCloudRunJob) {
     runStandaloneRenderWorker()
       .then(() => {
         console.log("[Google Cloud Run Job] Standalone task completed cleanly with code 0.");
