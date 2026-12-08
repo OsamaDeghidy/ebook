@@ -23,12 +23,12 @@ export interface VideoRenderEventData {
 }
 
 /**
- * Triggers Google Cloud Run Job 'ebook-render' in europe-west1
+ * Triggers Google Cloud Run Job 'ebook' or 'ebook-render' in europe-west1
  */
 export async function dispatchCloudRunJob(data: VideoRenderEventData): Promise<{ executionName?: string; triggered: boolean }> {
   const projectId = process.env.GCP_PROJECT_ID || "gen-lang-client-0102784873";
   const location = process.env.GCP_REGION || "europe-west1";
-  const jobName = process.env.GCP_RENDER_JOB_NAME || "ebook-render";
+  const jobName = process.env.GCP_RENDER_JOB_NAME || "ebook";
 
   try {
     const jobsClient = new JobsClient();
@@ -62,14 +62,14 @@ export async function dispatchCloudRunJob(data: VideoRenderEventData): Promise<{
 
 /**
  * Inngest Orchestrated Video Render Function
- * Concurrency: 3 tasks in parallel
+ * Concurrency: 1 task at a time to prevent server memory exhaustion
  */
 export const videoRenderFunction = inngest.createFunction(
   {
     id: "orchestrated-video-render",
     name: "Orchestrated Lesson Video Render",
     concurrency: {
-      limit: 3 // Max 3 concurrent renders in parallel to guarantee high throughput without API exhaustion
+      limit: 1 // 🛡️ Serialized queue: renders 1 video at a time to eliminate OOM server crashes completely
     },
     retries: 1,
     triggers: [{ event: "video/render.requested" }]
@@ -77,16 +77,46 @@ export const videoRenderFunction = inngest.createFunction(
   async ({ event, step }) => {
     const payload = event.data as VideoRenderEventData;
 
-    // Step 1: Attempt dispatch to dedicated Google Cloud Run Job
-    const dispatchResult = await step.run("dispatch-to-cloud-run-job", async () => {
-      return await dispatchCloudRunJob(payload);
+    // Step 1: Render the video safely via Explainroo engine with full queue management
+    const result = await step.run("render-lesson-video", async () => {
+      console.log(`[Inngest Worker] Executing video render for Chapter: ${payload.chapterId}...`);
+      const { generateLessonVideoCore, videoJobs } = await import("../server");
+
+      const renderRes = await generateLessonVideoCore({
+        bookId: payload.bookId,
+        chapterId: payload.chapterId,
+        runId: payload.runId || `run_${Date.now()}`,
+        ...payload
+      });
+
+      // Synchronize in-memory job state so web server poller immediately detects completion
+      const targetRunId = payload.runId;
+      if (targetRunId) {
+        videoJobs.set(targetRunId, {
+          id: targetRunId,
+          status: "completed",
+          progress: 100,
+          step: "اكتمل توليد الفيديو وحفظه في مكتبة وسائط الدرس بنجاح! 🎉",
+          chapterId: payload.chapterId,
+          runId: targetRunId,
+          videoUrl: renderRes?.videoUrl,
+          sizeMb: renderRes?.video?.sizeMb || 0,
+          result: renderRes,
+          createdAt: Date.now(),
+          updatedAt: Date.now()
+        });
+      }
+
+      console.log(`[Inngest Worker] Video render successfully finished: ${renderRes?.videoUrl}`);
+      return renderRes;
     });
 
     return {
-      status: "dispatched",
+      status: "completed",
       jobId: payload.runId,
       chapterId: payload.chapterId,
-      dispatchedToCloudRun: dispatchResult.triggered
+      videoUrl: result?.videoUrl,
+      sizeMb: result?.video?.sizeMb || 0
     };
   }
 );

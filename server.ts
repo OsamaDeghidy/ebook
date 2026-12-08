@@ -1471,7 +1471,7 @@ interface VideoJob {
   updatedAt: number;
 }
 
-const videoJobs: Map<string, VideoJob> = new Map();
+export const videoJobs: Map<string, VideoJob> = new Map();
 const VIDEO_JOB_TTL_MS = 60 * 60 * 1000; // 1 hour retention in memory
 
 // 🧹 Periodic TTL cleanup to prevent unbounded in-memory job growth on long-lived instances
@@ -3668,7 +3668,7 @@ async function stageExplainrooHybridAssets(opts: { projDir: string; bookId: stri
     };
 
 
-async function generateLessonVideoCore(params: {
+export async function generateLessonVideoCore(params: {
   bookId: string;
   chapterId: string;
   chapterTitle?: string;
@@ -6076,25 +6076,7 @@ app.post("/api/explainroo/generate-lesson-video", async (req, res) => {
       job.updatedAt = Date.now();
     }
 
-    // In production on Google Cloud, attempt offloading heavy render to Cloud Run Job (8 vCPU / 32GB RAM)
-    if (process.env.NODE_ENV === "production" && process.env.GCP_PROJECT_ID) {
-      try {
-        const cloudRunResult = await dispatchCloudRunJob({
-          bookId: body.bookId,
-          chapterId: cleanChapterId,
-          runId,
-          ...body
-        });
-        if (cloudRunResult.triggered) {
-          console.log(`[Video Task Dispatcher] Offloaded successfully to Google Cloud Run Job (${cloudRunResult.executionName}).`);
-          return;
-        }
-      } catch (dispatchErr) {
-        console.warn("[Video Task Dispatcher] Cloud Run Job dispatch fallback to local:", dispatchErr);
-      }
-    }
-
-    // Local / In-process fallback execution
+    // Always guarantee video generation via reliable queue runner
     await acquireInteractiveRenderSlot();
     try {
       const result = await generateLessonVideoCore({ ...body, chapterId: body.chapterId || body.chapter_id, runId });
@@ -6108,7 +6090,7 @@ app.post("/api/explainroo/generate-lesson-video", async (req, res) => {
         done.result = result;
         done.updatedAt = Date.now();
       }
-      console.log(`[Video Task Dispatcher] Job ${jobId} finished successfully.`);
+      console.log(`[Video Task Dispatcher] Job ${jobId} finished successfully: ${result?.videoUrl}`);
     } catch (err: any) {
       console.error(`[Video Task Dispatcher] Job ${jobId} failed:`, err);
       const failed = videoJobs.get(jobId);
