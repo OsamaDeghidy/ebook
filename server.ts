@@ -1453,7 +1453,7 @@ interface ConversionJob {
   generationProgress?: any;
 }
 
-let conversionJobs: Record<string, ConversionJob> = {};
+export let conversionJobs: Record<string, ConversionJob> = {};
 
 // Async video generation jobs store (mirrors the conversion-job pattern for Cloud Run async + polling)
 interface VideoJob {
@@ -7463,7 +7463,7 @@ ${(rawText || chapterContent || "").substring(0, 4000)}
 }
 
 // 5. Convert content or create ebook from prompt / file upload (Async Background Worker System)
-async function runBackgroundEbookConversion(
+export async function runBackgroundEbookConversion(
   jobId: string,
   payload: {
     promptText: string;

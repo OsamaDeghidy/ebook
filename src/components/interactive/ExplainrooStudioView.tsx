@@ -192,6 +192,32 @@ export const ExplainrooStudioView: React.FC<ExplainrooStudioViewProps> = ({
   const [lessonVideoUrl, setLessonVideoUrl] = useState<string | null>(null);
   const [lessonVideoSizeMb, setLessonVideoSizeMb] = useState<number>(0);
 
+  // 🚀 Realtime Multi-Chapter State Maps (Enables live badge updates with ZERO F5 refresh)
+  const [chaptersVideoMap, setChaptersVideoMap] = useState<Record<string, any[]>>({});
+  const [generatingChapterIds, setGeneratingChapterIds] = useState<Set<string>>(new Set());
+  const activePollersRef = useRef<Map<string, ReturnType<typeof setInterval>>>(new Map());
+
+  // Initialize and keep chaptersVideoMap updated from book.chapters
+  useEffect(() => {
+    if (Array.isArray(book?.chapters)) {
+      const initMap: Record<string, any[]> = {};
+      for (const ch of book.chapters) {
+        if (Array.isArray(ch.videos) && ch.videos.length > 0) {
+          initMap[ch.id] = ch.videos.filter(isRealVideoItem);
+        }
+      }
+      setChaptersVideoMap(prev => ({ ...initMap, ...prev }));
+    }
+  }, [book?.id, book?.chapters]);
+
+  // Clean up all active pollers on unmount
+  useEffect(() => {
+    return () => {
+      activePollersRef.current.forEach((intervalId) => clearInterval(intervalId));
+      activePollersRef.current.clear();
+    };
+  }, []);
+
   // Batch Video Generation State
   const [batchJob, setBatchJob] = useState<any | null>(null);
   const [isStartingBatch, setIsStartingBatch] = useState<boolean>(false);
@@ -239,7 +265,13 @@ export const ExplainrooStudioView: React.FC<ExplainrooStudioViewProps> = ({
         const data = await res.json();
         if (Array.isArray(data.videos)) {
           const realVideos = data.videos.filter(isRealVideoItem);
-          setChapterVideos(realVideos);
+          setChaptersVideoMap(prev => ({
+            ...prev,
+            [chId]: realVideos
+          }));
+          if (chId === chapter?.id) {
+            setChapterVideos(realVideos);
+          }
           if (realVideos.length > 0) {
             const first = realVideos[0];
             const candidateUrl = first.videoUrl || first.url;
@@ -406,16 +438,17 @@ export const ExplainrooStudioView: React.FC<ExplainrooStudioViewProps> = ({
   const handleGenerateLessonVideo = async (targetChapter?: Chapter) => {
     const target = targetChapter || chapter;
     if (!target) return;
+    const targetId = target.id;
 
-    setIsGeneratingLesson(true);
-    setCurrentGeneratingChapterId(target.id);
-    setGenerationError(null);
-    setLessonProgress(15);
-    setGenerationStep('جاري تحليل الدرس وتأليف الشرح البصري والسبورة...');
+    // 🚀 Multi-Chapter Queue: Track generating chapters independently so buttons are NEVER globally locked
+    setGeneratingChapterIds(prev => new Set(prev).add(targetId));
 
-    // Switch active chapter in parent if generating for a different chapter
-    if (target.id !== chapter.id && onSelectChapter) {
-      onSelectChapter(target.id);
+    if (targetId === chapter?.id) {
+      setIsGeneratingLesson(true);
+      setCurrentGeneratingChapterId(targetId);
+      setGenerationError(null);
+      setLessonProgress(15);
+      setGenerationStep('جاري تحليل الدرس وتأليف الشرح البصري والسبورة...');
     }
 
     const clientRunId = `run_${Date.now()}`;
@@ -432,57 +465,108 @@ export const ExplainrooStudioView: React.FC<ExplainrooStudioViewProps> = ({
 
     const computedType = videoTopicOption === 'shakhbata' ? 'shakhbata' : videoTopicOption === 'reels' ? 'reels' : videoTopicOption === 'exercises' ? 'solutions' : 'explainer';
 
-    // 🔁 Resilient polling of the async video job — safe against non-JSON / upstream-timeout responses
-    let pollInterval: ReturnType<typeof setInterval> | null = null;
-    const stopPolling = () => {
-      if (pollInterval) { clearInterval(pollInterval); pollInterval = null; }
-    };
+    const handleJobComplete = async (chId: string, videoUrl: string, sizeMb: number) => {
+      // Clear this chapter's active poller
+      const pollerId = activePollersRef.current.get(chId);
+      if (pollerId) {
+        clearInterval(pollerId);
+        activePollersRef.current.delete(chId);
+      }
 
-    const handleJobComplete = async (videoUrl: string, sizeMb: number) => {
-      stopPolling();
-      setLessonVideoUrl(videoUrl + '?t=' + Date.now());
-      setLessonVideoSizeMb(sizeMb || 0);
-      setLessonProgress(100);
-      setGenerationStep('اكتمل توليد فيديو الحصة بنجاح! 🎉');
-      setIsGeneratingLesson(false);
-      setCurrentGeneratingChapterId(null);
-      await fetchChapterVideos(target.id);
+      const matchedCh = (book.chapters || []).find((c: any) => c.id === chId);
+      const newVideoObj = {
+        id: `vid_${Date.now()}`,
+        title: matchedCh?.title || 'فيديو الشرح التفاعلي',
+        description: 'فيديو شرح وتلخيص الدرس بأسلوب الشخبطة والسبورة البيضاء',
+        url: videoUrl,
+        videoUrl: videoUrl,
+        sizeMb: sizeMb || 0,
+        createdAt: new Date().toISOString()
+      };
+
+      // 1. Immediately update chaptersVideoMap in state so the badge turns to green "معروض | 200 ثانية" instantly with ZERO F5
+      setChaptersVideoMap(prev => ({
+        ...prev,
+        [chId]: [newVideoObj, ...(prev[chId] || [])]
+      }));
+
+      // 2. Also update in-place in book.chapters
+      if (matchedCh) {
+        matchedCh.videos = [newVideoObj, ...(matchedCh.videos || []).filter((v: any) => v.id !== newVideoObj.id)];
+      }
+
+      // 3. Remove chapter from generatingChapterIds so "توليد... 🔄" disappears immediately
+      setGeneratingChapterIds(prev => {
+        const next = new Set(prev);
+        next.delete(chId);
+        return next;
+      });
+
+      // 4. If current active chapter is this target, update the player
+      if (chId === chapter?.id) {
+        setLessonVideoUrl(videoUrl + '?t=' + Date.now());
+        setLessonVideoSizeMb(sizeMb || 0);
+        setLessonProgress(100);
+        setGenerationStep('اكتمل توليد فيديو الحصة بنجاح! 🎉');
+        setIsGeneratingLesson(false);
+        setCurrentGeneratingChapterId(null);
+        await fetchChapterVideos(chId);
+      }
       await fetchBatchStatus();
     };
 
-    const handleJobFailed = (message: string) => {
-      stopPolling();
-      setGenerationError(message || 'تعذر توليد الفيديو، يرجى المحاولة مرة أخرى.');
-      setGenerationStep('حدث خطأ أثناء العملية.');
-      setIsGeneratingLesson(false);
-      setCurrentGeneratingChapterId(null);
+    const handleJobFailed = (chId: string, message: string) => {
+      const pollerId = activePollersRef.current.get(chId);
+      if (pollerId) {
+        clearInterval(pollerId);
+        activePollersRef.current.delete(chId);
+      }
+
+      setGeneratingChapterIds(prev => {
+        const next = new Set(prev);
+        next.delete(chId);
+        return next;
+      });
+
+      if (chId === chapter?.id) {
+        setGenerationError(message || 'تعذر توليد الفيديو، يرجى المحاولة مرة أخرى.');
+        setGenerationStep('حدث خطأ أثناء العملية.');
+        setIsGeneratingLesson(false);
+        setCurrentGeneratingChapterId(null);
+      }
     };
 
-    // Poll the dedicated async job endpoint (NOT a single long-blocking request)
-    const pollJob = async (jobId: string) => {
+    // Poll the dedicated async job endpoint independently per chapter
+    const pollJob = (chId: string, jobId: string) => {
+      const existing = activePollersRef.current.get(chId);
+      if (existing) clearInterval(existing);
+
       const pollIntervalId = setInterval(async () => {
         try {
           const statusRes = await fetch(`/api/video-jobs/${encodeURIComponent(jobId)}`);
-          // 🛡️ Never JSON.parse a non-JSON / proxied error page
           const contentType = statusRes.headers.get('content-type') || '';
           if (!statusRes.ok || !contentType.includes('application/json')) return;
           const statusData = await statusRes.json();
           if (!statusData || typeof statusData !== 'object') return;
 
-          if (typeof statusData.step === 'string' && statusData.step) setGenerationStep(statusData.step);
-          if (typeof statusData.progress === 'number' && statusData.progress > 0) {
-            setLessonProgress(statusData.progress);
+          if (chId === chapter?.id) {
+            if (typeof statusData.step === 'string' && statusData.step) setGenerationStep(statusData.step);
+            if (typeof statusData.progress === 'number' && statusData.progress > 0) {
+              setLessonProgress(statusData.progress);
+            }
           }
+
           if (statusData.status === 'completed' && statusData.videoUrl) {
-            await handleJobComplete(statusData.videoUrl, statusData.sizeMb);
+            await handleJobComplete(chId, statusData.videoUrl, statusData.sizeMb);
           } else if (statusData.status === 'failed') {
-            handleJobFailed(statusData.error || statusData.step);
+            handleJobFailed(chId, statusData.error || statusData.step);
           }
         } catch (pollErr) {
           // Transient network/proxy hiccup — keep polling, never crash
         }
       }, 2500);
-      pollInterval = pollIntervalId;
+
+      activePollersRef.current.set(chId, pollIntervalId);
     };
 
     try {
@@ -513,7 +597,7 @@ export const ExplainrooStudioView: React.FC<ExplainrooStudioViewProps> = ({
       // 🛡️ Guard: only parse JSON when the server actually returned JSON
       const respContentType = response.headers.get('content-type') || '';
       if (!response.ok || !respContentType.includes('application/json')) {
-        handleJobFailed('تعذر بدء توليد الفيديو على الخادم، يرجى المحاولة مرة أخرى.');
+        handleJobFailed(targetId, 'تعذر بدء توليد الفيديو على الخادم، يرجى المحاولة مرة أخرى.');
         return;
       }
 
@@ -521,28 +605,26 @@ export const ExplainrooStudioView: React.FC<ExplainrooStudioViewProps> = ({
 
       // Legacy synchronous shape (defensive fallback): server returned the finished video directly
       if (data && data.success && data.videoUrl) {
-        await handleJobComplete(data.videoUrl, data.video?.sizeMb || 0);
+        await handleJobComplete(targetId, data.videoUrl, data.video?.sizeMb || 0);
         return;
       }
 
       // Async job shape: { jobId } was returned immediately → begin polling
       if (data && data.jobId) {
-        await pollJob(data.jobId);
+        pollJob(targetId, data.jobId);
         return;
       }
 
-      handleJobFailed((data && data.error) || 'تعذر توليد الفيديو، يرجى المحاولة مرة أخرى.');
+      handleJobFailed(targetId, (data && data.error) || 'تعذر توليد الفيديو، يرجى المحاولة مرة أخرى.');
     } catch (err: any) {
-      stopPolling();
-      setGenerationError(err?.message || 'تعذر الاتصال بالخادم.');
-      setGenerationStep('فشل الاتصال.');
-      setIsGeneratingLesson(false);
-      setCurrentGeneratingChapterId(null);
+      handleJobFailed(targetId, err?.message || 'تعذر الاتصال بالخادم.');
     }
   };
 
-  // Helper to determine chapter video readiness
+  // Helper to determine chapter video readiness (using live chaptersVideoMap state)
   const isChapterReady = (ch: Chapter) => {
+    const list = chaptersVideoMap[ch.id];
+    if (Array.isArray(list) && list.some(isRealVideoItem)) return true;
     if (ch.id === chapter?.id && lessonVideoUrl && isRealVideoUrl(lessonVideoUrl)) return true;
     if (Array.isArray(ch.videos) && ch.videos.some((v: any) => isRealVideoItem(v))) return true;
     if (batchJob?.videosCreated?.some((v: any) => v.chapterId === ch.id)) return true;
@@ -551,7 +633,7 @@ export const ExplainrooStudioView: React.FC<ExplainrooStudioViewProps> = ({
 
   // Helper to check if chapter is actively generating
   const isChapterGenerating = (ch: Chapter) => {
-    if (isGeneratingLesson && (currentGeneratingChapterId === ch.id || (!currentGeneratingChapterId && ch.id === chapter?.id))) {
+    if (generatingChapterIds.has(ch.id)) {
       return true;
     }
     if (batchJob?.status === 'running' && (batchJob.currentChapterId === ch.id || batchJob.currentChapterTitle === ch.title)) {
@@ -561,7 +643,8 @@ export const ExplainrooStudioView: React.FC<ExplainrooStudioViewProps> = ({
   };
 
   const getChapterDurationBadge = (ch: Chapter) => {
-    const realVideos = Array.isArray(ch.videos) ? ch.videos.filter(isRealVideoItem) : [];
+    const list = chaptersVideoMap[ch.id] || ch.videos || [];
+    const realVideos = Array.isArray(list) ? list.filter(isRealVideoItem) : [];
     if (realVideos.length > 0) {
       return realVideos[0].duration || (realVideos[0].aspectRatio === '9:16' ? '1:30 د' : '3:45 د');
     }
@@ -1522,7 +1605,7 @@ export const ExplainrooStudioView: React.FC<ExplainrooStudioViewProps> = ({
                             e.stopPropagation();
                             handleGenerateLessonVideo(ch);
                           }}
-                          disabled={isGeneratingLesson}
+                          disabled={generatingChapterIds.has(ch.id)}
                           className="px-2.5 py-1 rounded-xl bg-slate-100 hover:bg-indigo-600 hover:text-white text-indigo-700 border border-slate-200 hover:border-indigo-600 text-[10px] font-black transition flex items-center gap-1 cursor-pointer disabled:opacity-50"
                           title="توليد فيديو سريع لهذا الفصل"
                         >
