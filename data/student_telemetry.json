@@ -4681,5 +4681,64 @@
     "quizAttempts": [],
     "isCompleted": false,
     "lastActive": "2026-12-07T17:33:02.918Z"
+  },
+  {
+    "studentId": "std_curr",
+    "studentName": "طالب المنصة",
+    "studentEmail": "",
+    "bookId": "active_book",
+    "bookTitle": "",
+    "chapterId": "ch-8f57251c-d1da-4645-9118-dc0f60f22432-1",
+    "chapterTitle": "الدرس الأول: حالات المادة",
+    "activeReadingSeconds": 49,
+    "audioListenPercentage": 27,
+    "quizScore": null,
+    "quizAttempts": [],
+    "isCompleted": false,
+    "lastActive": "2026-12-07T23:04:36.675Z"
+  },
+  {
+    "timestamp": "2026-12-08T15:47:29.845Z",
+    "studentId": "student-1",
+    "bookId": "book-1",
+    "chapterId": "ch-1",
+    "eventType": "exercise_ai_evaluation",
+    "score": 10,
+    "maxScore": 10,
+    "isPassed": true,
+    "questionText": "علل: الذرة متعادلة كهربياً في حالتها العادية."
+  },
+  {
+    "timestamp": "2026-12-08T16:11:47.515Z",
+    "studentId": "student-1",
+    "bookId": "book-1",
+    "chapterId": "ch-1",
+    "eventType": "exercise_ai_evaluation",
+    "score": 10,
+    "maxScore": 10,
+    "isPassed": true,
+    "questionText": "علل: الذرة متعادلة كهربياً في حالتها العادية."
+  },
+  {
+    "timestamp": "2026-12-08T16:30:00.356Z",
+    "studentId": "student-1",
+    "bookId": "book-1",
+    "chapterId": "ch-1",
+    "eventType": "exercise_ai_evaluation",
+    "score": 10,
+    "maxScore": 10,
+    "isPassed": true,
+    "questionText": "علل: الذرة متعادلة كهربياً في حالتها العادية."
+  },
+  {
+    "timestamp": "2026-12-08T16:37:39.719Z",
+    "studentId": "student-1",
+    "bookId": "book-1",
+    "chapterId": "ch-1",
+    "eventType": "exercise_ai_evaluation",
+    "score": 10,
+    "maxScore": 10,
+    "isPassed": true,
+    "questionText": "علل: الذرة متعادلة كهربياً في حالتها العادية."
   }
 ]

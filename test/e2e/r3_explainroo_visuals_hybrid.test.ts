@@ -491,7 +491,7 @@ describe('R3 Explainroo Visual Quality, Animated Stickman & Hybrid Assets E2E Su
             id: 'sc3_data_math',
             durationSec: 2.5,
             drawBody: `
-              s.title('تركيز الغازات والبيانات', { at: 0.1 });
+              s.title('تركيز الغازات والبيانات', { y: 150, size: 56, at: 0.1 });
               s.math('CO_2 + CH_4', { x: 540, y: 380, size: 52, at: 0.2 });
               s.bars([{ label: '2020', value: 35 }, { label: '2025', value: 68 }], { x: 1360, y: 580, w: 540, h: 340, at: 0.4 });
               s.image('assets/p_9.png', { x: 540, y: 740, w: 480, h: 420, frame: 'card', fit: 'contain', at: 0.6 });

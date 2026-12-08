@@ -47,6 +47,9 @@ import { buildCurriculumMindMapPrompt } from "./server/services/curriculumMindMa
 import { generateLessonActivity, detectActivityArchetype, GeneratedActivity } from "./server/services/activityEngine";
 import { transpileSTEMToSpokenArabic } from "./server/services/arabicSTEMLexicon";
 import { extractBookletCrops, CropMetadata, extractAndPersistChapterVisualCrops, ChapterVisualCrop } from "./server/services/visualAssetExtractor";
+import { inngest, videoRenderFunction, dispatchCloudRunJob } from "./server/inngest";
+import { serve } from "inngest/express";
+import { searchUnsplashPhotos } from "./server/services/unsplashService";
 
 dotenv.config();
 
@@ -798,9 +801,27 @@ app.use((req, res, next) => {
   }
 });
 
+// 🚀 INNGEST SERVERLESS QUEUE & WORKFLOW ENDPOINT
+app.use(
+  "/api/inngest",
+  serve({
+    client: inngest,
+    functions: [videoRenderFunction]
+  })
+);
 
-
-// Multi-API Key Pool Support (Load Balancing & Dynamic Key Failover)
+// 🖼️ UNSPLASH STOCK PHOTOS PROXY (WITH AUTOMATIC ARABIC-TO-ENGLISH SEARCH TRANSLATION)
+app.get("/api/unsplash/search", async (req, res) => {
+  try {
+    const q = String(req.query.q || req.query.query || "");
+    const count = Math.min(10, Math.max(1, Number(req.query.count) || 3));
+    const ai = getGenAIClient();
+    const photos = await searchUnsplashPhotos(q, { count, aiClient: ai });
+    return res.json({ success: true, query: q, photos });
+  } catch (err: any) {
+    return res.status(500).json({ error: err?.message || "Unsplash search error" });
+  }
+});
 const getApiKeysPool = (): string[] => {
   const envKeys = process.env.GEMINI_API_KEYS || process.env.GEMINI_API_KEY || "";
   return envKeys
@@ -3585,6 +3606,68 @@ async function stageExplainrooHybridAssets(opts: { projDir: string; bookId: stri
       fs.writeFileSync(filePath, buffer);
     };
 
+
+    // Robust text sanitizer for Explainroo script.md narration
+    // Explainroo strictly treats {...} as pronunciation overrides {shown|spoken}.
+    // Any math curly braces like \frac{a}{b} or {3, 5} or markdown symbols break the parser!
+    const sanitizeNarrationForScript = (rawText: string): string => {
+      if (!rawText) return "";
+      let s = String(rawText);
+      // Temporarily protect markers like [#m1], [#m2], [#m3], etc.
+      s = s.replace(/\[#m(\d+)\]/g, '___MARK_$1___');
+      // Pass through master STEM & phonetic Arabic cleaner
+      s = cleanScientificTextForSpeech(s);
+      // Convert TeX fractions like \frac{a}{b} to plain Arabic 'a على b'
+      s = s.replace(/\\frac\{([^}]+)\}\{([^}]+)\}/g, '$1 على $2');
+      // Convert TeX \mathbb{R} to R
+      s = s.replace(/\\mathbb\{([A-Za-z])\}/g, '$1');
+      // Strip markdown headers, bolding, math dollar signs, and backslashes
+      s = s.replace(/[*#$\\]/g, ' ');
+      // Replace any curly braces { } with parentheses ( ) to prevent Explainroo ScriptError
+      s = s.replace(/\{([^|}]*)\}/g, '($1)');
+      // Strip any isolated curly braces
+      s = s.replace(/[{}]/g, '');
+      // Restore protected timing markers
+      s = s.replace(/___MARK_(\d+)___/g, '[#m$1]');
+      return s.replace(/\s+/g, ' ').trim();
+    };
+
+    // Robust JSON Parser with TeX and escape sequence healing
+    const sanitizeGeminiJson = (rawText: string, fallbackTitle = ""): any => {
+      if (!rawText) return null;
+      let cleaned = rawText.trim();
+      cleaned = cleaned.replace(/^```json\s*/i, '').replace(/^```\s*/i, '').replace(/```$/i, '').trim();
+
+      // Try direct parse first
+      try {
+        return JSON.parse(cleaned);
+      } catch (e0) {}
+
+      // Escape stray backslashes that are invalid in JSON string literals
+      cleaned = cleaned.replace(/\\(?!["\\/bfnrt]|u[0-9a-fA-F]{4})/g, "\\\\");
+
+      try {
+        return JSON.parse(cleaned);
+      } catch (e1) {
+        // Clean trailing commas in objects and arrays
+        const fixedCommas = cleaned.replace(/,\s*([}\]])/g, '$1');
+        try {
+          return JSON.parse(fixedCommas);
+        } catch (e2) {
+          console.warn("[Explainroo JSON Parser] Standard & comma fix failed. Trying regex extractor...", e2);
+          const scenesMatch = cleaned.match(/"scenes"\s*:\s*(\[\s*\{[\s\S]*\}\s*\])/);
+          if (scenesMatch) {
+            try {
+              const scenesArr = JSON.parse(scenesMatch[1].replace(/,\s*([}\]])/g, '$1'));
+              return { title: fallbackTitle || "الدرس التعليمي", scenes: scenesArr };
+            } catch (e3) { }
+          }
+          return null;
+        }
+      }
+    };
+
+
 async function generateLessonVideoCore(params: {
   bookId: string;
   chapterId: string;
@@ -3751,66 +3834,6 @@ async function generateLessonVideoCore(params: {
         thinkingConfig: { thinkingLevel: "LOW" }
       }
     }, REASONING_STRUCTURED_MODELS);
-
-    // Robust text sanitizer for Explainroo script.md narration
-    // Explainroo strictly treats {...} as pronunciation overrides {shown|spoken}.
-    // Any math curly braces like \frac{a}{b} or {3, 5} or markdown symbols break the parser!
-    const sanitizeNarrationForScript = (rawText: string): string => {
-      if (!rawText) return "";
-      let s = String(rawText);
-      // Temporarily protect markers like [#m1], [#m2], [#m3], etc.
-      s = s.replace(/\[#m(\d+)\]/g, '___MARK_$1___');
-      // Pass through master STEM & phonetic Arabic cleaner
-      s = cleanScientificTextForSpeech(s);
-      // Convert TeX fractions like \frac{a}{b} to plain Arabic 'a على b'
-      s = s.replace(/\\frac\{([^}]+)\}\{([^}]+)\}/g, '$1 على $2');
-      // Convert TeX \mathbb{R} to R
-      s = s.replace(/\\mathbb\{([A-Za-z])\}/g, '$1');
-      // Strip markdown headers, bolding, math dollar signs, and backslashes
-      s = s.replace(/[*#$\\]/g, ' ');
-      // Replace any curly braces { } with parentheses ( ) to prevent Explainroo ScriptError
-      s = s.replace(/\{([^|}]*)\}/g, '($1)');
-      // Strip any isolated curly braces
-      s = s.replace(/[{}]/g, '');
-      // Restore protected timing markers
-      s = s.replace(/___MARK_(\d+)___/g, '[#m$1]');
-      return s.replace(/\s+/g, ' ').trim();
-    };
-
-    // Robust JSON Parser with TeX and escape sequence healing
-    const sanitizeGeminiJson = (rawText: string): any => {
-      if (!rawText) return null;
-      let cleaned = rawText.trim();
-      cleaned = cleaned.replace(/^```json\s*/i, '').replace(/^```\s*/i, '').replace(/```$/i, '').trim();
-
-      // Try direct parse first
-      try {
-        return JSON.parse(cleaned);
-      } catch (e0) {}
-
-      // Escape stray backslashes that are invalid in JSON string literals
-      cleaned = cleaned.replace(/\\(?!["\\/bfnrt]|u[0-9a-fA-F]{4})/g, "\\\\");
-
-      try {
-        return JSON.parse(cleaned);
-      } catch (e1) {
-        // Clean trailing commas in objects and arrays
-        const fixedCommas = cleaned.replace(/,\s*([}\]])/g, '$1');
-        try {
-          return JSON.parse(fixedCommas);
-        } catch (e2) {
-          console.warn("[Explainroo JSON Parser] Standard & comma fix failed. Trying regex extractor...", e2);
-          const scenesMatch = cleaned.match(/"scenes"\s*:\s*(\[\s*\{[\s\S]*\}\s*\])/);
-          if (scenesMatch) {
-            try {
-              const scenesArr = JSON.parse(scenesMatch[1].replace(/,\s*([}\]])/g, '$1'));
-              return { title: chapter.title, scenes: scenesArr };
-            } catch (e3) { }
-          }
-          return null;
-        }
-      }
-    };
 
     let scriptData: any = sanitizeGeminiJson(geminiRes?.text || "");
 
@@ -4149,6 +4172,461 @@ async function generateLessonVideoCore(params: {
 
     const defaultFormulaColor = (activeTheme === 'midnight') ? 'yellow' : '#1e3a8a';
 
+    const scenesJs = compileExplainrooScenesJs({ chapter, scriptData, isVertical, centerX, centerY, width, height, teacherBrandText, defaultFormulaColor, activeTheme, projDir, stagedAssets: stagedFigures, bookletPageCount: stagedFigures.length, stagedFigures, isShakhbata, esc, bidiEsc, sanitizeTexFormula });
+    fs.writeFileSync(path.join(projDir, "scenes.js"), scenesJs);
+
+    // 5. Synthesize high-purity Arabic audio with Google Cloud Chirp3-HD
+    explainrooProgressMap.set(cleanChapterId, {
+      status: "generating",
+      runId,
+      step: "توليد التعليق الصوتي العربي عالي النقاء (Google Chirp3-HD)...",
+      progress: 50
+    });
+
+    const voiceDir = path.join(projDir, "build", "voice");
+    fs.mkdirSync(voiceDir, { recursive: true });
+
+
+    // Corrected audio fallback: short-lived per-attempt circuit breaker.
+    // One EdgeTTS failure must NOT permanently silence every remaining scene.
+    // After EDGE_TTS_FAIL_THRESHOLD consecutive failures we skip EdgeTTS for
+    // EDGE_TTS_COOLDOWN_MS (then retry), so a transient 403/network blip does
+    // not cascade into a fully silent video.
+    const EDGE_TTS_FAIL_THRESHOLD = 3;
+    const EDGE_TTS_COOLDOWN_MS = 30_000;
+    let edgeTtsFailStreak = 0;
+    let edgeTtsCooldownUntil = 0;
+    const silentSceneIds: string[] = [];
+
+    // Bounded concurrency (3 scenes at a time) so concurrent TTS calls don't self-throttle
+    // the network / upstream providers.
+    const SCENE_TTS_CONCURRENCY = 3;
+    const synthesizeSceneAudio = async (sc: any) => {
+      {
+        const rawNarration = sc.narration || sc.heading || "";
+        // Clean narration text removing {shown|spoken} syntax
+        const cleanNarration = rawNarration.replace(/\{([^|}]*)\|?([^}]*)\}/g, '$1');
+
+        // 1. Extract markers and their exact word positions before stripping them
+        const rawTokens = cleanNarration.split(/\s+/).filter(Boolean);
+        const extractedMarks = new Map<string, number>();
+        let spokenCount = 0;
+        for (const tok of rawTokens) {
+          const m = tok.match(/\[#m(\d+)\]/i);
+          if (m) {
+            extractedMarks.set(`m${m[1]}`, spokenCount);
+          } else {
+            spokenCount++;
+          }
+        }
+
+        // 2. Pure Spoken Speech Text: CRITICAL -> Strip [#m1], [#m2]... so Google TTS NEVER speaks them and captions NEVER show them!
+        const speechText = cleanNarration.replace(/\[#m\d+\]/gi, ' ').replace(/\s+/g, ' ').trim();
+        const purifiedSpeech = cleanScientificTextForSpeech(speechText);
+        const words = purifiedSpeech.split(/\s+/).filter(Boolean);
+        const sceneText = words.join(" ");
+
+        // Per-scene TTS provider chain: try each in order, keep the FIRST that returns real audio.
+        // (Google Cloud TTS -> Gemini TTS -> EdgeTTS). A scene that wins via ANY provider is NOT silent.
+        let wavOrMp3Buffer: Buffer | null = null;
+        let providerUsed = "";
+        const wavPath = path.join(voiceDir, `${sc.id}.wav`);
+        const jsonPath = path.join(voiceDir, `${sc.id}.json`);
+
+        // Provider A: Google Cloud TTS (LINEAR16 -> valid WAV), 25s timeout + 1 retry.
+        try {
+          wavOrMp3Buffer = await synthesizeGoogleCloudTTS(sceneText, voice, "ar-XA", "LINEAR16");
+          if (wavOrMp3Buffer && wavOrMp3Buffer.length > 44) {
+            providerUsed = "Google Cloud TTS";
+          } else {
+            wavOrMp3Buffer = null;
+            console.warn(`[Video Audio] Google Cloud TTS returned null/empty for scene ${sc.id}, trying Gemini TTS...`);
+          }
+        } catch (gErr: any) {
+          wavOrMp3Buffer = null;
+          console.warn(`[Video Audio] Google Cloud TTS threw for scene ${sc.id}: ${gErr?.message || gErr}`);
+        }
+
+        // Provider B: Gemini TTS (24kHz mono WAV) via the configured Gemini API key pool.
+        if (!wavOrMp3Buffer) {
+          try {
+            const isFemale = voice.includes("Aoede") || voice.includes("Kore") || voice.includes("Journey-F") || voice.includes("Salma") || voice.includes("Zariyah");
+            const geminiVoice = isFemale ? "Aoede" : "Kore";
+            const geminiBuf = await synthesizeGeminiTTS(sceneText, geminiVoice);
+            if (geminiBuf && geminiBuf.length > 44) {
+              wavOrMp3Buffer = geminiBuf;
+              providerUsed = "Gemini TTS";
+            } else {
+              console.warn(`[Video Audio] Gemini TTS returned null/empty for scene ${sc.id}, trying EdgeTTS...`);
+            }
+          } catch (gemErr: any) {
+            console.warn(`[Video Audio] Gemini TTS threw for scene ${sc.id}: ${gemErr?.message || gemErr}`);
+          }
+        }
+
+        // Provider C: EdgeTTS (late fallback). One 403 must NOT permanently silence the rest:
+        // after EDGE_TTS_FAIL_THRESHOLD consecutive failures we skip EdgeTTS for EDGE_TTS_COOLDOWN_MS.
+        if ((!wavOrMp3Buffer || wavOrMp3Buffer.length <= 44) && Date.now() >= edgeTtsCooldownUntil) {
+          try {
+            const isFemale = voice.includes("Aoede") || voice.includes("Kore") || voice.includes("Journey-F") || voice.includes("Salma") || voice.includes("Zariyah");
+            const edgeVoice = isFemale ? "ar-SA-ZariyahNeural" : "ar-SA-HamedNeural";
+            const tempEdgeFile = path.join(voiceDir, `${sc.id}_edge_fallback.mp3`);
+            const tts = new EdgeTTS({
+              voice: edgeVoice,
+              lang: "ar-SA",
+              outputFormat: "audio-24khz-48kbitrate-mono-mp3",
+              timeout: 8000
+            });
+            await tts.ttsPromise(sceneText, tempEdgeFile);
+            if (fs.existsSync(tempEdgeFile) && fs.statSync(tempEdgeFile).size > 100) {
+              wavOrMp3Buffer = fs.readFileSync(tempEdgeFile);
+              fs.rmSync(tempEdgeFile, { force: true });
+              edgeTtsFailStreak = 0;
+              edgeTtsCooldownUntil = 0;
+              providerUsed = "EdgeTTS";
+            } else {
+              edgeTtsFailStreak++;
+              console.warn(`[Video Audio] EdgeTTS fallback produced empty audio for scene ${sc.id}.`);
+            }
+          } catch (edgeFallbackErr: any) {
+            const errMsg = edgeFallbackErr?.message || String(edgeFallbackErr);
+            edgeTtsFailStreak++;
+            if (edgeTtsFailStreak >= EDGE_TTS_FAIL_THRESHOLD) {
+              edgeTtsCooldownUntil = Date.now() + EDGE_TTS_COOLDOWN_MS;
+              console.warn(`[Video Audio] EdgeTTS failing repeatedly (${edgeTtsFailStreak} in a row). Cooling down EdgeTTS for ${EDGE_TTS_COOLDOWN_MS / 1000}s; other scenes try again after that.`);
+            }
+            console.warn(`[Video Audio] EdgeTTS fallback failed for scene ${sc.id}: ${errMsg}`);
+            wavOrMp3Buffer = null;
+          }
+        } else if ((!wavOrMp3Buffer || wavOrMp3Buffer.length <= 44) && Date.now() < edgeTtsCooldownUntil) {
+          console.warn(`[Video Audio] Skipping EdgeTTS for scene ${sc.id}: engine in cooldown for another ${Math.ceil((edgeTtsCooldownUntil - Date.now()) / 1000)}s.`);
+        }
+
+
+        if (wavOrMp3Buffer && wavOrMp3Buffer.length > 44) {
+          console.log(`[Video Audio] scene ${sc.id} via ${providerUsed} (${(wavOrMp3Buffer.length / 1024).toFixed(1)}KB)`);
+        }
+
+        let duration = Math.max(2.5, words.length * 0.45);
+
+        if (wavOrMp3Buffer && wavOrMp3Buffer.length > 44) {
+          if (wavOrMp3Buffer.subarray(0, 4).toString("ascii") === "RIFF") {
+            fs.writeFileSync(wavPath, wavOrMp3Buffer);
+            // 24kHz mono 16-bit PCM = 48000 bytes/sec
+            duration = Math.max(1.0, (wavOrMp3Buffer.length - 44) / 48000);
+          } else {
+            const tempMp3 = path.join(voiceDir, `${sc.id}_temp.mp3`);
+            fs.writeFileSync(tempMp3, wavOrMp3Buffer);
+            try {
+              await new Promise((resolve, reject) => {
+                const ff = spawn("ffmpeg", ["-y", "-i", tempMp3, "-ar", "24000", "-ac", "1", "-c:a", "pcm_s16le", wavPath], { stdio: "ignore" });
+                ff.on("close", (code) => (code === 0 ? resolve(null) : reject(new Error(`ffmpeg exited ${code}`))));
+                ff.on("error", reject);
+              });
+              fs.rmSync(tempMp3, { force: true });
+              if (fs.existsSync(wavPath)) {
+                const wavStat = fs.statSync(wavPath);
+                duration = Math.max(1.0, (wavStat.size - 44) / 48000);
+              }
+            } catch (convErr) {
+              console.warn("[Explainroo Audio Conv Warning]:", convErr);
+            }
+          }
+        }
+
+        if (!fs.existsSync(wavPath) || fs.statSync(wavPath).size <= 44) {
+          // All TTS engines failed for this scene: emit a trace and record it so the
+          // log and final job report state exactly which scenes are silent.
+          silentSceneIds.push(String(sc.id));
+          console.warn(`[Video Audio] Scene ${sc.id} has NO audio (all TTS failed) -> writing silent placeholder (${duration.toFixed(2)}s).`);
+          const sr = 24000;
+          const samples = new Float32Array(Math.floor(duration * sr));
+          writePureWav(wavPath, samples, sr);
+        }
+
+        const chunks = [{ gapBefore: 0, text: sceneText }];
+        const hash = crypto.createHash('sha256').update(JSON.stringify({ id: sc.id, text: sceneText, duration })).digest('hex').slice(0, 16);
+
+        const wordObjs = words.map((w: string, idx: number) => ({
+          text: w,
+          spoken: w,
+          start: Number(((idx / words.length) * duration).toFixed(2)),
+          end: Number((((idx + 1) / words.length) * duration).toFixed(2)),
+          matched: true
+        }));
+
+        const totalWords = Math.max(1, words.length);
+        const marks: Record<string, number> = {};
+        const boxes = Array.isArray(sc.boxes) ? sc.boxes : [];
+
+        // Guarantee markers m1 through m10 always exist to prevent any missing mark exception in Explainroo
+        for (let k = 1; k <= 10; k++) {
+          const ratio = Math.max(0.08, Math.min(0.95, (k / 8) * 0.82 + 0.08));
+          marks[`m${k}`] = Number((duration * ratio).toFixed(2));
+        }
+
+        // If marks were placed in the script, set their exact timestamp to the moment that sentence part is spoken!
+        extractedMarks.forEach((wordIdx, markKey) => {
+          const ratio = Math.max(0.08, Math.min(0.95, wordIdx / totalWords));
+          marks[markKey] = Number((duration * ratio).toFixed(2));
+        });
+
+        boxes.forEach((_: any, bIdx: number) => {
+          const markKey = `m${bIdx + 1}`;
+          if (!extractedMarks.has(markKey)) {
+            const ratio = Math.max(0.15, Math.min(0.90, (bIdx + 1) / (boxes.length + 1)));
+            marks[markKey] = Number((duration * ratio).toFixed(2));
+          }
+        });
+
+        const info = {
+          hash,
+          id: sc.id,
+          duration: Number(duration.toFixed(2)),
+          words: wordObjs,
+          marks,
+          chunks,
+          transcript: sceneText,
+          matchRate: 1,
+          unmatched: []
+        };
+
+        fs.writeFileSync(jsonPath, JSON.stringify(info, null, 2));
+      }
+    };
+
+    // Run scenes through the provider chain with a bounded worker pool (3 at a time).
+    let sceneCursor = 0;
+    const sceneWorkers = Array.from({ length: Math.min(SCENE_TTS_CONCURRENCY, scriptData.scenes.length) }, async () => {
+      while (sceneCursor < scriptData.scenes.length) {
+        const idx = sceneCursor++;
+        await synthesizeSceneAudio(scriptData.scenes[idx]);
+      }
+    });
+    await Promise.all(sceneWorkers);
+
+    // Surface any scene that ended up silent so it is visible in the job report/logs.
+    if (silentSceneIds.length > 0) {
+      console.warn(`[Video Audio] ${silentSceneIds.length}/${scriptData.scenes.length} scene(s) rendered SILENT (all TTS failed): ${silentSceneIds.join(", ")}`);
+    } else {
+      console.log(`[Video Audio] All ${scriptData.scenes.length} scene(s) synthesized with real audio.`);
+    }
+
+    // 6. Execute Explainroo Render (Chromium Headless + Canvas + FFmpeg)
+    explainrooProgressMap.set(cleanChapterId, {
+      status: "generating",
+      runId,
+      step: "ريندر مشاهد الكانفاس والرسومات الحركية التفاعلية...",
+      progress: 75
+    });
+
+    const explainrooPath = path.join(process.cwd(), "explainroo");
+    const renderFlags = isDraft ? "--draft" : "";
+    const renderFolder = `projects/${cleanChapterId}_${videoInstanceId}`;
+    const targetOutMp4 = path.join(projDir, "out", "video.mp4");
+    fs.mkdirSync(path.join(projDir, "out"), { recursive: true });
+
+    const sizeFlag = isVertical ? "--size 9:16" : "--size 16:9";
+
+    // 🧠 CPU/Memory-aware worker resolution.
+    // Chromium render pages are CPU-bound: each headless page effectively needs a
+    // whole core. On a small container (e.g. Cloud Run --cpu 2 --memory 2Gi) four
+    // concurrent pages starve the instance and its loopback render server stops
+    // answering, which Cloud Run reports as 408 / ERR_CONNECTION_RESET.
+    // Formula: reserve one core for Node itself, then bound by memory (1.5 GiB per
+    // render worker) and a hard ceiling of 4. Never below 1.
+    const cpuCount = (typeof os.availableParallelism === "function"
+      ? os.availableParallelism()
+      : os.cpus()?.length) || 2;
+    const totalMemGB = os.totalmem() / (1024 * 1024 * 1024);
+    const envOverride = Number(process.env.EXPLAINROO_WORKERS);
+    const memoryBound = Math.floor(totalMemGB / 1.5);
+    const workerCount = Number.isFinite(envOverride) && envOverride > 0
+      ? Math.max(1, Math.min(envOverride, 4))
+      : Math.max(1, Math.min(cpuCount - 1, memoryBound, 4));
+    console.log(
+      `[Explainroo Workers] Detected ${cpuCount} vCPU / ${totalMemGB.toFixed(1)} GB RAM on this container; ` +
+      `selected ${workerCount} render worker(s) ` +
+      `${envOverride > 0 ? `(EXPLAINROO_WORKERS=${envOverride} override) ` : `(cpu-1=${cpuCount - 1}, mem/1.5=${memoryBound}, cap=4) `}` +
+      `for chapter ${cleanChapterId}.`
+    );
+
+    await runAsyncExplainrooRender(
+      explainrooPath,
+      renderFolder,
+      renderFlags,
+      sizeFlag,
+      targetOutMp4,
+      workerCount
+    );
+
+    // Also copy to canonical chapter video path so player always loads latest
+    const canonicalDir = path.join(EXPLAINROO_PROJECTS_DIR, cleanChapterId);
+    fs.mkdirSync(path.join(canonicalDir, "out"), { recursive: true });
+    if (fs.existsSync(targetOutMp4)) {
+      fs.copyFileSync(targetOutMp4, path.join(canonicalDir, "out", "video.mp4"));
+    }
+
+    let videoUrl = `/api/explainroo-projects/${cleanChapterId}_${videoInstanceId}/video.mp4`;
+    let sizeMb = 0;
+    try {
+      if (fs.existsSync(targetOutMp4)) {
+        sizeMb = Number((fs.statSync(targetOutMp4).size / (1024 * 1024)).toFixed(1));
+
+        // ☁️ Direct Google Cloud Storage Upload for Stateless Container Durability (Google Cloud Run SSOT)
+        if (process.env.GCS_ACCESS_KEY && process.env.GCS_SECRET_KEY) {
+          try {
+            const s3 = new S3Client({
+              endpoint: "https://storage.googleapis.com",
+              region: "auto",
+              credentials: {
+                accessKeyId: process.env.GCS_ACCESS_KEY!,
+                secretAccessKey: process.env.GCS_SECRET_KEY!
+              },
+              forcePathStyle: true
+            });
+
+            const gcsVideoKey = `videos/${cleanChapterId}_${videoInstanceId}.mp4`;
+            const fileStream = fs.createReadStream(targetOutMp4);
+            const uploadTask = new Upload({
+              client: s3,
+              params: {
+                Bucket: process.env.GCS_BUCKET_NAME || "ebookstoreg",
+                Key: gcsVideoKey,
+                Body: fileStream,
+                ContentType: "video/mp4"
+              },
+              queueSize: 2,
+              partSize: 5 * 1024 * 1024
+            });
+
+            await uploadTask.done();
+            videoUrl = `https://storage.googleapis.com/${process.env.GCS_BUCKET_NAME || "ebookstoreg"}/${gcsVideoKey}`;
+            console.log(`[Google Cloud Storage] Rendered video backed up to GCS permanently: ${videoUrl}`);
+          } catch (gcsVideoErr) {
+            console.warn("[GCS Video Backup Warning, falling back to container stream]:", gcsVideoErr);
+          }
+        }
+
+        // Secondary cloud backup to Supabase Storage if GCS was not configured or failed
+        if (!videoUrl.startsWith("http") && supabase) {
+          try {
+            const vidBuf = fs.readFileSync(targetOutMp4);
+            const sbUrl = await uploadBufferToSupabaseStorage('videos', `${cleanChapterId}_${videoInstanceId}.mp4`, vidBuf, 'video/mp4');
+            if (sbUrl) {
+              videoUrl = sbUrl;
+              console.log(`[Supabase Storage] Rendered video backed up to Supabase storage: ${videoUrl}`);
+            }
+          } catch (sbErr) {
+            console.warn("[Supabase Video Storage Backup Warning]:", sbErr);
+          }
+        }
+      }
+    } catch (e) { }
+
+    // Register video in chapter.videos library to ensure persistence
+    const newVideoItem = {
+      id: videoInstanceId,
+      title: scriptData.title || `فيديو ${chapter.videos?.length ? chapter.videos.length + 1 : 1}: ${chapter.title}`,
+      topic: videoTopic || (scriptData.scenes[0]?.heading || chapter.title),
+      aspectRatio,
+      videoType,
+      type: "explainroo",
+      theme: activeTheme,
+      teacherName: teacherName || "",
+      teacherPhone: teacherPhone || "",
+      subjectName: subjectName || "",
+      videoUrl,
+      url: videoUrl,
+      sizeMb,
+      duration: `${Math.round(scriptData.scenes.length * 25)} ثانية`,
+      createdAt: new Date().toISOString()
+    };
+
+    // Mandatory live update on active chapter object
+    chapter.video_url = videoUrl;
+    chapter.explainroo_video_url = videoUrl;
+    if (!Array.isArray(chapter.videos)) chapter.videos = [];
+    chapter.videos = [newVideoItem, ...chapter.videos.filter((v: any) => v.id !== videoInstanceId && v.videoUrl !== videoUrl && v.url !== videoUrl)];
+    if (!Array.isArray(chapter.explainrooVideos)) chapter.explainrooVideos = [];
+    chapter.explainrooVideos = [newVideoItem, ...chapter.explainrooVideos.filter((v: any) => v.id !== videoInstanceId && v.videoUrl !== videoUrl && v.url !== videoUrl)];
+
+    // Update ebooks-db.json and MANDATORY await sync to Supabase for durability
+    const allBooks = loadEbooks();
+    let targetBook = allBooks.find((b: any) => b.id === bookId);
+    if (!targetBook) {
+      targetBook = allBooks.find((b: any) => b.chapters?.some((c: any) => c.id === chapterId || c.id === cleanChapterId));
+    }
+    if (targetBook) {
+      const targetCh = targetBook.chapters?.find((c: any) => c.id === chapterId || c.id === cleanChapterId);
+      if (targetCh) {
+        targetCh.video_url = videoUrl;
+        targetCh.explainroo_video_url = videoUrl;
+        if (!Array.isArray(targetCh.videos)) targetCh.videos = [];
+        targetCh.videos = [newVideoItem, ...targetCh.videos.filter((v: any) => v.id !== videoInstanceId && v.videoUrl !== videoUrl && v.url !== videoUrl)];
+        if (!Array.isArray(targetCh.explainrooVideos)) targetCh.explainrooVideos = [];
+        targetCh.explainrooVideos = [newVideoItem, ...targetCh.explainrooVideos.filter((v: any) => v.id !== videoInstanceId && v.videoUrl !== videoUrl && v.url !== videoUrl)];
+      }
+      saveEbooks(allBooks);
+      try {
+        await syncBookToSupabase(targetBook);
+        console.log(`[Supabase Video Sync] Permanently saved video for chapter ${cleanChapterId} to Supabase: ${videoUrl}`);
+      } catch (syncErr) {
+        console.warn("[Supabase Video Sync Warning]:", syncErr);
+      }
+    } else if (supabase) {
+      try {
+        const { data: dbBook } = await supabase.from('books').select('*').eq('id', bookId).maybeSingle();
+        if (dbBook && Array.isArray(dbBook.chapters)) {
+          const dbCh = dbBook.chapters.find((c: any) => c.id === chapterId || c.id === cleanChapterId);
+          if (dbCh) {
+            dbCh.video_url = videoUrl;
+            dbCh.explainroo_video_url = videoUrl;
+            if (!Array.isArray(dbCh.videos)) dbCh.videos = [];
+            dbCh.videos = [newVideoItem, ...dbCh.videos.filter((v: any) => v.id !== videoInstanceId && v.videoUrl !== videoUrl && v.url !== videoUrl)];
+            await supabase.from('books').update({ chapters: dbBook.chapters }).eq('id', bookId);
+            console.log(`[Supabase Direct Fallback] Saved video to Supabase books for book ${bookId}`);
+          }
+        }
+      } catch (dbErr) {
+        console.warn("[Supabase Direct Fallback Warning]:", dbErr);
+      }
+    }
+
+    explainrooProgressMap.set(cleanChapterId, {
+      status: "ready",
+      runId,
+      step: "اكتمل توليد الفيديو وحفظه في مكتبة وسائط الدرس بنجاح! 🎉",
+      progress: 100,
+      videoUrl
+    });
+
+    return {
+      success: true,
+      chapterId: cleanChapterId,
+      runId,
+      video: newVideoItem,
+      videoUrl,
+      aspectRatio,
+      quality: isDraft ? "draft" : "full",
+      silentScenes: silentSceneIds,
+      message: "تم توليد الفيديو وإضافته إلى مكتبة وسائط الدرس بنجاح!"
+    };
+  } catch (err: any) {
+    console.error("[Explainroo Generation Error]:", err);
+    explainrooProgressMap.set(cleanChapterId, {
+      status: "error",
+      runId,
+      step: "فشل توليد الفيديو: " + (err.message || "خطأ غير متوقع"),
+      progress: 0,
+      error: err.message
+    });
+    throw err;
+  }
+}
+
+function compileExplainrooScenesJs(opts: any): string {
+  const { chapter, scriptData, isVertical, centerX, centerY, width, height, teacherBrandText, defaultFormulaColor, activeTheme, projDir, stagedAssets, bookletPageCount, stagedFigures, isShakhbata, esc, bidiEsc, sanitizeTexFormula } = opts;
     let scenesJs = `// Auto-generated High-Fidelity Pedagogical Scenes for ${chapter.title}\n`;
     scenesJs += `function drawDynamicStickman(s, pose, o = {}) {\n`;
     scenesJs += `  const poseMap = {\n`;
@@ -4905,7 +5383,8 @@ async function generateLessonVideoCore(params: {
           const heroNum = esc(sc.heroNumber || (boxes[0]?.label?.match(/\d+[\d.,%]*/)?.[0]) || '100%');
           const heroUnit = esc(sc.heroUnit || '');
           const numId = `num_${sc.id}`;
-          scenesJs += `    s.text('${heroNum}', { id: '${numId}', x: ${centerX}, y: s.reserveTop(${isVertical ? (hasValidMath ? 560 : 460) : (hasValidMath ? 400 : 330)}, ${isVertical ? 92 : 110}), size: ${isVertical ? 92 : 110}, font: 'display', color: 'orange', at: 0.2 });\n`;
+          const heroNumSize = heroNum.length > 16 ? 44 : (heroNum.length > 8 ? 68 : (isVertical ? 92 : 110));
+          scenesJs += `    s.text('${heroNum}', { id: '${numId}', x: ${centerX}, y: s.reserveTop(${isVertical ? (hasValidMath ? 560 : 460) : (hasValidMath ? 400 : 330)}, ${heroNumSize}), size: ${heroNumSize}, maxWidth: ${isVertical ? 900 : 1400}, font: 'display', color: 'orange', at: 0.2 });\n`;
           if (heroUnit) {
             scenesJs += `    s.text('${heroUnit}', { x: ${centerX}, y: ${isVertical ? (hasValidMath ? 640 : 540) : (hasValidMath ? 470 : 410)}, size: ${isVertical ? 32 : 36}, font: 'body', color: 'muted', at: 0.2 });\n`;
           }
@@ -5471,456 +5950,41 @@ async function generateLessonVideoCore(params: {
       scenesJs += `  },\n`;
     }
     scenesJs += `};\n`;
-    fs.writeFileSync(path.join(projDir, "scenes.js"), scenesJs);
+  return scenesJs;
+}
 
-    // 5. Synthesize high-purity Arabic audio with Google Cloud Chirp3-HD
-    explainrooProgressMap.set(cleanChapterId, {
-      status: "generating",
-      runId,
-      step: "توليد التعليق الصوتي العربي عالي النقاء (Google Chirp3-HD)...",
-      progress: 50
-    });
+/**
+ * 🚀 Dedicated Standalone Render Worker for Google Cloud Run Jobs
+ * Executes when container is started as a Cloud Run Job (JOB_TYPE=video_render)
+ * Utilizing dedicated 8 vCPU / 32GB RAM capacity without competing with web server traffic.
+ */
+async function runStandaloneRenderWorker(): Promise<any> {
+  console.log("\n=======================================================");
+  console.log("🚀 [GOOGLE CLOUD RUN JOB: STANDALONE RENDER WORKER STARTED]");
+  console.log("Container Specs: Dedicated Instance (8 vCPU / 32GB RAM)");
+  console.log("=======================================================\n");
 
-    const voiceDir = path.join(projDir, "build", "voice");
-    fs.mkdirSync(voiceDir, { recursive: true });
-
-
-    // Corrected audio fallback: short-lived per-attempt circuit breaker.
-    // One EdgeTTS failure must NOT permanently silence every remaining scene.
-    // After EDGE_TTS_FAIL_THRESHOLD consecutive failures we skip EdgeTTS for
-    // EDGE_TTS_COOLDOWN_MS (then retry), so a transient 403/network blip does
-    // not cascade into a fully silent video.
-    const EDGE_TTS_FAIL_THRESHOLD = 3;
-    const EDGE_TTS_COOLDOWN_MS = 30_000;
-    let edgeTtsFailStreak = 0;
-    let edgeTtsCooldownUntil = 0;
-    const silentSceneIds: string[] = [];
-
-    // Bounded concurrency (3 scenes at a time) so concurrent TTS calls don't self-throttle
-    // the network / upstream providers.
-    const SCENE_TTS_CONCURRENCY = 3;
-    const synthesizeSceneAudio = async (sc: any) => {
-      {
-        const rawNarration = sc.narration || sc.heading || "";
-        // Clean narration text removing {shown|spoken} syntax
-        const cleanNarration = rawNarration.replace(/\{([^|}]*)\|?([^}]*)\}/g, '$1');
-
-        // 1. Extract markers and their exact word positions before stripping them
-        const rawTokens = cleanNarration.split(/\s+/).filter(Boolean);
-        const extractedMarks = new Map<string, number>();
-        let spokenCount = 0;
-        for (const tok of rawTokens) {
-          const m = tok.match(/\[#m(\d+)\]/i);
-          if (m) {
-            extractedMarks.set(`m${m[1]}`, spokenCount);
-          } else {
-            spokenCount++;
-          }
-        }
-
-        // 2. Pure Spoken Speech Text: CRITICAL -> Strip [#m1], [#m2]... so Google TTS NEVER speaks them and captions NEVER show them!
-        const speechText = cleanNarration.replace(/\[#m\d+\]/gi, ' ').replace(/\s+/g, ' ').trim();
-        const purifiedSpeech = cleanScientificTextForSpeech(speechText);
-        const words = purifiedSpeech.split(/\s+/).filter(Boolean);
-        const sceneText = words.join(" ");
-
-        // Per-scene TTS provider chain: try each in order, keep the FIRST that returns real audio.
-        // (Google Cloud TTS -> Gemini TTS -> EdgeTTS). A scene that wins via ANY provider is NOT silent.
-        let wavOrMp3Buffer: Buffer | null = null;
-        let providerUsed = "";
-        const wavPath = path.join(voiceDir, `${sc.id}.wav`);
-        const jsonPath = path.join(voiceDir, `${sc.id}.json`);
-
-        // Provider A: Google Cloud TTS (LINEAR16 -> valid WAV), 25s timeout + 1 retry.
-        try {
-          wavOrMp3Buffer = await synthesizeGoogleCloudTTS(sceneText, voice, "ar-XA", "LINEAR16");
-          if (wavOrMp3Buffer && wavOrMp3Buffer.length > 44) {
-            providerUsed = "Google Cloud TTS";
-          } else {
-            wavOrMp3Buffer = null;
-            console.warn(`[Video Audio] Google Cloud TTS returned null/empty for scene ${sc.id}, trying Gemini TTS...`);
-          }
-        } catch (gErr: any) {
-          wavOrMp3Buffer = null;
-          console.warn(`[Video Audio] Google Cloud TTS threw for scene ${sc.id}: ${gErr?.message || gErr}`);
-        }
-
-        // Provider B: Gemini TTS (24kHz mono WAV) via the configured Gemini API key pool.
-        if (!wavOrMp3Buffer) {
-          try {
-            const isFemale = voice.includes("Aoede") || voice.includes("Kore") || voice.includes("Journey-F") || voice.includes("Salma") || voice.includes("Zariyah");
-            const geminiVoice = isFemale ? "Aoede" : "Kore";
-            const geminiBuf = await synthesizeGeminiTTS(sceneText, geminiVoice);
-            if (geminiBuf && geminiBuf.length > 44) {
-              wavOrMp3Buffer = geminiBuf;
-              providerUsed = "Gemini TTS";
-            } else {
-              console.warn(`[Video Audio] Gemini TTS returned null/empty for scene ${sc.id}, trying EdgeTTS...`);
-            }
-          } catch (gemErr: any) {
-            console.warn(`[Video Audio] Gemini TTS threw for scene ${sc.id}: ${gemErr?.message || gemErr}`);
-          }
-        }
-
-        // Provider C: EdgeTTS (late fallback). One 403 must NOT permanently silence the rest:
-        // after EDGE_TTS_FAIL_THRESHOLD consecutive failures we skip EdgeTTS for EDGE_TTS_COOLDOWN_MS.
-        if ((!wavOrMp3Buffer || wavOrMp3Buffer.length <= 44) && Date.now() >= edgeTtsCooldownUntil) {
-          try {
-            const isFemale = voice.includes("Aoede") || voice.includes("Kore") || voice.includes("Journey-F") || voice.includes("Salma") || voice.includes("Zariyah");
-            const edgeVoice = isFemale ? "ar-SA-ZariyahNeural" : "ar-SA-HamedNeural";
-            const tempEdgeFile = path.join(voiceDir, `${sc.id}_edge_fallback.mp3`);
-            const tts = new EdgeTTS({
-              voice: edgeVoice,
-              lang: "ar-SA",
-              outputFormat: "audio-24khz-48kbitrate-mono-mp3",
-              timeout: 8000
-            });
-            await tts.ttsPromise(sceneText, tempEdgeFile);
-            if (fs.existsSync(tempEdgeFile) && fs.statSync(tempEdgeFile).size > 100) {
-              wavOrMp3Buffer = fs.readFileSync(tempEdgeFile);
-              fs.rmSync(tempEdgeFile, { force: true });
-              edgeTtsFailStreak = 0;
-              edgeTtsCooldownUntil = 0;
-              providerUsed = "EdgeTTS";
-            } else {
-              edgeTtsFailStreak++;
-              console.warn(`[Video Audio] EdgeTTS fallback produced empty audio for scene ${sc.id}.`);
-            }
-          } catch (edgeFallbackErr: any) {
-            const errMsg = edgeFallbackErr?.message || String(edgeFallbackErr);
-            edgeTtsFailStreak++;
-            if (edgeTtsFailStreak >= EDGE_TTS_FAIL_THRESHOLD) {
-              edgeTtsCooldownUntil = Date.now() + EDGE_TTS_COOLDOWN_MS;
-              console.warn(`[Video Audio] EdgeTTS failing repeatedly (${edgeTtsFailStreak} in a row). Cooling down EdgeTTS for ${EDGE_TTS_COOLDOWN_MS / 1000}s; other scenes try again after that.`);
-            }
-            console.warn(`[Video Audio] EdgeTTS fallback failed for scene ${sc.id}: ${errMsg}`);
-            wavOrMp3Buffer = null;
-          }
-        } else if ((!wavOrMp3Buffer || wavOrMp3Buffer.length <= 44) && Date.now() < edgeTtsCooldownUntil) {
-          console.warn(`[Video Audio] Skipping EdgeTTS for scene ${sc.id}: engine in cooldown for another ${Math.ceil((edgeTtsCooldownUntil - Date.now()) / 1000)}s.`);
-        }
-
-
-        if (wavOrMp3Buffer && wavOrMp3Buffer.length > 44) {
-          console.log(`[Video Audio] scene ${sc.id} via ${providerUsed} (${(wavOrMp3Buffer.length / 1024).toFixed(1)}KB)`);
-        }
-
-        let duration = Math.max(2.5, words.length * 0.45);
-
-        if (wavOrMp3Buffer && wavOrMp3Buffer.length > 44) {
-          if (wavOrMp3Buffer.subarray(0, 4).toString("ascii") === "RIFF") {
-            fs.writeFileSync(wavPath, wavOrMp3Buffer);
-            // 24kHz mono 16-bit PCM = 48000 bytes/sec
-            duration = Math.max(1.0, (wavOrMp3Buffer.length - 44) / 48000);
-          } else {
-            const tempMp3 = path.join(voiceDir, `${sc.id}_temp.mp3`);
-            fs.writeFileSync(tempMp3, wavOrMp3Buffer);
-            try {
-              await new Promise((resolve, reject) => {
-                const ff = spawn("ffmpeg", ["-y", "-i", tempMp3, "-ar", "24000", "-ac", "1", "-c:a", "pcm_s16le", wavPath], { stdio: "ignore" });
-                ff.on("close", (code) => (code === 0 ? resolve(null) : reject(new Error(`ffmpeg exited ${code}`))));
-                ff.on("error", reject);
-              });
-              fs.rmSync(tempMp3, { force: true });
-              if (fs.existsSync(wavPath)) {
-                const wavStat = fs.statSync(wavPath);
-                duration = Math.max(1.0, (wavStat.size - 44) / 48000);
-              }
-            } catch (convErr) {
-              console.warn("[Explainroo Audio Conv Warning]:", convErr);
-            }
-          }
-        }
-
-        if (!fs.existsSync(wavPath) || fs.statSync(wavPath).size <= 44) {
-          // All TTS engines failed for this scene: emit a trace and record it so the
-          // log and final job report state exactly which scenes are silent.
-          silentSceneIds.push(String(sc.id));
-          console.warn(`[Video Audio] Scene ${sc.id} has NO audio (all TTS failed) -> writing silent placeholder (${duration.toFixed(2)}s).`);
-          const sr = 24000;
-          const samples = new Float32Array(Math.floor(duration * sr));
-          writePureWav(wavPath, samples, sr);
-        }
-
-        const chunks = [{ gapBefore: 0, text: sceneText }];
-        const hash = crypto.createHash('sha256').update(JSON.stringify({ id: sc.id, text: sceneText, duration })).digest('hex').slice(0, 16);
-
-        const wordObjs = words.map((w: string, idx: number) => ({
-          text: w,
-          spoken: w,
-          start: Number(((idx / words.length) * duration).toFixed(2)),
-          end: Number((((idx + 1) / words.length) * duration).toFixed(2)),
-          matched: true
-        }));
-
-        const totalWords = Math.max(1, words.length);
-        const marks: Record<string, number> = {};
-        const boxes = Array.isArray(sc.boxes) ? sc.boxes : [];
-
-        // Guarantee markers m1 through m10 always exist to prevent any missing mark exception in Explainroo
-        for (let k = 1; k <= 10; k++) {
-          const ratio = Math.max(0.08, Math.min(0.95, (k / 8) * 0.82 + 0.08));
-          marks[`m${k}`] = Number((duration * ratio).toFixed(2));
-        }
-
-        // If marks were placed in the script, set their exact timestamp to the moment that sentence part is spoken!
-        extractedMarks.forEach((wordIdx, markKey) => {
-          const ratio = Math.max(0.08, Math.min(0.95, wordIdx / totalWords));
-          marks[markKey] = Number((duration * ratio).toFixed(2));
-        });
-
-        boxes.forEach((_: any, bIdx: number) => {
-          const markKey = `m${bIdx + 1}`;
-          if (!extractedMarks.has(markKey)) {
-            const ratio = Math.max(0.15, Math.min(0.90, (bIdx + 1) / (boxes.length + 1)));
-            marks[markKey] = Number((duration * ratio).toFixed(2));
-          }
-        });
-
-        const info = {
-          hash,
-          id: sc.id,
-          duration: Number(duration.toFixed(2)),
-          words: wordObjs,
-          marks,
-          chunks,
-          transcript: sceneText,
-          matchRate: 1,
-          unmatched: []
-        };
-
-        fs.writeFileSync(jsonPath, JSON.stringify(info, null, 2));
-      }
-    };
-
-    // Run scenes through the provider chain with a bounded worker pool (3 at a time).
-    let sceneCursor = 0;
-    const sceneWorkers = Array.from({ length: Math.min(SCENE_TTS_CONCURRENCY, scriptData.scenes.length) }, async () => {
-      while (sceneCursor < scriptData.scenes.length) {
-        const idx = sceneCursor++;
-        await synthesizeSceneAudio(scriptData.scenes[idx]);
-      }
-    });
-    await Promise.all(sceneWorkers);
-
-    // Surface any scene that ended up silent so it is visible in the job report/logs.
-    if (silentSceneIds.length > 0) {
-      console.warn(`[Video Audio] ${silentSceneIds.length}/${scriptData.scenes.length} scene(s) rendered SILENT (all TTS failed): ${silentSceneIds.join(", ")}`);
-    } else {
-      console.log(`[Video Audio] All ${scriptData.scenes.length} scene(s) synthesized with real audio.`);
-    }
-
-    // 6. Execute Explainroo Render (Chromium Headless + Canvas + FFmpeg)
-    explainrooProgressMap.set(cleanChapterId, {
-      status: "generating",
-      runId,
-      step: "ريندر مشاهد الكانفاس والرسومات الحركية التفاعلية...",
-      progress: 75
-    });
-
-    const explainrooPath = path.join(process.cwd(), "explainroo");
-    const renderFlags = isDraft ? "--draft" : "";
-    const renderFolder = `projects/${cleanChapterId}_${videoInstanceId}`;
-    const targetOutMp4 = path.join(projDir, "out", "video.mp4");
-    fs.mkdirSync(path.join(projDir, "out"), { recursive: true });
-
-    const sizeFlag = isVertical ? "--size 9:16" : "--size 16:9";
-
-    // 🧠 CPU/Memory-aware worker resolution.
-    // Chromium render pages are CPU-bound: each headless page effectively needs a
-    // whole core. On a small container (e.g. Cloud Run --cpu 2 --memory 2Gi) four
-    // concurrent pages starve the instance and its loopback render server stops
-    // answering, which Cloud Run reports as 408 / ERR_CONNECTION_RESET.
-    // Formula: reserve one core for Node itself, then bound by memory (1.5 GiB per
-    // render worker) and a hard ceiling of 4. Never below 1.
-    const cpuCount = (typeof os.availableParallelism === "function"
-      ? os.availableParallelism()
-      : os.cpus()?.length) || 2;
-    const totalMemGB = os.totalmem() / (1024 * 1024 * 1024);
-    const envOverride = Number(process.env.EXPLAINROO_WORKERS);
-    const memoryBound = Math.floor(totalMemGB / 1.5);
-    const workerCount = Number.isFinite(envOverride) && envOverride > 0
-      ? Math.max(1, Math.min(envOverride, 4))
-      : Math.max(1, Math.min(cpuCount - 1, memoryBound, 4));
-    console.log(
-      `[Explainroo Workers] Detected ${cpuCount} vCPU / ${totalMemGB.toFixed(1)} GB RAM on this container; ` +
-      `selected ${workerCount} render worker(s) ` +
-      `${envOverride > 0 ? `(EXPLAINROO_WORKERS=${envOverride} override) ` : `(cpu-1=${cpuCount - 1}, mem/1.5=${memoryBound}, cap=4) `}` +
-      `for chapter ${cleanChapterId}.`
-    );
-
-    await runAsyncExplainrooRender(
-      explainrooPath,
-      renderFolder,
-      renderFlags,
-      sizeFlag,
-      targetOutMp4,
-      workerCount
-    );
-
-    // Also copy to canonical chapter video path so player always loads latest
-    const canonicalDir = path.join(EXPLAINROO_PROJECTS_DIR, cleanChapterId);
-    fs.mkdirSync(path.join(canonicalDir, "out"), { recursive: true });
-    if (fs.existsSync(targetOutMp4)) {
-      fs.copyFileSync(targetOutMp4, path.join(canonicalDir, "out", "video.mp4"));
-    }
-
-    let videoUrl = `/api/explainroo-projects/${cleanChapterId}_${videoInstanceId}/video.mp4`;
-    let sizeMb = 0;
+  const bookId = process.env.BOOK_ID || "";
+  const chapterId = process.env.CHAPTER_ID || "";
+  const runId = process.env.RUN_ID || `job_run_${Date.now()}`;
+  let extraParams: any = {};
+  if (process.env.VIDEO_PAYLOAD) {
     try {
-      if (fs.existsSync(targetOutMp4)) {
-        sizeMb = Number((fs.statSync(targetOutMp4).size / (1024 * 1024)).toFixed(1));
-
-        // ☁️ Direct Google Cloud Storage Upload for Stateless Container Durability (Google Cloud Run SSOT)
-        if (process.env.GCS_ACCESS_KEY && process.env.GCS_SECRET_KEY) {
-          try {
-            const s3 = new S3Client({
-              endpoint: "https://storage.googleapis.com",
-              region: "auto",
-              credentials: {
-                accessKeyId: process.env.GCS_ACCESS_KEY!,
-                secretAccessKey: process.env.GCS_SECRET_KEY!
-              },
-              forcePathStyle: true
-            });
-
-            const gcsVideoKey = `videos/${cleanChapterId}_${videoInstanceId}.mp4`;
-            const fileStream = fs.createReadStream(targetOutMp4);
-            const uploadTask = new Upload({
-              client: s3,
-              params: {
-                Bucket: process.env.GCS_BUCKET_NAME || "ebookstoreg",
-                Key: gcsVideoKey,
-                Body: fileStream,
-                ContentType: "video/mp4"
-              },
-              queueSize: 2,
-              partSize: 5 * 1024 * 1024
-            });
-
-            await uploadTask.done();
-            videoUrl = `https://storage.googleapis.com/${process.env.GCS_BUCKET_NAME || "ebookstoreg"}/${gcsVideoKey}`;
-            console.log(`[Google Cloud Storage] Rendered video backed up to GCS permanently: ${videoUrl}`);
-          } catch (gcsVideoErr) {
-            console.warn("[GCS Video Backup Warning, falling back to container stream]:", gcsVideoErr);
-          }
-        }
-
-        // Secondary cloud backup to Supabase Storage if GCS was not configured or failed
-        if (!videoUrl.startsWith("http") && supabase) {
-          try {
-            const vidBuf = fs.readFileSync(targetOutMp4);
-            const sbUrl = await uploadBufferToSupabaseStorage('videos', `${cleanChapterId}_${videoInstanceId}.mp4`, vidBuf, 'video/mp4');
-            if (sbUrl) {
-              videoUrl = sbUrl;
-              console.log(`[Supabase Storage] Rendered video backed up to Supabase storage: ${videoUrl}`);
-            }
-          } catch (sbErr) {
-            console.warn("[Supabase Video Storage Backup Warning]:", sbErr);
-          }
-        }
-      }
-    } catch (e) { }
-
-    // Register video in chapter.videos library to ensure persistence
-    const newVideoItem = {
-      id: videoInstanceId,
-      title: scriptData.title || `فيديو ${chapter.videos?.length ? chapter.videos.length + 1 : 1}: ${chapter.title}`,
-      topic: videoTopic || (scriptData.scenes[0]?.heading || chapter.title),
-      aspectRatio,
-      videoType,
-      type: "explainroo",
-      theme: activeTheme,
-      teacherName: teacherName || "",
-      teacherPhone: teacherPhone || "",
-      subjectName: subjectName || "",
-      videoUrl,
-      url: videoUrl,
-      sizeMb,
-      duration: `${Math.round(scriptData.scenes.length * 25)} ثانية`,
-      createdAt: new Date().toISOString()
-    };
-
-    // Mandatory live update on active chapter object
-    chapter.video_url = videoUrl;
-    chapter.explainroo_video_url = videoUrl;
-    if (!Array.isArray(chapter.videos)) chapter.videos = [];
-    chapter.videos = [newVideoItem, ...chapter.videos.filter((v: any) => v.id !== videoInstanceId && v.videoUrl !== videoUrl && v.url !== videoUrl)];
-    if (!Array.isArray(chapter.explainrooVideos)) chapter.explainrooVideos = [];
-    chapter.explainrooVideos = [newVideoItem, ...chapter.explainrooVideos.filter((v: any) => v.id !== videoInstanceId && v.videoUrl !== videoUrl && v.url !== videoUrl)];
-
-    // Update ebooks-db.json and MANDATORY await sync to Supabase for durability
-    const allBooks = loadEbooks();
-    let targetBook = allBooks.find((b: any) => b.id === bookId);
-    if (!targetBook) {
-      targetBook = allBooks.find((b: any) => b.chapters?.some((c: any) => c.id === chapterId || c.id === cleanChapterId));
+      extraParams = JSON.parse(process.env.VIDEO_PAYLOAD);
+    } catch (e) {
+      console.warn("[Cloud Run Job] Could not parse VIDEO_PAYLOAD env:", e);
     }
-    if (targetBook) {
-      const targetCh = targetBook.chapters?.find((c: any) => c.id === chapterId || c.id === cleanChapterId);
-      if (targetCh) {
-        targetCh.video_url = videoUrl;
-        targetCh.explainroo_video_url = videoUrl;
-        if (!Array.isArray(targetCh.videos)) targetCh.videos = [];
-        targetCh.videos = [newVideoItem, ...targetCh.videos.filter((v: any) => v.id !== videoInstanceId && v.videoUrl !== videoUrl && v.url !== videoUrl)];
-        if (!Array.isArray(targetCh.explainrooVideos)) targetCh.explainrooVideos = [];
-        targetCh.explainrooVideos = [newVideoItem, ...targetCh.explainrooVideos.filter((v: any) => v.id !== videoInstanceId && v.videoUrl !== videoUrl && v.url !== videoUrl)];
-      }
-      saveEbooks(allBooks);
-      try {
-        await syncBookToSupabase(targetBook);
-        console.log(`[Supabase Video Sync] Permanently saved video for chapter ${cleanChapterId} to Supabase: ${videoUrl}`);
-      } catch (syncErr) {
-        console.warn("[Supabase Video Sync Warning]:", syncErr);
-      }
-    } else if (supabase) {
-      try {
-        const { data: dbBook } = await supabase.from('books').select('*').eq('id', bookId).maybeSingle();
-        if (dbBook && Array.isArray(dbBook.chapters)) {
-          const dbCh = dbBook.chapters.find((c: any) => c.id === chapterId || c.id === cleanChapterId);
-          if (dbCh) {
-            dbCh.video_url = videoUrl;
-            dbCh.explainroo_video_url = videoUrl;
-            if (!Array.isArray(dbCh.videos)) dbCh.videos = [];
-            dbCh.videos = [newVideoItem, ...dbCh.videos.filter((v: any) => v.id !== videoInstanceId && v.videoUrl !== videoUrl && v.url !== videoUrl)];
-            await supabase.from('books').update({ chapters: dbBook.chapters }).eq('id', bookId);
-            console.log(`[Supabase Direct Fallback] Saved video to Supabase books for book ${bookId}`);
-          }
-        }
-      } catch (dbErr) {
-        console.warn("[Supabase Direct Fallback Warning]:", dbErr);
-      }
-    }
-
-    explainrooProgressMap.set(cleanChapterId, {
-      status: "ready",
-      runId,
-      step: "اكتمل توليد الفيديو وحفظه في مكتبة وسائط الدرس بنجاح! 🎉",
-      progress: 100,
-      videoUrl
-    });
-
-    return {
-      success: true,
-      chapterId: cleanChapterId,
-      runId,
-      video: newVideoItem,
-      videoUrl,
-      aspectRatio,
-      quality: isDraft ? "draft" : "full",
-      silentScenes: silentSceneIds,
-      message: "تم توليد الفيديو وإضافته إلى مكتبة وسائط الدرس بنجاح!"
-    };
-  } catch (err: any) {
-    console.error("[Explainroo Generation Error]:", err);
-    explainrooProgressMap.set(cleanChapterId, {
-      status: "error",
-      runId,
-      step: "فشل توليد الفيديو: " + (err.message || "خطأ غير متوقع"),
-      progress: 0,
-      error: err.message
-    });
-    throw err;
   }
+
+  const result = await generateLessonVideoCore({
+    bookId,
+    chapterId,
+    runId,
+    ...extraParams
+  });
+
+  console.log(`[Google Cloud Run Job] Render finished successfully: ${result?.videoUrl}`);
+  return result;
 }
 
 // 🎬 Explainroo Arabized Lesson Video Generator (Interactive VIP Route)
@@ -5933,6 +5997,19 @@ app.post("/api/explainroo/generate-lesson-video", async (req, res) => {
   const jobId = "vjob-" + Date.now() + "-" + Math.random().toString(36).substring(2, 7);
 
   console.log(`[Video Task Dispatcher] Initiating lesson video job: ${jobId} (chapter ${cleanChapterId}, run ${runId}).`);
+
+  // 🚀 Dispatch Event to Inngest for Queue Orchestration
+  inngest.send({
+    name: "video/render.requested",
+    data: {
+      bookId: body.bookId,
+      chapterId: cleanChapterId,
+      runId,
+      ...body
+    }
+  }).catch((inngestErr: any) => {
+    console.warn("[Inngest Send Notice]:", inngestErr?.message || inngestErr);
+  });
 
   const now = Date.now();
   videoJobs.set(jobId, {
@@ -5959,7 +6036,6 @@ app.post("/api/explainroo/generate-lesson-video", async (req, res) => {
 
   // Asynchronous execution in the background (fire-and-forget)
   (async () => {
-    await acquireInteractiveRenderSlot();
     const job = videoJobs.get(jobId);
     if (job) {
       job.status = "running";
@@ -5967,6 +6043,27 @@ app.post("/api/explainroo/generate-lesson-video", async (req, res) => {
       job.step = "جاري تحليل الدرس وتأليف الشرح البصري والسبورة...";
       job.updatedAt = Date.now();
     }
+
+    // In production on Google Cloud, attempt offloading heavy render to Cloud Run Job (8 vCPU / 32GB RAM)
+    if (process.env.NODE_ENV === "production" && process.env.GCP_PROJECT_ID) {
+      try {
+        const cloudRunResult = await dispatchCloudRunJob({
+          bookId: body.bookId,
+          chapterId: cleanChapterId,
+          runId,
+          ...body
+        });
+        if (cloudRunResult.triggered) {
+          console.log(`[Video Task Dispatcher] Offloaded successfully to Google Cloud Run Job (${cloudRunResult.executionName}).`);
+          return;
+        }
+      } catch (dispatchErr) {
+        console.warn("[Video Task Dispatcher] Cloud Run Job dispatch fallback to local:", dispatchErr);
+      }
+    }
+
+    // Local / In-process fallback execution
+    await acquireInteractiveRenderSlot();
     try {
       const result = await generateLessonVideoCore({ ...body, chapterId: body.chapterId || body.chapter_id, runId });
       const done = videoJobs.get(jobId);
@@ -6999,21 +7096,8 @@ Return ONLY a valid JSON object matching this schema without any markdown wrappi
  * - Strict prohibition on dotted lines/blanks (fills in model answers)
  * - Strict prohibition on dashes between words (uses parentheses or clean paragraphs)
  */
-export async function generateFaithfulLessonContent(params: {
-  chapterTitle: string;
-  startPage: number;
-  endPage: number;
-  extractedText: string;
-  category?: string;
-  grade_level?: string;
-  coveredTopicsOutline?: string[];
-  nextLessonTitle?: string;
-  visualCrops?: ChapterVisualCrop[];
-  ai: any;
-}): Promise<string> {
-  const { chapterTitle, startPage, endPage, extractedText, category, grade_level, coveredTopicsOutline, nextLessonTitle, visualCrops, ai } = params;
-
-  // Separate study explanation from exercise worksheets
+function buildFaithfulLessonPrompt(opts: { chapterTitle: string; startPage: number; endPage: number; extractedText: string; category?: string; grade_level?: string; coveredTopicsOutline?: string[]; nextLessonTitle?: string; visualCrops?: any[]; }): string {
+  const { chapterTitle, startPage, endPage, extractedText, category, grade_level, coveredTopicsOutline, nextLessonTitle, visualCrops } = opts;
   const { studyText } = separateStudyAndExerciseText(extractedText || "");
   const effectiveStudyText = studyText || extractedText || "";
 
@@ -7086,6 +7170,24 @@ ${visualAssetsInstructions}
 7. الفصل الصارم لبنوك الأسئلة والتمارين: احذف أي بنوك أسئلة أو تدريبات أو واجبات أو امتحانات في نهاية الدرس؛ مكانها المخصص هو تبويب التمارين التفاعلية المستقل.
 `;
 
+  return prompt;
+}
+
+export async function generateFaithfulLessonContent(params: {
+  chapterTitle: string;
+  startPage: number;
+  endPage: number;
+  extractedText: string;
+  category?: string;
+  grade_level?: string;
+  coveredTopicsOutline?: string[];
+  nextLessonTitle?: string;
+  visualCrops?: ChapterVisualCrop[];
+  ai: any;
+}): Promise<string> {
+  const { chapterTitle, startPage, endPage, extractedText, category, grade_level, coveredTopicsOutline, nextLessonTitle, visualCrops, ai } = params;
+
+  const prompt = buildFaithfulLessonPrompt({ chapterTitle, startPage, endPage, extractedText, category, grade_level, coveredTopicsOutline, nextLessonTitle });
   try {
     const response = await generateContentWithRetry(ai, {
       contents: [{ parts: [{ text: prompt }] }],
@@ -18577,7 +18679,19 @@ const startServer = async () => {
 };
 
 if (!process.env.VERCEL) {
-  startServer();
+  if (process.env.JOB_TYPE === "video_render" || process.env.RUN_AS_JOB === "true") {
+    runStandaloneRenderWorker()
+      .then(() => {
+        console.log("[Google Cloud Run Job] Standalone task completed cleanly with code 0.");
+        process.exit(0);
+      })
+      .catch((err) => {
+        console.error("[Google Cloud Run Job] Standalone task failed:", err);
+        process.exit(1);
+      });
+  } else {
+    startServer();
+  }
 }
 
 export default app;
