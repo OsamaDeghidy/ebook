@@ -34,7 +34,7 @@ describe('Upload Endpoints Integration Suite', () => {
       assert.ok(data.signedUrl, 'Response must include signedUrl');
       assert.ok(data.publicUrl, 'Response must include publicUrl');
       assert.ok(data.key.startsWith('uploads/'), 'Key must reside in uploads/ path');
-      assert.strictEqual(data.bucket, process.env.GCS_BUCKET_NAME || 'ebookstoreg');
+      assert.strictEqual(data.bucket, process.env.GCS_BUCKET_NAME || 'ebookstoreg-osaera');
 
       // Verify signed URL query parameters
       const parsedUrl = new URL(data.signedUrl);

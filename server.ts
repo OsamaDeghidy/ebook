@@ -4491,7 +4491,7 @@ export async function generateLessonVideoCore(params: {
             const uploadTask = new Upload({
               client: s3,
               params: {
-                Bucket: process.env.GCS_BUCKET_NAME || "ebookstoreg",
+                Bucket: process.env.GCS_BUCKET_NAME || "ebookstoreg-osaera",
                 Key: gcsVideoKey,
                 Body: fileStream,
                 ContentType: "video/mp4"
@@ -4501,7 +4501,7 @@ export async function generateLessonVideoCore(params: {
             });
 
             await uploadTask.done();
-            videoUrl = `https://storage.googleapis.com/${process.env.GCS_BUCKET_NAME || "ebookstoreg"}/${gcsVideoKey}`;
+            videoUrl = `https://storage.googleapis.com/${process.env.GCS_BUCKET_NAME || "ebookstoreg-osaera"}/${gcsVideoKey}`;
             console.log(`[Google Cloud Storage] Rendered video backed up to GCS permanently: ${videoUrl}`);
           } catch (gcsVideoErr) {
             console.warn("[GCS Video Backup Warning, falling back to container stream]:", gcsVideoErr);
@@ -6805,7 +6805,7 @@ async function resolveCloudOrLocalFileBuffer(fileUrl: string): Promise<{ buffer:
     // 1b. 🛡️ EPHEMERAL CONTAINER SELF-HEALING: If local file was wiped during deploy, recover from GCS!
     const baseName = path.basename(diskPath);
     const gcsKey = `uploads/${baseName}`;
-    const gcsFallbackUrl = `https://storage.googleapis.com/${process.env.GCS_BUCKET_NAME || "ebookstoreg"}/${gcsKey}`;
+    const gcsFallbackUrl = `https://storage.googleapis.com/${process.env.GCS_BUCKET_NAME || "ebookstoreg-osaera"}/${gcsKey}`;
     console.log(`[Storage Resolver] Local file missing on ephemeral container. Attempting GCS recovery: ${gcsFallbackUrl}...`);
     try {
       const recovered = await resolveCloudOrLocalFileBuffer(gcsFallbackUrl);
@@ -8322,7 +8322,7 @@ app.post("/api/gcp/signed-upload-url", (req, res) => {
 
     const accessKey = process.env.GCS_ACCESS_KEY;
     const secretKey = process.env.GCS_SECRET_KEY;
-    const bucket = process.env.GCS_BUCKET_NAME || "ebookstoreg";
+    const bucket = process.env.GCS_BUCKET_NAME || "ebookstoreg-osaera";
 
     if (!accessKey || !secretKey) {
       return res.status(503).json({ error: "GCS credentials not configured on server." });
@@ -8430,7 +8430,7 @@ app.post("/api/upload-to-gcp", gcpUploader.single("file"), async (req, res) => {
     let effectiveFileUrl = localFileUrl;
     let gcsUrl = "";
 
-    // 2. Upload to Google Cloud Storage (Bucket: ebookstoreg) for permanent cloud durability across deployments
+    // 2. Upload to Google Cloud Storage (Bucket: ebookstoreg-osaera) for permanent cloud durability across deployments
     if (process.env.GCS_ACCESS_KEY && process.env.GCS_SECRET_KEY) {
       try {
         const s3 = new S3Client({
@@ -8449,7 +8449,7 @@ app.post("/api/upload-to-gcp", gcpUploader.single("file"), async (req, res) => {
         const parallelUpload = new Upload({
           client: s3,
           params: {
-            Bucket: process.env.GCS_BUCKET_NAME || "ebookstoreg",
+            Bucket: process.env.GCS_BUCKET_NAME || "ebookstoreg-osaera",
             Key: safeKey,
             Body: fileStream,
             ContentType: effectiveMime
@@ -8460,7 +8460,7 @@ app.post("/api/upload-to-gcp", gcpUploader.single("file"), async (req, res) => {
 
         await parallelUpload.done();
 
-        gcsUrl = `https://storage.googleapis.com/${process.env.GCS_BUCKET_NAME || "ebookstoreg"}/${safeKey}`;
+        gcsUrl = `https://storage.googleapis.com/${process.env.GCS_BUCKET_NAME || "ebookstoreg-osaera"}/${safeKey}`;
         effectiveFileUrl = gcsUrl; // 🛡️ Permanent Cloud SSOT URL
         console.log(`[Google Cloud Storage] Cloud upload completed successfully: ${gcsUrl}`);
       } catch (gcsErr: any) {
@@ -8553,7 +8553,7 @@ app.post("/api/ebooks/:id/attach-source-file", gcpUploader.single("file"), async
           const parallelUpload = new Upload({
             client: s3,
             params: {
-              Bucket: process.env.GCS_BUCKET_NAME || "ebookstoreg",
+              Bucket: process.env.GCS_BUCKET_NAME || "ebookstoreg-osaera",
               Key: safeKey,
               Body: fileStream,
               ContentType: req.file.mimetype || "application/pdf"
@@ -8562,7 +8562,7 @@ app.post("/api/ebooks/:id/attach-source-file", gcpUploader.single("file"), async
             partSize: 5 * 1024 * 1024
           });
           await parallelUpload.done();
-          targetFileUrl = `https://storage.googleapis.com/${process.env.GCS_BUCKET_NAME || "ebookstoreg"}/${safeKey}`;
+          targetFileUrl = `https://storage.googleapis.com/${process.env.GCS_BUCKET_NAME || "ebookstoreg-osaera"}/${safeKey}`;
         } catch (gcsErr) {
           console.warn("[Attach Source File] GCS sync warning:", gcsErr);
         }

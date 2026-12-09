@@ -18,7 +18,7 @@ describe('Cloud Resilience & Storage Durability E2E Suite', () => {
 
   describe('Google Cloud Storage Contract & HMAC V2 Signatures', () => {
     it('verifies HMAC-SHA1 signature calculation matches Google Cloud Storage specification', () => {
-      const bucket = 'ebookstoreg';
+      const bucket = 'ebookstoreg-osaera';
       const safeKey = 'uploads/test-key-1234.pdf';
       const contentType = 'application/pdf';
       const expires = 1795460000;
@@ -41,16 +41,16 @@ describe('Cloud Resilience & Storage Durability E2E Suite', () => {
       assert.ok(expectedSignature.length > 20, 'Signature length must be valid');
 
       const signedUrl = `https://storage.googleapis.com/${bucket}/${safeKey}?GoogleAccessId=test-access-id&Expires=${expires}&Signature=${encodeURIComponent(expectedSignature)}`;
-      assert.ok(signedUrl.startsWith('https://storage.googleapis.com/ebookstoreg/'));
+      assert.ok(signedUrl.startsWith('https://storage.googleapis.com/ebookstoreg-osaera/'));
       assert.ok(signedUrl.includes('Expires=1795460000'));
       assert.ok(signedUrl.includes('Signature='));
     });
 
     it('verifies GCS S3Client configuration parameters conform to Google Cloud Storage interop', () => {
       const gcsEndpoint = 'https://storage.googleapis.com';
-      const expectedBucket = process.env.GCS_BUCKET_NAME || 'ebookstoreg';
+      const expectedBucket = process.env.GCS_BUCKET_NAME || 'ebookstoreg-osaera';
 
-      assert.strictEqual(expectedBucket, 'ebookstoreg');
+      assert.strictEqual(expectedBucket, 'ebookstoreg-osaera');
       const parsedEndpoint = new URL(gcsEndpoint);
       assert.strictEqual(parsedEndpoint.hostname, 'storage.googleapis.com');
       assert.strictEqual(parsedEndpoint.protocol, 'https:');

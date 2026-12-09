@@ -113,7 +113,7 @@ export default function ContentUploader({
       if (signedRes.ok) {
         const signedData = await signedRes.json();
         if (signedData.signedUrl && signedData.publicUrl) {
-          console.log("[Direct Uploader] Uploading directly to Google Cloud Storage (Bucket: ebookstoreg)...");
+          console.log("[Direct Uploader] Uploading directly to Google Cloud Storage (Bucket: ebookstoreg-osaera)...");
           return await new Promise<string>((resolve, reject) => {
             const xhr = new XMLHttpRequest();
             xhr.upload.onprogress = (e) => {
@@ -651,7 +651,7 @@ export default function ContentUploader({
                   }
                 }}
                 disabled={isConverting}
-                placeholder="https://storage.googleapis.com/ebookstoreg/uploads/... أو https://storage.cloud.google.com/..."
+                placeholder="https://storage.googleapis.com/ebookstoreg-osaera/uploads/... أو https://storage.cloud.google.com/..."
                 className="w-full p-2.5 bg-white border border-slate-200 rounded-xl text-xs font-mono focus:outline-none focus:border-indigo-500"
               />
             </div>

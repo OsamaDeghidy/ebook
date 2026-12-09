@@ -13,7 +13,7 @@ if (!process.env.GCS_SECRET_KEY) {
   process.env.GCS_SECRET_KEY = 'test_mock_secret_key_1234567890abcdef';
 }
 if (!process.env.GCS_BUCKET_NAME) {
-  process.env.GCS_BUCKET_NAME = 'ebookstoreg';
+  process.env.GCS_BUCKET_NAME = 'ebookstoreg-osaera';
 }
 
 // Unref any background intervals so tests can exit cleanly without hanging on timers

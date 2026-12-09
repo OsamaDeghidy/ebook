@@ -9,7 +9,7 @@ console.log("=== [R3 Verification Test Suite] Starting ===");
 const PERSISTENT_UPLOADS_DIR = path.join(process.cwd(), "data", "uploads");
 const TARGET_BOOK_ID = "ea2e6f46-a563-49f6-9c72-12e7d21c02d9";
 const TARGET_FILENAME = "1795472442421-ec67bbc3_ICT_ARABIC_Prp1_TR1.pdf";
-const TARGET_GCS_URL = `https://storage.googleapis.com/ebookstoreg/uploads/${TARGET_FILENAME}`;
+const TARGET_GCS_URL = `https://storage.googleapis.com/ebookstoreg-osaera/uploads/${TARGET_FILENAME}`;
 
 let passedCount = 0;
 let totalCount = 0;

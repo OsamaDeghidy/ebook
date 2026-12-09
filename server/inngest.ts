@@ -27,7 +27,7 @@ export interface VideoRenderEventData {
  * Triggers Google Cloud Run Job 'ebook' or 'ebook-render' in europe-west1
  */
 export async function dispatchCloudRunJob(data: VideoRenderEventData): Promise<{ executionName?: string; triggered: boolean }> {
-  const projectId = process.env.GCP_PROJECT_ID || "gen-lang-client-0102784873";
+  const projectId = process.env.GCP_PROJECT_ID || "project-f379acb8-e3e9-4e24-859";
   const location = process.env.GCP_REGION || "europe-west1";
   const jobName = process.env.GCP_RENDER_JOB_NAME || "ebook";
 

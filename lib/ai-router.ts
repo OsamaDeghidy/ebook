@@ -201,7 +201,7 @@ async function generateWithVertex(options: {
   config?: any;
   taskType?: TaskType;
 }): Promise<RouterResponse> {
-  const project = process.env.VERTEXAI_PROJECT || "gen-lang-client-0102784873";
+  const project = process.env.VERTEXAI_PROJECT || "project-f379acb8-e3e9-4e24-859";
   const location = process.env.VERTEXAI_LOCATION || "us-central1";
   const token = await getVertexAccessToken();
 
