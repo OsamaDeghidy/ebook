@@ -8708,31 +8708,33 @@ app.post("/api/ebooks", async (req, res) => {
       userRole
     }
   }).then(() => {
-    console.log(`[Task Dispatcher] Job ${jobId} successfully offloaded to Inngest worker.`);
+    console.log(`[Task Dispatcher] Job ${jobId} registered with Inngest tracker.`);
   }).catch((inngestErr: any) => {
-    console.warn("[Inngest Ebook Send Failed, running in-process fallback]:", inngestErr?.message || inngestErr);
-    // In-process fallback execution ONLY if Inngest was unreachable
-    (async () => {
-      try {
-        const finalizedEbook = await runBackgroundEbookConversion(jobId, {
-          promptText,
-          fileUrl,
-          fileBase64,
-          fileName,
-          fileType,
-          category,
-          subcategory,
-          grade_level,
-          semester,
-          academic_year,
-          price,
-          preview_video_url,
-          language,
-          academic_system,
-          education_level,
-          is_language_learning,
-          target_learning_language
-        });
+    console.warn("[Inngest Ebook Send Notice]:", inngestErr?.message || inngestErr);
+  });
+
+  // 🚀 Native In-Process Background Worker (Direct, Resilient, Zero HTTP Timeouts!)
+  (async () => {
+    try {
+      const finalizedEbook = await runBackgroundEbookConversion(jobId, {
+        promptText,
+        fileUrl,
+        fileBase64,
+        fileName,
+        fileType,
+        category,
+        subcategory,
+        grade_level,
+        semester,
+        academic_year,
+        price,
+        preview_video_url,
+        language,
+        academic_system,
+        education_level,
+        is_language_learning,
+        target_learning_language
+      });
 
         if (!finalizedEbook) {
           conversionJobs[jobId] = {
@@ -8846,7 +8848,6 @@ app.post("/api/ebooks", async (req, res) => {
       };
     }
   })();
-  });
 });
 
 // 5b. Poll background ebook conversion tasks progress

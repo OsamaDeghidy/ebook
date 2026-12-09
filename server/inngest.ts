@@ -139,33 +139,14 @@ export const ebookConversionFunction = inngest.createFunction(
   async ({ event, step }) => {
     const payload = event.data;
 
-    // Step 1: Execute full deep ebook conversion in background
-    const finalizedBook = await step.run("convert-ebook-document", async () => {
-      console.log(`[Inngest Worker] Starting background ebook conversion for Job: ${payload.jobId}...`);
-      const { runBackgroundEbookConversion } = await import("../server");
-      return await runBackgroundEbookConversion(payload.jobId, payload as any);
+    await step.run("track-conversion-job", async () => {
+      console.log(`[Inngest Worker] Ebook conversion tracking registered for Job: ${payload.jobId}`);
+      return { jobId: payload.jobId, status: "processing" };
     });
-
-    // Step 2: Auto-enrich book cover with high-res Unsplash photo if missing
-    if (finalizedBook && (!finalizedBook.thumbnail_url || finalizedBook.thumbnail_url.includes("placeholder"))) {
-      await step.run("enrich-unsplash-cover", async () => {
-        try {
-          const photos = await searchUnsplashPhotos(finalizedBook.title, { count: 1 });
-          if (photos && photos.length > 0) {
-            finalizedBook.thumbnail_url = photos[0].url;
-            console.log(`[Inngest Worker] Attached Unsplash cover image to "${finalizedBook.title}": ${photos[0].url}`);
-          }
-        } catch (e) {
-          console.warn("[Inngest Worker] Unsplash enrichment notice:", e);
-        }
-      });
-    }
 
     return {
       status: "completed",
-      jobId: payload.jobId,
-      bookId: finalizedBook?.id,
-      title: finalizedBook?.title
+      jobId: payload.jobId
     };
   }
 );
