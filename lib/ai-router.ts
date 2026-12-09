@@ -29,18 +29,16 @@ export interface RouterResponse {
 export const TASK_MODEL_CHAINS: Record<TaskType, string[]> = {
   heavy: [
     "gemini-3.8-flash",
-    "gemini-2.5-flash",
     "gemini-3.5-flash",
     "gemini-3.1-pro-preview",
   ],
-  creative: ["gemini-3.8-flash", "gemini-2.5-flash", "gemini-3.5-flash"],
+  creative: ["gemini-3.8-flash", "gemini-3.5-flash"],
   fast: [
     "gemini-3.8-flash",
-    "gemini-2.5-flash",
     "gemini-3.1-flash-lite",
     "gemini-3.5-flash",
   ],
-  voice_video: ["gemini-3.8-flash", "gemini-2.5-flash", "gemini-3.5-flash"],
+  voice_video: ["gemini-3.8-flash", "gemini-3.5-flash"],
 };
 
 const DEFAULT_TIMEOUT_MS = 60000;
@@ -202,10 +200,13 @@ async function generateWithVertex(options: {
   taskType?: TaskType;
 }): Promise<RouterResponse> {
   const project = process.env.VERTEXAI_PROJECT || "project-f379acb8-e3e9-4e24-859";
-  const location = process.env.VERTEXAI_LOCATION || "us-central1";
+  const location = process.env.VERTEXAI_LOCATION || "global";
   const token = await getVertexAccessToken();
 
-  const url = `https://${location}-aiplatform.googleapis.com/v1/projects/${project}/locations/${location}/publishers/google/models/${options.model}:generateContent`;
+  // Vertex serves online publisher models from the `global` location via the
+  // bare host; only regional locations get a `${region}-` host prefix.
+  const host = location === "global" ? "aiplatform.googleapis.com" : `${location}-aiplatform.googleapis.com`;
+  const url = `https://${host}/v1/projects/${project}/locations/${location}/publishers/google/models/${options.model}:generateContent`;
 
   const generationConfig: any = {};
   if (options.temperature !== undefined) {
