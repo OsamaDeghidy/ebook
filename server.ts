@@ -47,7 +47,7 @@ import { buildCurriculumMindMapPrompt } from "./server/services/curriculumMindMa
 import { generateLessonActivity, detectActivityArchetype, GeneratedActivity } from "./server/services/activityEngine";
 import { transpileSTEMToSpokenArabic } from "./server/services/arabicSTEMLexicon";
 import { extractBookletCrops, CropMetadata, extractAndPersistChapterVisualCrops, ChapterVisualCrop } from "./server/services/visualAssetExtractor";
-import { inngest, videoRenderFunction, dispatchCloudRunJob } from "./server/inngest";
+import { inngest, allInngestFunctions, dispatchCloudRunJob } from "./server/inngest";
 import { serve } from "inngest/express";
 import { searchUnsplashPhotos } from "./server/services/unsplashService";
 
@@ -806,7 +806,7 @@ app.use(
   "/api/inngest",
   serve({
     client: inngest,
-    functions: [videoRenderFunction]
+    functions: allInngestFunctions
   })
 );
 
@@ -8646,6 +8646,35 @@ app.post("/api/ebooks", async (req, res) => {
     progressPercent: 15
   });
 
+  // 🚀 Dispatch Event to Inngest for Queue Orchestration
+  inngest.send({
+    name: "ebook/conversion.requested",
+    data: {
+      jobId,
+      promptText,
+      fileUrl,
+      fileBase64,
+      fileName,
+      fileType,
+      category,
+      subcategory,
+      grade_level,
+      semester,
+      academic_year,
+      price,
+      preview_video_url,
+      language,
+      academic_system,
+      education_level,
+      is_language_learning,
+      target_learning_language,
+      userId,
+      userRole
+    }
+  }).catch((inngestErr: any) => {
+    console.warn("[Inngest Ebook Send Notice]:", inngestErr?.message || inngestErr);
+  });
+
   // Asynchronous Execution in the background
   (async () => {
     try {
@@ -9455,6 +9484,17 @@ app.post("/api/ebooks/:id/podcast", async (req, res) => {
   // Mark as generating
   podcastCache.set(cacheKey, { status: "generating" });
 
+  // Dispatch Inngest event for background execution
+  inngest.send({
+    name: "podcast/generate.requested",
+    data: {
+      bookId: req.params.id,
+      chapterId,
+      chapterTitle,
+      chapterContent
+    }
+  }).catch((err: any) => console.warn("[Inngest Podcast Send Notice]:", err?.message || err));
+
   // Fire and forget background task
   (async () => {
     try {
@@ -9921,21 +9961,20 @@ Pedagogical Instructions:
 
 const expandingBooksInFlight = new Set<string>();
 
-// 9.5 Expand Book Chapters Feature (Incremental Grounded Chapter Generation)
-app.post("/api/ebooks/:id/expand-chapters", async (req, res) => {
-  const bookId = req.params.id;
+// 9.5 Expand Book Chapters Feature (Incremental Grounded Chapter Generation Core)
+export async function expandBookChaptersCore(bookId: string, additionalCount: number = 2): Promise<any> {
   if (expandingBooksInFlight.has(bookId)) {
-    return res.status(409).json({ error: "عملية استكمال الفصول قيد التنفيذ بالفعل لهذا المقرر، يرجى الانتظار." });
+    throw new Error("عملية استكمال الفصول قيد التنفيذ بالفعل لهذا المقرر، يرجى الانتظار.");
   }
   expandingBooksInFlight.add(bookId);
 
   // High-performance micro-batching: default 2 chapters (max 3) per click to guarantee 100% deep pedagogical quality under 512MB RAM
-  const batchSize = Math.min(3, Math.max(1, Number(req.body.additionalCount) || 2));
+  const batchSize = Math.min(3, Math.max(1, Number(additionalCount) || 2));
 
   const ebook = ebooks.find(e => e.id === bookId);
   if (!ebook) {
     expandingBooksInFlight.delete(bookId);
-    return res.status(404).json({ error: "Ebook not found" });
+    throw new Error("Ebook not found");
   }
 
   // 🛡️ REHYDRATE METADATA FROM SUPABASE ON STATELESS/COLD CLOUD RUN CONTAINER
@@ -9961,7 +10000,7 @@ app.post("/api/ebooks/:id/expand-chapters", async (req, res) => {
   const ai = getGenAIClient();
   if (!ai) {
     expandingBooksInFlight.delete(bookId);
-    return res.status(400).json({ error: "Gemini API key is required." });
+    throw new Error("Gemini API key is required.");
   }
 
   const currentChapters = ebook.chapters || [];
@@ -10164,7 +10203,7 @@ app.post("/api/ebooks/:id/expand-chapters", async (req, res) => {
     (ebook as any).is_fully_completed = true;
     saveEbooks(ebooks, ebook);
     await syncBookToSupabase(ebook);
-    return res.json({
+    return {
       success: true,
       newChapters: [],
       totalChapters: currentChapters.length,
@@ -10173,7 +10212,7 @@ app.post("/api/ebooks/:id/expand-chapters", async (req, res) => {
       isFullyCompleted: true,
       message: "تم اكتمال تغطية جميع صفحات المذكرة بالكامل.",
       book: ebook
-    });
+    };
   }
 
   // Check for pending lessons in syllabus blueprint
@@ -10381,13 +10420,13 @@ app.post("/api/ebooks/:id/expand-chapters", async (req, res) => {
 
       if (!remainingSlice) {
         if (!sourceFileUrl && (!fullText || fullText.length < 50)) {
-          return res.json({
+          return {
             success: false,
             newChapters: [],
             book: ebook,
             needsSourceFile: true,
             message: "هذا المقرر غير مرتبط بملف المذكرة الأصلية (PDF). يرجى الضغط على زر 'إرفاق المذكرة الأصلية' لربط ملف الـ PDF واستكمال بقية الفصول بدقة طبقاً للمنهج."
-          });
+          };
         }
         remainingSlice = `الدرس ${nextOrder} من مقرر ${ebook.title} المعتمد لمرحلة ${cleanGrade}. يركز المحتوى بدقة وأصالة على شرح النظريات والمفاهيم العلمية والتطبيقية المقررة لهذا الترتيب الدراسي وفق المنهج الوطني دون أي استطراد عام.`;
       }
@@ -10721,7 +10760,7 @@ app.post("/api/ebooks/:id/expand-chapters", async (req, res) => {
     // 🛡️ GUARANTEED SYNCHRONOUS PERSISTENCE TO SUPABASE
     await syncBookToSupabase(ebook);
 
-    res.json({
+    return {
       success: true,
       newChapters: nonDuplicateNewChapters,
       totalChapters: ebook.chapters.length,
@@ -10729,12 +10768,29 @@ app.post("/api/ebooks/:id/expand-chapters", async (req, res) => {
       lastProcessedPage: maxEndPage,
       isFullyCompleted: isBookFullyCompleted,
       book: ebook
-    });
+    };
+  } finally {
+    expandingBooksInFlight.delete(bookId);
+  }
+}
+
+// 9.5 Expand Book Chapters Feature Route
+app.post("/api/ebooks/:id/expand-chapters", async (req, res) => {
+  const bookId = req.params.id;
+  const count = Number(req.body.additionalCount) || 2;
+
+  // Dispatch Inngest event for queue tracking
+  inngest.send({
+    name: "ebook/chapters.expand.requested",
+    data: { bookId, additionalCount: count }
+  }).catch((inngestErr: any) => console.warn("[Inngest Expand Notice]:", inngestErr?.message || inngestErr));
+
+  try {
+    const result = await expandBookChaptersCore(bookId, count);
+    res.json(result);
   } catch (err: any) {
     console.error("Expand chapters error:", err);
     res.status(500).json({ error: "Failed to expand chapters: " + err.message });
-  } finally {
-    expandingBooksInFlight.delete(bookId);
   }
 });
 
@@ -11572,18 +11628,16 @@ app.post("/api/ebooks/:id/page-offset", async (req, res) => {
 
 // 1.1 POST /api/ebooks/:id/chapters/:chapterId/transcribe
 // Extracts verbatim, faithful text directly from the PDF booklet pages (High-Fidelity Document Twin)
-app.post("/api/ebooks/:id/chapters/:chapterId/transcribe", async (req, res) => {
-  try {
-    const { id, chapterId } = req.params;
-    const book = ebooks.find((b) => b.id === id);
-    if (!book) {
-      return res.status(404).json({ error: "الكتاب غير موجود." });
-    }
+export async function transcribeChapterCore(bookId: string, chapterId: string): Promise<any> {
+  const book = ebooks.find((b) => b.id === bookId);
+  if (!book) {
+    throw new Error("الكتاب غير موجود.");
+  }
 
-    const chapter = (book.chapters || []).find((c: any) => c.id === chapterId);
-    if (!chapter) {
-      return res.status(404).json({ error: "الفصل غير موجود." });
-    }
+  const chapter = (book.chapters || []).find((c: any) => c.id === chapterId);
+  if (!chapter) {
+    throw new Error("الفصل غير موجود.");
+  }
 
     // Determine logical start and end pages from chapter or blueprint
     let startPage = Number(chapter.start_page) || 0;
@@ -11657,12 +11711,12 @@ app.post("/api/ebooks/:id/chapters/:chapterId/transcribe", async (req, res) => {
     }
 
     if (!pdfBuffer) {
-      return res.status(404).json({ error: "ملف الـ PDF الأصلي غير متوفر لاستخراج النص." });
+      throw new Error("ملف الـ PDF الأصلي غير متوفر لاستخراج النص.");
     }
 
     const ai = getGenAIClient();
     if (!ai) {
-      return res.status(500).json({ error: "مفتاح الذكاء الاصطناعي غير متوفر." });
+      throw new Error("مفتاح الذكاء الاصطناعي غير متوفر.");
     }
 
     console.log(`[Authentic Transcriber] Extracting authentic physical pages ${physicalStart}..${physicalEnd} (Logical: ${startPage}..${endPage}, Offset: ${offset}) for chapter "${chapter.title}"...`);
@@ -11689,7 +11743,7 @@ app.post("/api/ebooks/:id/chapters/:chapterId/transcribe", async (req, res) => {
     );
 
     if (!extractedText || extractedText.trim().length === 0) {
-      return res.status(500).json({ error: "تعذر استخراج نص مقروء من هذه الصفحات." });
+      throw new Error("تعذر استخراج نص مقروء من هذه الصفحات.");
     }
 
     // 3. Extract authentic visual diagrams & illustrations from the notebook pages
@@ -11743,12 +11797,27 @@ app.post("/api/ebooks/:id/chapters/:chapterId/transcribe", async (req, res) => {
       }
     }
 
-    return res.json({
+    return {
       success: true,
       content: cleanLessonContent,
       visualCrops,
       chapter
-    });
+    };
+}
+
+// 1.1 POST /api/ebooks/:id/chapters/:chapterId/transcribe Route
+app.post("/api/ebooks/:id/chapters/:chapterId/transcribe", async (req, res) => {
+  const { id, chapterId } = req.params;
+
+  // Dispatch Inngest event
+  inngest.send({
+    name: "chapter/transcribe.requested",
+    data: { bookId: id, chapterId }
+  }).catch((inngestErr: any) => console.warn("[Inngest Transcribe Notice]:", inngestErr?.message || inngestErr));
+
+  try {
+    const result = await transcribeChapterCore(id, chapterId);
+    res.json(result);
   } catch (err: any) {
     console.error("[Transcribe Endpoint Error]:", err);
     res.status(500).json({ error: "فشل استخراج نص المذكرة: " + err.message });
