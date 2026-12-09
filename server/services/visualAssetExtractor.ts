@@ -565,6 +565,28 @@ export async function extractAndPersistChapterVisualCrops(opts: {
               filePath: localPath
             });
           }
+        } else if (pg.dataUrl.startsWith('http://') || pg.dataUrl.startsWith('https://')) {
+          try {
+            const urlBase = path.basename(pg.dataUrl.split('?')[0]);
+            const localCandidate = path.join(targetDir, urlBase);
+            if (fs.existsSync(localCandidate)) {
+              pageSources.push({
+                pageNumber: pg.pageNumber || (i + 1),
+                filePath: localCandidate
+              });
+            } else {
+              const fetchRes = await fetch(pg.dataUrl);
+              if (fetchRes.ok) {
+                const arrayBuf = await fetchRes.arrayBuffer();
+                pageSources.push({
+                  pageNumber: pg.pageNumber || (i + 1),
+                  buffer: Buffer.from(arrayBuf)
+                });
+              }
+            }
+          } catch (fetchErr) {
+            console.warn(`[Visual Assets] Cloud page fetch notice for p${pg.pageNumber}:`, fetchErr);
+          }
         }
       }
     }

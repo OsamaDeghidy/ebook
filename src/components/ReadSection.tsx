@@ -1658,6 +1658,45 @@ export function ReadSection({ chapter, bookId, isInstructorOrAdmin, isEditMode, 
             )}
           </div>
 
+          {/* 🖼️ Visual Diagrams & Concept Photos Showcase */}
+          {!/!\[.*?\]\(.*?\)/.test(normalizedContent) && chapter.visualCrops && chapter.visualCrops.length > 0 && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 my-2 not-prose" dir="rtl">
+              {chapter.visualCrops.map((crop: any, cIdx: number) => (
+                <div
+                  key={crop.id || cIdx}
+                  className="relative rounded-2xl overflow-hidden border-2 border-indigo-200/90 bg-white shadow-sm hover:shadow-md transition-all group"
+                >
+                  <div className="relative p-2.5 bg-gradient-to-b from-slate-50 to-indigo-50/30 flex items-center justify-center min-h-[160px]">
+                    <img
+                      src={crop.url}
+                      alt={crop.description || "رسم توضيحي"}
+                      className="max-h-60 w-auto object-contain rounded-xl transition-transform duration-300 group-hover:scale-102 cursor-pointer"
+                      loading="lazy"
+                      onClick={() => setSelectedZoomImage({ src: crop.url, alt: crop.description })}
+                      onError={(e) => {
+                        (e.target as HTMLElement).style.display = 'none';
+                      }}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setSelectedZoomImage({ src: crop.url, alt: crop.description })}
+                      className="absolute top-2.5 left-2.5 p-1.5 rounded-lg bg-slate-900/75 hover:bg-slate-900 text-white backdrop-blur-xs text-xs opacity-0 group-hover:opacity-100 transition-opacity flex items-center gap-1 cursor-pointer shadow-xs"
+                      title="تكبير الرسم التوضيحي"
+                    >
+                      <Maximize2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                  {crop.description && (
+                    <div className="px-3 py-2 bg-slate-100/95 border-t border-indigo-100 text-[11px] font-bold text-slate-700 flex items-center gap-1.5 leading-snug">
+                      <span className="w-2 h-2 rounded-full bg-indigo-600 shrink-0"></span>
+                      <span className="line-clamp-2">{crop.description}</span>
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+
           <div className={`prose prose-slate max-w-none text-gray-800 leading-relaxed ${getFontSizeClass()}`}>
             <ErrorBoundary 
               compact 

@@ -2199,7 +2199,7 @@ if (!fs.existsSync(PERSISTENT_UPLOADS_DIR)) {
   try { fs.mkdirSync(PERSISTENT_UPLOADS_DIR, { recursive: true }); } catch (e) { }
 }
 
-const PAGE_CACHE_DIR = (() => {
+export const PAGE_CACHE_DIR = (() => {
   const localDir = path.join(process.cwd(), "data", "page-cache");
   try {
     if (!fs.existsSync(localDir)) fs.mkdirSync(localDir, { recursive: true });
@@ -7274,7 +7274,40 @@ export async function generateFaithfulLessonContent(params: {
 }): Promise<string> {
   const { chapterTitle, startPage, endPage, extractedText, category, grade_level, coveredTopicsOutline, nextLessonTitle, visualCrops, ai } = params;
 
-  const prompt = buildFaithfulLessonPrompt({ chapterTitle, startPage, endPage, extractedText, category, grade_level, coveredTopicsOutline, nextLessonTitle });
+  // 🖼️ Dual-Channel Visual Enrichment:
+  // If no diagrams exist in the notebook, automatically fetch high-res educational photos from Unsplash (with English translation)!
+  let effectiveCrops: ChapterVisualCrop[] = visualCrops && visualCrops.length > 0 ? visualCrops : [];
+  if (effectiveCrops.length === 0) {
+    try {
+      const unsplashPhotos = await searchUnsplashPhotos(chapterTitle, { count: 2, aiClient: ai });
+      if (unsplashPhotos && unsplashPhotos.length > 0) {
+        effectiveCrops = unsplashPhotos.map((p, i) => ({
+          id: `unsplash_${i + 1}`,
+          url: p.url,
+          filename: `unsplash_${p.id}.jpg`,
+          description: `صورة توضيحية: ${chapterTitle}`,
+          pageNumber: 1,
+          box_2d: [0, 0, 1000, 1000] as [number, number, number, number],
+          type: "illustration"
+        }));
+        console.log(`[Faithful Lesson Generator] Enriched lesson "${chapterTitle}" with ${effectiveCrops.length} Unsplash educational photos.`);
+      }
+    } catch (uErr) {
+      console.warn("[Unsplash Auto-Enrichment Notice]:", uErr);
+    }
+  }
+
+  const prompt = buildFaithfulLessonPrompt({
+    chapterTitle,
+    startPage,
+    endPage,
+    extractedText,
+    category,
+    grade_level,
+    coveredTopicsOutline,
+    nextLessonTitle,
+    visualCrops: effectiveCrops
+  });
   try {
     const response = await generateContentWithRetry(ai, {
       contents: [{ parts: [{ text: prompt }] }],
@@ -7884,8 +7917,8 @@ export async function runBackgroundEbookConversion(
       }
     }
 
-    // 2. GENERATE INITIAL GROUNDED BATCH (FIRST 2 LESSONS WITH DEEP GROUNDING)
-    const initialBatch = syllabusBlueprint ? getPendingLessons(syllabusBlueprint, 2) : [];
+    // 2. GENERATE INITIAL GROUNDED BATCH (FIRST 4 LESSONS WITH DEEP GROUNDING)
+    const initialBatch = syllabusBlueprint ? getPendingLessons(syllabusBlueprint, 4) : [];
     let parsedEbook: any = null;
     const ebookId = crypto.randomUUID();
     const initialBatchChapterPages = new Map<number, any[]>();
@@ -8062,8 +8095,18 @@ export async function runBackgroundEbookConversion(
     job.progressPercent = 88;
     const lessonPhaseStartedAt = Date.now();
 
+    const targetChaptersCount = Math.max(deduplicatedChapters.length, initialBatch.length);
+    const targetBatchList = Array.from({ length: targetChaptersCount }).map((_, cIdx) => {
+      const ch = deduplicatedChapters[cIdx] || {};
+      const matchedLesson = initialBatch[cIdx] || syllabusBlueprint?.lessons?.[cIdx];
+      return {
+        ...ch,
+        title: ch.title || matchedLesson?.lesson_title || `الدرس ${cIdx + 1}`
+      };
+    });
+
     const detailedContents = await Promise.all(
-      deduplicatedChapters.map(async (ch: any, cIdx: number) => {
+      targetBatchList.map(async (ch: any, cIdx: number) => {
         const matchedLesson = initialBatch[cIdx] || syllabusBlueprint?.lessons?.[cIdx];
         const rawSlice = matchedLesson?.raw_text_snippet || "";
         const chTitle = ch.title || matchedLesson?.lesson_title || `الدرس ${cIdx + 1}`;
@@ -8104,7 +8147,7 @@ export async function runBackgroundEbookConversion(
       page_offset: detectedGlobalOffset,
       source_file_url: fileUrl || undefined,
       original_text: extractedText || promptText || "",
-      chapters: deduplicatedChapters.map((ch: any, cIdx: number) => {
+      chapters: targetBatchList.map((ch: any, cIdx: number) => {
         const chapterId = `ch-${ebookId}-${cIdx + 1}`;
         const matchedLesson = initialBatch[cIdx] || syllabusBlueprint?.lessons?.[cIdx];
         const rawSlice = matchedLesson?.raw_text_snippet || "";
