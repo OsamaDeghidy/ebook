@@ -189,7 +189,11 @@ export const expandChaptersFunction = inngest.createFunction(
 
     const result = await step.run("expand-chapters-core", async () => {
       console.log(`[Inngest Worker] Expanding chapters for Book: ${payload.bookId}...`);
-      const { expandBookChaptersCore } = await import("../server");
+      const { expandBookChaptersCore, expandingBooksInFlight } = await import("../server");
+      if (expandingBooksInFlight && expandingBooksInFlight.has(payload.bookId)) {
+        console.log(`[Inngest Worker] Book ${payload.bookId} is already expanding in flight. Skipping duplicate.`);
+        return { status: "already_in_flight", bookId: payload.bookId };
+      }
       return await expandBookChaptersCore(payload.bookId, payload.additionalCount || 2);
     });
 
@@ -221,7 +225,14 @@ export const transcribeChapterFunction = inngest.createFunction(
     const result = await step.run("transcribe-chapter-core", async () => {
       console.log(`[Inngest Worker] Transcribing Chapter: ${payload.chapterId} from PDF...`);
       const { transcribeChapterCore } = await import("../server");
-      return await transcribeChapterCore(payload.bookId, payload.chapterId);
+      try {
+        return await transcribeChapterCore(payload.bookId, payload.chapterId);
+      } catch (err: any) {
+        if (err?.message && err.message.includes("بالفعل")) {
+          return { status: "already_in_flight" };
+        }
+        throw err;
+      }
     });
 
     return {

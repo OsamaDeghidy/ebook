@@ -6030,19 +6030,6 @@ app.post("/api/explainroo/generate-lesson-video", async (req, res) => {
 
   console.log(`[Video Task Dispatcher] Initiating lesson video job: ${jobId} (chapter ${cleanChapterId}, run ${runId}).`);
 
-  // 🚀 Dispatch Event to Inngest for Queue Orchestration
-  inngest.send({
-    name: "video/render.requested",
-    data: {
-      bookId: body.bookId,
-      chapterId: cleanChapterId,
-      runId,
-      ...body
-    }
-  }).catch((inngestErr: any) => {
-    console.warn("[Inngest Send Notice]:", inngestErr?.message || inngestErr);
-  });
-
   const now = Date.now();
   videoJobs.set(jobId, {
     id: jobId,
@@ -6066,45 +6053,51 @@ app.post("/api/explainroo/generate-lesson-video", async (req, res) => {
     message: "Video generation dispatched to background worker"
   });
 
-  // Asynchronous execution in the background (fire-and-forget)
-  (async () => {
-    const job = videoJobs.get(jobId);
-    if (job) {
-      job.status = "running";
-      job.progress = 10;
-      job.step = "جاري تحليل الدرس وتأليف الشرح البصري والسبورة...";
-      job.updatedAt = Date.now();
+  // 🚀 Dispatch Event to Inngest for Queue Orchestration
+  inngest.send({
+    name: "video/render.requested",
+    data: {
+      jobId,
+      bookId: body.bookId,
+      chapterId: cleanChapterId,
+      runId,
+      ...body
     }
-
-    // Always guarantee video generation via reliable queue runner
-    await acquireInteractiveRenderSlot();
-    try {
-      const result = await generateLessonVideoCore({ ...body, chapterId: body.chapterId || body.chapter_id, runId });
-      const done = videoJobs.get(jobId);
-      if (done) {
-        done.status = "completed";
-        done.progress = 100;
-        done.step = "اكتمل توليد الفيديو وحفظه في مكتبة وسائط الدرس بنجاح! 🎉";
-        done.videoUrl = result?.videoUrl;
-        done.sizeMb = result?.video?.sizeMb || 0;
-        done.result = result;
-        done.updatedAt = Date.now();
+  }).then(() => {
+    console.log(`[Video Task Dispatcher] Job ${jobId} successfully offloaded to Inngest worker.`);
+  }).catch((inngestErr: any) => {
+    console.warn("[Inngest Send Failed, executing in-process fallback]:", inngestErr?.message || inngestErr);
+    // In-process fallback execution ONLY if Inngest is unreachable
+    (async () => {
+      await acquireInteractiveRenderSlot();
+      try {
+        const result = await generateLessonVideoCore({ ...body, chapterId: body.chapterId || body.chapter_id, runId });
+        const done = videoJobs.get(jobId);
+        if (done) {
+          done.status = "completed";
+          done.progress = 100;
+          done.step = "اكتمل توليد الفيديو وحفظه في مكتبة وسائط الدرس بنجاح! 🎉";
+          done.videoUrl = result?.videoUrl;
+          done.sizeMb = result?.video?.sizeMb || 0;
+          done.result = result;
+          done.updatedAt = Date.now();
+        }
+        console.log(`[Video Task Dispatcher] Local fallback job ${jobId} finished: ${result?.videoUrl}`);
+      } catch (err: any) {
+        console.error(`[Video Task Dispatcher] Local fallback job ${jobId} failed:`, err);
+        const failed = videoJobs.get(jobId);
+        if (failed) {
+          failed.status = "failed";
+          failed.progress = 0;
+          failed.step = "فشل توليد الفيديو: " + (err?.message || "خطأ غير متوقع");
+          failed.error = err?.message || "حدث خطأ أثناء توليد فيديو الشرح.";
+          failed.updatedAt = Date.now();
+        }
+      } finally {
+        releaseInteractiveRenderSlot();
       }
-      console.log(`[Video Task Dispatcher] Job ${jobId} finished successfully: ${result?.videoUrl}`);
-    } catch (err: any) {
-      console.error(`[Video Task Dispatcher] Job ${jobId} failed:`, err);
-      const failed = videoJobs.get(jobId);
-      if (failed) {
-        failed.status = "failed";
-        failed.progress = 0;
-        failed.step = "فشل توليد الفيديو: " + (err?.message || "خطأ غير متوقع");
-        failed.error = err?.message || "حدث خطأ أثناء توليد فيديو الشرح.";
-        failed.updatedAt = Date.now();
-      }
-    } finally {
-      releaseInteractiveRenderSlot();
-    }
-  })();
+    })().catch(console.error);
+  });
 });
 
 // 🔔 Webhook endpoint for Cloud Run Job or external workers to signal video completion
@@ -8671,52 +8664,51 @@ app.post("/api/ebooks", async (req, res) => {
       userId,
       userRole
     }
+  }).then(() => {
+    console.log(`[Task Dispatcher] Job ${jobId} successfully offloaded to Inngest worker.`);
   }).catch((inngestErr: any) => {
-    console.warn("[Inngest Ebook Send Notice]:", inngestErr?.message || inngestErr);
-  });
+    console.warn("[Inngest Ebook Send Failed, running in-process fallback]:", inngestErr?.message || inngestErr);
+    // In-process fallback execution ONLY if Inngest was unreachable
+    (async () => {
+      try {
+        const finalizedEbook = await runBackgroundEbookConversion(jobId, {
+          promptText,
+          fileUrl,
+          fileBase64,
+          fileName,
+          fileType,
+          category,
+          subcategory,
+          grade_level,
+          semester,
+          academic_year,
+          price,
+          preview_video_url,
+          language,
+          academic_system,
+          education_level,
+          is_language_learning,
+          target_learning_language
+        });
 
-  // Asynchronous Execution in the background
-  (async () => {
-    try {
-      const finalizedEbook = await runBackgroundEbookConversion(jobId, {
-        promptText,
-        fileUrl,
-        fileBase64,
-        fileName,
-        fileType,
-        category,
-        subcategory,
-        grade_level,
-        semester,
-        academic_year,
-        price,
-        preview_video_url,
-        language,
-        academic_system,
-        education_level,
-        is_language_learning,
-        target_learning_language
-      });
+        if (!finalizedEbook) {
+          conversionJobs[jobId] = {
+            id: jobId,
+            status: "failed",
+            progressPercent: 0,
+            progressStep: "Generation failed",
+            error: "فشل توليد الكتاب بالذكاء الاصطناعي"
+          };
+          return;
+        }
 
-      if (!finalizedEbook) {
-        conversionJobs[jobId] = {
-          id: jobId,
-          status: "failed",
-          progressPercent: 0,
-          progressStep: "Generation failed",
-          error: "فشل توليد الكتاب بالذكاء الاصطناعي"
-        };
-        return;
-      }
+        if (userId && !isCallerAdmin) {
+          try {
+            const quota = await getUserAiQuotaInfo(userId, userRole);
+            const usageDb = loadTeacherAiUsageFile();
+            const currentUsage = usageDb[userId] || { usedCount: 0, history: [] };
 
-      // Upon successful generation: Record usage and deduct fee if paid
-      if (userId && !isCallerAdmin) {
-        try {
-          const quota = await getUserAiQuotaInfo(userId, userRole);
-          const usageDb = loadTeacherAiUsageFile();
-          const currentUsage = usageDb[userId] || { usedCount: 0, history: [] };
-
-          if (!quota.isFree && quota.costPerBook > 0 && isUuid(userId)) {
+            if (!quota.isFree && quota.costPerBook > 0 && isUuid(userId)) {
             // Deduct from wallet
             const newBal = Math.max(0, quota.walletBalance - quota.costPerBook);
             const { error: profUpdErr } = await supabase.from("profiles").update({ wallet_balance: newBal }).eq("id", userId);
@@ -8811,6 +8803,7 @@ app.post("/api/ebooks", async (req, res) => {
       };
     }
   })();
+  });
 });
 
 // 5b. Poll background ebook conversion tasks progress
@@ -9959,7 +9952,7 @@ Pedagogical Instructions:
   }
 });
 
-const expandingBooksInFlight = new Set<string>();
+export const expandingBooksInFlight = new Set<string>();
 
 // 9.5 Expand Book Chapters Feature (Incremental Grounded Chapter Generation Core)
 export async function expandBookChaptersCore(bookId: string, additionalCount: number = 2): Promise<any> {
