@@ -411,23 +411,23 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
     <div className="w-full text-right font-sans selection:bg-teal-500 selection:text-white overflow-x-hidden bg-slate-50/50" dir={dir}>
       <SeoStructuredData type="landing" platformName={platformConfig.brandName || 'Ebook Osera AI'} />
 
-      {/* 1. AI-NATIVE INTERACTIVE LIVE HERO SECTION */}
-      <section className="relative overflow-hidden pt-10 pb-16 lg:pt-16 lg:pb-24 bg-[#0B0F19] text-white border-b border-violet-500/20">
-        <div className="absolute -top-24 right-1/4 w-[28rem] h-[28rem] bg-violet-600/20 rounded-full blur-3xl pointer-events-none" />
-        <div className="absolute -bottom-24 left-10 w-[26rem] h-[26rem] bg-cyan-500/15 rounded-full blur-3xl pointer-events-none" />
+      {/* 1. AI-NATIVE INTERACTIVE LIVE HERO SECTION (ui-ux-pro-max Light Canvas + Floating AI Studio) */}
+      <section className="relative overflow-hidden pt-10 pb-16 lg:pt-16 lg:pb-24 bg-[#FAF5FF] text-[#1E1B4B] border-b border-[#DDD6FE]">
+        <div className="absolute -top-24 right-1/4 w-[28rem] h-[28rem] bg-[#7C3AED]/10 rounded-full blur-3xl pointer-events-none" />
+        <div className="absolute -bottom-24 left-10 w-[26rem] h-[26rem] bg-[#0891B2]/10 rounded-full blur-3xl pointer-events-none" />
 
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 relative z-10">
 
           {/* AUDIENCE SWITCHER */}
           <div className="flex items-center justify-center mb-10">
-            <div className="inline-flex p-1.5 bg-slate-900/90 border border-violet-500/30 rounded-2xl shadow-xl backdrop-blur-md">
+            <div className="inline-flex p-1.5 bg-white border border-[#DDD6FE] rounded-2xl shadow-sm">
               <button
                 type="button"
                 onClick={() => setHeroAudience('student')}
-                className={`px-5 py-2.5 rounded-xl font-bold text-xs sm:text-sm flex items-center gap-2 transition-all duration-200 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-400 ${
+                className={`px-5 py-2.5 rounded-xl font-bold text-xs sm:text-sm flex items-center gap-2 transition-all duration-200 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED] ${
                   heroAudience === 'student'
-                    ? 'bg-gradient-to-r from-violet-600 to-cyan-600 text-white shadow-lg shadow-violet-600/25'
-                    : 'text-slate-400 hover:text-white'
+                    ? 'bg-gradient-to-r from-[#7C3AED] to-[#0891B2] text-white shadow-md shadow-violet-600/20'
+                    : 'text-[#475569] hover:text-[#1E1B4B]'
                 }`}
               >
                 <GraduationCap className="w-4 h-4" />
@@ -437,10 +437,10 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
               <button
                 type="button"
                 onClick={() => setHeroAudience('teacher')}
-                className={`px-5 py-2.5 rounded-xl font-bold text-xs sm:text-sm flex items-center gap-2 transition-all duration-200 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400 ${
+                className={`px-5 py-2.5 rounded-xl font-bold text-xs sm:text-sm flex items-center gap-2 transition-all duration-200 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED] ${
                   heroAudience === 'teacher'
-                    ? 'bg-gradient-to-r from-amber-500 to-rose-600 text-white shadow-lg shadow-rose-600/25'
-                    : 'text-slate-400 hover:text-white'
+                    ? 'bg-gradient-to-r from-amber-500 to-rose-600 text-white shadow-md shadow-rose-600/20'
+                    : 'text-[#475569] hover:text-[#1E1B4B]'
                 }`}
               >
                 <Briefcase className="w-4 h-4" />
@@ -455,20 +455,20 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
             <div className="lg:col-span-6 space-y-6 text-center lg:text-right">
               {heroAudience === 'student' ? (
                 <>
-                  <div className="inline-flex items-center gap-2.5 px-4 py-1.5 rounded-full bg-violet-950/90 border border-violet-400/30 text-cyan-300 text-xs font-bold shadow-lg shadow-violet-950/50">
-                    <span className="w-2 h-2 rounded-full bg-cyan-400 motion-safe:animate-ping" />
-                    <Sparkles className="w-3.5 h-3.5 text-violet-300" />
+                  <div className="inline-flex items-center gap-2.5 px-4 py-1.5 rounded-full bg-white border border-[#DDD6FE] text-[#7C3AED] text-xs font-bold shadow-xs">
+                    <span className="w-2 h-2 rounded-full bg-[#0891B2] motion-safe:animate-ping" />
+                    <Sparkles className="w-3.5 h-3.5 text-[#7C3AED]" />
                     <span>مساعدك الدراسي الذكي الشامل بالذكاء الاصطناعي</span>
                   </div>
 
-                  <h1 className="text-3xl sm:text-5xl lg:text-[3.25rem] font-black text-white leading-[1.25] tracking-tight">
+                  <h1 className="text-3xl sm:text-5xl lg:text-[3.25rem] font-black text-[#1E1B4B] leading-[1.22] tracking-tight">
                     حوّل أي مذكرة أو كتاب إلى{' '}
-                    <span className="text-transparent bg-clip-text bg-gradient-to-r from-cyan-400 via-violet-300 to-violet-400">
+                    <span className="text-transparent bg-clip-text bg-gradient-to-r from-[#7C3AED] via-indigo-600 to-[#0891B2]">
                       تجربة تعليمية حيّة في ثوانٍ
                     </span>
                   </h1>
 
-                  <p className="text-sm sm:text-base text-slate-300 font-medium leading-relaxed max-w-xl mx-auto lg:mx-0">
+                  <p className="text-sm sm:text-base text-[#475569] font-medium leading-relaxed max-w-xl mx-auto lg:mx-0">
                     منصة متكاملة لإنجاز المذاكرة: شرح فيديو بالسبورة البيضاء، بودكاست صوتي مسموع بين كريم وفرح، معامل تفاعلية، خرائط ذهنية لكل درس، وامتحانات موقوتة بنماذج إجابة معتمدة.
                   </p>
 
@@ -477,9 +477,9 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
                     <button
                       type="button"
                       onClick={onOpenAuth}
-                      className="px-7 py-3.5 bg-gradient-to-r from-violet-600 via-indigo-600 to-cyan-600 hover:from-violet-500 hover:to-cyan-500 text-white font-black text-sm sm:text-base rounded-2xl shadow-xl shadow-violet-600/30 hover:shadow-cyan-500/30 transition-all duration-200 transform hover:-translate-y-0.5 active:translate-y-0 flex items-center gap-2.5 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400"
+                      className="px-7 py-3.5 bg-gradient-to-r from-[#7C3AED] to-[#0891B2] hover:opacity-95 text-white font-black text-sm sm:text-base rounded-2xl shadow-lg shadow-violet-600/25 hover:shadow-violet-600/35 transition-all duration-200 transform hover:-translate-y-0.5 active:translate-y-0 flex items-center gap-2.5 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED]"
                     >
-                      <Sparkles className="w-5 h-5 text-cyan-200" />
+                      <Sparkles className="w-5 h-5 text-white" />
                       <span>جرّب مجاناً الآن</span>
                       <ArrowLeft className="w-4 h-4 text-white" />
                     </button>
@@ -487,38 +487,38 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
                     <button
                       type="button"
                       onClick={() => navigate('/marketplace')}
-                      className="px-6 py-3.5 bg-white/10 hover:bg-white/15 text-white font-bold text-sm sm:text-base rounded-2xl border border-white/20 backdrop-blur-md transition-all duration-200 flex items-center gap-2 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-400"
+                      className="px-6 py-3.5 bg-white hover:bg-[#ECEEF9] text-[#1E1B4B] font-bold text-sm sm:text-base rounded-2xl border border-[#DDD6FE] shadow-xs transition-all duration-200 flex items-center gap-2 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED]"
                     >
-                      <BookOpen className="w-4 h-4 text-cyan-300" />
+                      <BookOpen className="w-4 h-4 text-[#7C3AED]" />
                       <span>تصفح المكتبة</span>
                     </button>
 
                     <button
                       type="button"
                       onClick={() => setIsVideoModalOpen(true)}
-                      className="px-5 py-3.5 bg-slate-900/80 hover:bg-slate-800 text-slate-200 font-bold text-sm rounded-2xl border border-slate-700/80 transition-all duration-200 flex items-center gap-2 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400"
+                      className="px-5 py-3.5 bg-white/80 hover:bg-white text-[#475569] hover:text-[#1E1B4B] font-bold text-sm rounded-2xl border border-[#DDD6FE] transition-all duration-200 flex items-center gap-2 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0891B2]"
                     >
-                      <Play className="w-4 h-4 text-cyan-400 fill-cyan-400" />
+                      <Play className="w-4 h-4 text-[#0891B2] fill-[#0891B2]" />
                       <span>شاهد كيف يعمل</span>
                     </button>
                   </div>
                 </>
               ) : (
                 <>
-                  <div className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-amber-950/80 border border-amber-500/40 text-amber-300 text-xs font-bold shadow-lg">
-                    <span className="w-2 h-2 rounded-full bg-amber-400 motion-safe:animate-ping" />
-                    <ShieldCheck className="w-3.5 h-3.5 text-amber-300" />
+                  <div className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-amber-50 border border-amber-200 text-amber-800 text-xs font-bold shadow-xs">
+                    <span className="w-2 h-2 rounded-full bg-amber-500 motion-safe:animate-ping" />
+                    <ShieldCheck className="w-3.5 h-3.5 text-amber-600" />
                     <span>منصة المعلم الرقمي المتكاملة لحماية ونشر المذكرات</span>
                   </div>
 
-                  <h1 className="text-3xl sm:text-5xl lg:text-[3.25rem] font-black text-white leading-[1.25] tracking-tight">
+                  <h1 className="text-3xl sm:text-5xl lg:text-[3.25rem] font-black text-[#1E1B4B] leading-[1.22] tracking-tight">
                     حوّل مذكراتك إلى{' '}
-                    <span className="text-transparent bg-clip-text bg-gradient-to-r from-amber-300 via-rose-300 to-violet-300">
+                    <span className="text-transparent bg-clip-text bg-gradient-to-r from-amber-600 via-rose-600 to-[#7C3AED]">
                       أكاديمية تفاعلية واحمِ ملكيتك الفكرية
                     </span>
                   </h1>
 
-                  <p className="text-sm sm:text-base text-slate-300 font-medium leading-relaxed max-w-xl mx-auto lg:mx-0">
+                  <p className="text-sm sm:text-base text-[#475569] font-medium leading-relaxed max-w-xl mx-auto lg:mx-0">
                     حماية تامة من التسريب، توليد فيديوهات شرح وبنوك أسئلة وامتحانات مطبوعة آلياً، رادار لحظي لكشف تعثر الطلاب، وسحب فوري لصافي أرباحك بنسبة 85% عبر فودافون كاش وإنستاباي.
                   </p>
 
@@ -527,7 +527,7 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
                     <button
                       type="button"
                       onClick={onOpenAuth}
-                      className="px-7 py-3.5 bg-gradient-to-r from-amber-500 via-rose-500 to-violet-600 hover:from-amber-400 hover:to-violet-500 text-white font-black text-sm sm:text-base rounded-2xl shadow-xl shadow-rose-500/25 transition-all duration-200 transform hover:-translate-y-0.5 active:translate-y-0 flex items-center gap-2.5 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
+                      className="px-7 py-3.5 bg-gradient-to-r from-amber-500 via-rose-500 to-[#7C3AED] hover:opacity-95 text-white font-black text-sm sm:text-base rounded-2xl shadow-lg shadow-rose-500/25 transition-all duration-200 transform hover:-translate-y-0.5 active:translate-y-0 flex items-center gap-2.5 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500"
                     >
                       <Briefcase className="w-5 h-5 text-white" />
                       <span>انضم كمعلم معتمد</span>
@@ -537,9 +537,9 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
                     <button
                       type="button"
                       onClick={() => navigate('/admin')}
-                      className="px-6 py-3.5 bg-white/10 hover:bg-white/15 text-white font-bold text-sm sm:text-base rounded-2xl border border-white/20 backdrop-blur-md transition-all duration-200 flex items-center gap-2 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
+                      className="px-6 py-3.5 bg-white hover:bg-[#ECEEF9] text-[#1E1B4B] font-bold text-sm sm:text-base rounded-2xl border border-[#DDD6FE] shadow-xs transition-all duration-200 flex items-center gap-2 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED]"
                     >
-                      <BarChart3 className="w-4 h-4 text-amber-300" />
+                      <BarChart3 className="w-4 h-4 text-[#7C3AED]" />
                       <span>استكشف رادار كشف التعثر</span>
                     </button>
                   </div>
@@ -547,17 +547,17 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
               )}
 
               {/* Trust Indicators */}
-              <div className="pt-4 flex flex-wrap items-center justify-center lg:justify-start gap-5 text-xs font-bold text-slate-300 border-t border-slate-800/80">
+              <div className="pt-4 flex flex-wrap items-center justify-center lg:justify-start gap-5 text-xs font-bold text-[#475569] border-t border-[#DDD6FE]">
                 <div className="flex items-center gap-1.5">
-                  <CheckCircle2 className="w-4 h-4 text-cyan-400" />
+                  <CheckCircle2 className="w-4 h-4 text-[#0891B2]" />
                   <span>{books.length > 0 ? `${books.length}+` : '50+'} مقرر تفاعلي معتمد</span>
                 </div>
                 <div className="flex items-center gap-1.5">
-                  <Star className="w-4 h-4 text-amber-400 fill-amber-400" />
+                  <Star className="w-4 h-4 text-amber-500 fill-amber-500" />
                   <span>+15,000 طالب نشط</span>
                 </div>
                 <div className="flex items-center gap-1.5">
-                  <ShieldCheck className="w-4 h-4 text-violet-400" />
+                  <ShieldCheck className="w-4 h-4 text-[#7C3AED]" />
                   <span>100% حماية ملكية فكرية وعائد 85%</span>
                 </div>
               </div>
@@ -707,60 +707,63 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
         </div>
       </section>
 
-      {/* ⚡ EL MAESTRO AXIS 4: 45-SECOND INTERACTIVE PRODUCT DEMO PREVIEW (ZERO LOGIN REQUIRED) */}
-      <section className="py-12 sm:py-16 bg-slate-900 text-white border-b border-indigo-950 relative overflow-hidden">
-        <div className="absolute top-1/2 left-0 w-80 h-80 bg-teal-500/10 rounded-full blur-3xl pointer-events-none" />
-        <div className="absolute top-1/4 right-0 w-80 h-80 bg-indigo-500/10 rounded-full blur-3xl pointer-events-none" />
+      {/* 45-SECOND INTERACTIVE PRODUCT DEMO PREVIEW */}
+      <section className="py-14 sm:py-20 bg-white text-[#1E1B4B] border-b border-[#DDD6FE] relative overflow-hidden">
+        <div className="absolute top-1/2 left-0 w-80 h-80 bg-[#0891B2]/5 rounded-full blur-3xl pointer-events-none" />
+        <div className="absolute top-1/4 right-0 w-80 h-80 bg-[#7C3AED]/5 rounded-full blur-3xl pointer-events-none" />
 
         <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 space-y-8 relative z-10">
           <div className="text-center space-y-3">
-            <span className="inline-flex items-center gap-1.5 px-3.5 py-1 rounded-full bg-teal-500/20 text-teal-300 text-xs font-black border border-teal-500/30">
-              <Zap className="w-3.5 h-3.5 text-teal-400" />
+            <span className="inline-flex items-center gap-1.5 px-3.5 py-1 rounded-full bg-[#FAF5FF] text-[#7C3AED] text-xs font-black border border-[#DDD6FE]">
+              <Zap className="w-3.5 h-3.5 text-[#0891B2]" />
               <span>معاينة حية بدون تسجيل دخول أو دفع مسبق</span>
             </span>
-            <h2 className="text-2xl sm:text-4xl font-black text-white tracking-tight">
-              جرّب التقنيات الثلاث السيادية في 45 ثانية!
+            <h2 className="text-2xl sm:text-4xl font-black text-[#1E1B4B] tracking-tight">
+              جرّب التقنيات الثلاث في 45 ثانية
             </h2>
-            <p className="text-xs sm:text-sm text-slate-300 max-w-xl mx-auto">
+            <p className="text-xs sm:text-sm text-[#475569] max-w-xl mx-auto font-medium">
               تنقل بين الشرح الصوتي البشري، المعمل الرياضي الحي، والكويز التفاعلي لتختبر الفارق الجوهري بنفسك.
             </p>
 
             {/* Step Selector Pills */}
             <div className="flex items-center justify-center gap-2 pt-2 flex-wrap">
               <button
+                type="button"
                 onClick={() => setDemoStep(1)}
-                className={`px-4 py-2 rounded-xl text-xs font-black transition flex items-center gap-2 cursor-pointer ${
+                className={`px-4 py-2 rounded-xl text-xs font-black transition-all duration-200 flex items-center gap-2 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED] ${
                   demoStep === 1
-                    ? 'bg-teal-500 text-slate-950 shadow-md ring-2 ring-teal-400'
-                    : 'bg-white/10 text-white hover:bg-white/15'
+                    ? 'bg-[#7C3AED] text-white shadow-md shadow-violet-600/20'
+                    : 'bg-[#ECEEF9] text-[#1E1B4B] hover:bg-[#DDD6FE]/60'
                 }`}
               >
                 <Radio className="w-3.5 h-3.5" />
-                <span>1. الراوي الصوتي البشري 🎙️</span>
+                <span>1. الراوي الصوتي البشري</span>
               </button>
 
               <button
+                type="button"
                 onClick={() => setDemoStep(2)}
-                className={`px-4 py-2 rounded-xl text-xs font-black transition flex items-center gap-2 cursor-pointer ${
+                className={`px-4 py-2 rounded-xl text-xs font-black transition-all duration-200 flex items-center gap-2 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0891B2] ${
                   demoStep === 2
-                    ? 'bg-indigo-500 text-white shadow-md ring-2 ring-indigo-400'
-                    : 'bg-white/10 text-white hover:bg-white/15'
+                    ? 'bg-[#0891B2] text-white shadow-md shadow-cyan-600/20'
+                    : 'bg-[#ECEEF9] text-[#1E1B4B] hover:bg-[#DDD6FE]/60'
                 }`}
               >
                 <Layers className="w-3.5 h-3.5" />
-                <span>2. المعمل الرياضي التفاعلي 🧪</span>
+                <span>2. المعمل الرياضي التفاعلي</span>
               </button>
 
               <button
+                type="button"
                 onClick={() => setDemoStep(3)}
-                className={`px-4 py-2 rounded-xl text-xs font-black transition flex items-center gap-2 cursor-pointer ${
+                className={`px-4 py-2 rounded-xl text-xs font-black transition-all duration-200 flex items-center gap-2 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED] ${
                   demoStep === 3
-                    ? 'bg-amber-500 text-slate-950 shadow-md ring-2 ring-amber-400'
-                    : 'bg-white/10 text-white hover:bg-white/15'
+                    ? 'bg-amber-500 text-slate-950 shadow-md'
+                    : 'bg-[#ECEEF9] text-[#1E1B4B] hover:bg-[#DDD6FE]/60'
                 }`}
               >
                 <CheckCircle2 className="w-3.5 h-3.5" />
-                <span>3. التقييم الذاتي والتصحيح ⚡</span>
+                <span>3. التقييم الذاتي والتصحيح</span>
               </button>
             </div>
           </div>
@@ -952,25 +955,25 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
         </div>
       </section>
 
-      {/* 🚀 2. THE 3-STEP VISUAL JOURNEY */}
-      <section id="how-it-works" className="py-16 sm:py-20 bg-white border-b border-slate-200">
+      {/* 2. THE 3-STEP VISUAL JOURNEY */}
+      <section id="how-it-works" className="py-16 sm:py-20 bg-[#FAF5FF] border-b border-[#DDD6FE]">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-12">
           
           <div className="text-center space-y-3 max-w-2xl mx-auto">
-            <span className="text-xs font-black text-indigo-700 bg-indigo-50 border border-indigo-200 px-3.5 py-1 rounded-full">
+            <span className="text-xs font-black text-[#7C3AED] bg-white border border-[#DDD6FE] px-3.5 py-1 rounded-full">
               بساطة الاستخدام
             </span>
-            <h2 className="text-2xl sm:text-4xl font-black text-slate-900 tracking-tight">
-              رحلة المذاكرة السحرية في 3 خطوات بسيطة
+            <h2 className="text-2xl sm:text-4xl font-black text-[#1E1B4B] tracking-tight">
+              رحلة المذاكرة الذكية في 3 خطوات بسيطة
             </h2>
-            <p className="text-xs sm:text-sm text-slate-600 font-medium">
+            <p className="text-xs sm:text-sm text-[#475569] font-medium">
               لا داعي لتضييع الساعات في التلخيص وكتابة المذكرات؛ دع الذكاء الاصطناعي يبني لك مسار الفهم الفوري.
             </p>
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-3 gap-6 relative">
-            <div className="p-6 bg-slate-50 hover:bg-slate-50/80 border-2 border-slate-200 hover:border-teal-500 rounded-3xl space-y-4 transition-all duration-300 group shadow-xs hover:shadow-md relative">
-              <div className="w-12 h-12 rounded-2xl bg-teal-100 text-teal-700 flex items-center justify-center font-black text-lg group-hover:scale-110 transition shadow-xs">
+            <div className="p-6 bg-white hover:bg-white border border-[#DDD6FE] hover:border-[#7C3AED] rounded-3xl space-y-4 transition-all duration-200 group shadow-sm hover:shadow-lg relative">
+              <div className="w-12 h-12 rounded-2xl bg-[#FAF5FF] border border-[#DDD6FE] text-[#7C3AED] flex items-center justify-center font-black text-lg group-hover:scale-105 transition">
                 1
               </div>
               <div className="space-y-2">
