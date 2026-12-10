@@ -3933,7 +3933,9 @@ export async function generateLessonVideoCore(params: {
         scenes: customScriptData.scenes.map((sc: any, idx: number) => {
           const cloned = { ...sc, id: sc.id || `scene${idx + 1}` };
           if (typeof cloned.figureIndex === "number" && stagedFigures[cloned.figureIndex]?.assetPath) {
-            cloned.figurePath = stagedFigures[cloned.figureIndex].assetPath;
+            const figAsset = stagedFigures[cloned.figureIndex].assetPath;
+            cloned.image = figAsset;
+            cloned.hybridImageAsset = figAsset;
             cloned.layoutType = cloned.layoutType || "booklet_crop_focus";
           }
           return cloned;

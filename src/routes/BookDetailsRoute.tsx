@@ -425,8 +425,8 @@ export default function BookDetailsRoute({
   }, [id, passedBook]);
 
   const [activeChapterId, setActiveChapterId] = useState<string | null>(null);
-  const [activeTab, setActiveTab] = useState<'read' | 'labs' | 'mindmap' | 'practice' | 'videos' | 'teacher_sos' | 'editor' | 'explainroo'>(() => {
-    if (initialTab === 'explainroo') return 'explainroo';
+  const [activeTab, setActiveTab] = useState<'read' | 'labs' | 'mindmap' | 'practice' | 'videos' | 'teacher_sos' | 'editor' | 'osera-ai'>(() => {
+    if (initialTab === 'osera-ai' || initialTab === 'explainroo') return 'osera-ai';
     if (initialTab === 'labs') return 'labs';
     if (initialTab === 'quiz' || initialTab === 'flashcards' || initialTab === 'sandbox' || initialTab === 'practice') return 'practice';
     if (initialTab === 'reels' || initialTab === 'videos') return 'videos';
@@ -1265,11 +1265,16 @@ export default function BookDetailsRoute({
             <span>{t('book.sandbox', 'النشاط والمعمل التفاعلي 🧪')}</span>
           </button>
 
-          {/* TAB 3: EXPLAINROO STUDIO LAB / شرح الدرس */}
+          {/* TAB 3: OSERA AI STUDIO LAB / شرح الدرس */}
           <button
-            onClick={() => setActiveTab('explainroo')}
+            onClick={() => {
+              setActiveTab('osera-ai');
+              const nextParams = new URLSearchParams(window.location.search);
+              nextParams.set('tab', 'osera-ai');
+              window.history.replaceState(null, '', `${window.location.pathname}?${nextParams.toString()}`);
+            }}
             className={`px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 transition shrink-0 cursor-pointer ${
-              activeTab === 'explainroo' ? 'bg-amber-600 text-white font-black shadow-xs' : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
+              activeTab === 'osera-ai' ? 'bg-amber-600 text-white font-black shadow-xs' : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
             }`}
           >
             <Sparkles className="w-3.5 h-3.5" />
@@ -2101,8 +2106,8 @@ export default function BookDetailsRoute({
           </div>
         )}
 
-        {/* 🎬 EXPLAINROO STUDIO LAB TAB */}
-        {activeTab === 'explainroo' && (
+        {/* 🎬 OSERA AI STUDIO LAB TAB */}
+        {activeTab === 'osera-ai' && (
           <ExplainrooStudioView 
             book={book} 
             chapter={activeChapter || (book.chapters && book.chapters[0]) || { id: 'default', title: 'الفصل الأول', content: '', summary: '' }} 

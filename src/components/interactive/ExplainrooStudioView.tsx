@@ -60,15 +60,37 @@ function generateVideoPosterSvg(title: string, bookTitle: string, theme: string,
   return `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
 }
 
-// Helper to extract key takeaways from chapter content / summary
+// Helper to extract clean key takeaways from chapter content / summary (strips markdown & image URLs)
+function cleanTakeawayText(raw: string): string {
+  return raw
+    .replace(/!\[[^\]]*\]\([^)]*\)/g, '')
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+    .replace(/https?:\/\/\S+/g, '')
+    .replace(/^[-*•]+\s*/, '')
+    .replace(/^\d+\.\s*/, '')
+    .replace(/^#{1,6}\s+/, '')
+    .replace(/\*\*|__|`/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function isTakeawayLineValid(raw: string): boolean {
+  if (!raw) return false;
+  if (/!\[/.test(raw) || /https?:\/\//i.test(raw) || /storage\/v1\/object/i.test(raw)) return false;
+  const cleaned = cleanTakeawayText(raw);
+  return cleaned.length > 8 && !/^[*_\-=:]+$/.test(cleaned);
+}
+
 function extractKeyTakeaways(content?: string, summary?: string): string[] {
   const points: string[] = [];
-  
+
   if (summary) {
     const lines = summary.split('\n').map(l => l.trim()).filter(l => l.length > 5);
     for (const line of lines) {
-      if (/^[-*•]|\d+\./.test(line)) {
-        points.push(line.replace(/^[-*•]|\d+\.\s*/, '').trim());
+      if (!isTakeawayLineValid(line)) continue;
+      if (/^[-*•]\s+|\d+\.\s+/.test(line)) {
+        const cleaned = cleanTakeawayText(line);
+        if (cleaned && !points.includes(cleaned)) points.push(cleaned);
       }
     }
   }
@@ -76,11 +98,15 @@ function extractKeyTakeaways(content?: string, summary?: string): string[] {
   if (content && points.length < 4) {
     const lines = content.split('\n').map(l => l.trim()).filter(l => l.length > 10);
     for (const line of lines) {
-      if (/^[-*•]|\d+\./.test(line) && !points.includes(line)) {
-        points.push(line.replace(/^[-*•]|\d+\.\s*/, '').trim());
-        if (points.length >= 5) break;
+      if (!isTakeawayLineValid(line)) continue;
+      if (/^[-*•]\s+|\d+\.\s+/.test(line)) {
+        const cleaned = cleanTakeawayText(line);
+        if (cleaned && !points.includes(cleaned)) {
+          points.push(cleaned);
+          if (points.length >= 5) break;
+        }
       } else if (/^#{2,4}\s+/.test(line)) {
-        const heading = line.replace(/^#{2,4}\s+/, '').trim();
+        const heading = cleanTakeawayText(line);
         if (heading.length > 5 && !points.includes(heading)) {
           points.push(heading);
           if (points.length >= 5) break;
@@ -91,7 +117,7 @@ function extractKeyTakeaways(content?: string, summary?: string): string[] {
 
   if (points.length === 0) {
     if (summary && summary.length > 20) {
-      const sentences = summary.split(/[.،!؟]\s+/).map(s => s.trim()).filter(s => s.length > 15);
+      const sentences = cleanTakeawayText(summary).split(/[.،!؟]\s+/).map(s => s.trim()).filter(s => s.length > 15);
       if (sentences.length > 0) return sentences.slice(0, 4);
     }
     return [
@@ -966,7 +992,7 @@ export const ExplainrooStudioView: React.FC<ExplainrooStudioViewProps> = ({
                         <span className="w-5 h-5 rounded-lg bg-indigo-50 text-indigo-700 text-[10px] font-black flex items-center justify-center shrink-0 mt-0.5">
                           {idx + 1}
                         </span>
-                        <p className="text-xs font-bold text-slate-800 leading-snug">
+                        <p className="text-xs font-bold text-slate-800 leading-snug break-words min-w-0">
                           {point}
                         </p>
                       </div>

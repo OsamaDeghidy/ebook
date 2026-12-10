@@ -363,24 +363,53 @@ export const EshrahlyStudioPage: React.FC<EshrahlyStudioPageProps> = ({
 
   const handleUploadImageFile = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file) return;
     const reader = new FileReader();
     reader.onload = () => {
-      const dataUrl = String(reader.result || '');
-      if (dataUrl) {
-        const nextIdx = figures.length;
-        setFigures((prev) => [...prev, { dataUrl, caption: file.name.replace(/\.[^/.]+$/, '') }]);
-        updateActiveScene({ figureIndex: nextIdx, layoutType: 'booklet_crop_focus' });
-      }
+      const rawDataUrl = String(reader.result || '');
+      if (!rawDataUrl) return;
+      const img = new Image();
+      img.onload = () => {
+        const maxDim = 1280;
+        let w = img.width;
+        let h = img.height;
+        if (w > maxDim || h > maxDim) {
+          const scale = maxDim / Math.max(w, h);
+          w = Math.round(w * scale);
+          h = Math.round(h * scale);
+        }
+        const canvas = document.createElement('canvas');
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext('2d');
+        const finalUrl = ctx ? (ctx.drawImage(img, 0, 0, w, h), canvas.toDataURL('image/jpeg', 0.88)) : rawDataUrl;
+        setFigures((prev) => {
+          const nextIdx = prev.length;
+          updateActiveScene({ figureIndex: nextIdx, layoutType: 'booklet_crop_focus' });
+          return [...prev, { dataUrl: finalUrl, caption: file.name.replace(/\.[^/.]+$/, '') }];
+        });
+      };
+      img.onerror = () => {
+        setFigures((prev) => {
+          const nextIdx = prev.length;
+          updateActiveScene({ figureIndex: nextIdx, layoutType: 'booklet_crop_focus' });
+          return [...prev, { dataUrl: rawDataUrl, caption: file.name.replace(/\.[^/.]+$/, '') }];
+        });
+      };
+      img.src = rawDataUrl;
     };
     reader.readAsDataURL(file);
   };
 
   const handleAddImageUrl = () => {
     if (!imageUrlInput.trim()) return;
-    const nextIdx = figures.length;
-    setFigures((prev) => [...prev, { url: imageUrlInput.trim(), caption: 'صورة توضيحية' }]);
-    updateActiveScene({ figureIndex: nextIdx, layoutType: 'booklet_crop_focus' });
+    const cleanUrl = imageUrlInput.trim();
+    setFigures((prev) => {
+      const nextIdx = prev.length;
+      updateActiveScene({ figureIndex: nextIdx, layoutType: 'booklet_crop_focus' });
+      return [...prev, { url: cleanUrl, caption: `صورة توضيحية ${nextIdx + 1}` }];
+    });
     setImageUrlInput('');
   };
 
@@ -1034,22 +1063,33 @@ export const EshrahlyStudioPage: React.FC<EshrahlyStudioPageProps> = ({
                       </button>
                     </div>
                     {figures.length > 0 && (
-                      <div className="flex flex-wrap gap-2 pt-1">
-                        {figures.map((fig, fIdx) => (
-                          <button
-                            key={fIdx}
-                            type="button"
-                            onClick={() => updateActiveScene({ figureIndex: activeScene.figureIndex === fIdx ? undefined : fIdx })}
-                            className={`px-3 py-1.5 rounded-xl text-[11px] font-bold border cursor-pointer flex items-center gap-1.5 ${
-                              activeScene.figureIndex === fIdx
-                                ? 'bg-[#7C3AED] text-white border-[#7C3AED]'
-                                : 'bg-white text-[#1E1B4B] border-[#DDD6FE]'
-                            }`}
-                          >
-                            <ImageIcon className="w-3.5 h-3.5" />
-                            <span>{fig.caption || `صورة ${fIdx + 1}`}</span>
-                          </button>
-                        ))}
+                      <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 pt-2">
+                        {figures.map((fig, fIdx) => {
+                          const isLinked = activeScene.figureIndex === fIdx;
+                          return (
+                            <div
+                              key={fIdx}
+                              onClick={() => updateActiveScene({ figureIndex: isLinked ? undefined : fIdx })}
+                              className={`p-2 rounded-2xl border cursor-pointer transition flex items-center gap-2 ${
+                                isLinked
+                                  ? 'bg-[#7C3AED] text-white border-[#7C3AED] shadow-sm'
+                                  : 'bg-white text-[#1E1B4B] border-[#DDD6FE] hover:border-[#7C3AED]'
+                              }`}
+                            >
+                              <img
+                                src={fig.dataUrl || fig.url}
+                                alt={fig.caption}
+                                className="w-11 h-11 rounded-xl object-cover shrink-0 bg-slate-100 border border-black/10"
+                              />
+                              <div className="min-w-0 flex-1">
+                                <div className="text-[11px] font-black truncate">{fig.caption || `صورة ${fIdx + 1}`}</div>
+                                <div className={`text-[10px] font-bold ${isLinked ? 'text-cyan-200' : 'text-[#0891B2]'}`}>
+                                  {isLinked ? 'مربوطة بهذا المشهد ✓' : 'اضغط للربط بالمشهد'}
+                                </div>
+                              </div>
+                            </div>
+                          );
+                        })}
                       </div>
                     )}
                   </div>
