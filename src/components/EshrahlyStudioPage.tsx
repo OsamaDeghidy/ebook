@@ -86,9 +86,9 @@ const BOX_COLORS = [
   { id: 'purple', label: 'بنفسجي', cls: 'bg-violet-600' },
   { id: 'blue', label: 'أزرق', cls: 'bg-sky-600' },
   { id: 'orange', label: 'برتقالي', cls: 'bg-orange-500' },
-  { id: 'emerald', label: 'أخضر', cls: 'bg-emerald-600' },
-  { id: 'rose', label: 'أحمر وردي', cls: 'bg-rose-600' },
-  { id: 'amber', label: 'ذهبي', cls: 'bg-amber-500' }
+  { id: 'green', label: 'أخضر', cls: 'bg-emerald-600' },
+  { id: 'red', label: 'أحمر', cls: 'bg-rose-600' },
+  { id: 'yellow', label: 'ذهبي', cls: 'bg-amber-500' }
 ];
 
 const BOX_ICONS = [
@@ -108,10 +108,10 @@ const THEME_OPTIONS = [
 ];
 
 const VOICE_OPTIONS = [
-  { id: 'ar-XA-Chirp3-HD-Fenrir', label: 'صوت معلم (عميق وواضح)' },
-  { id: 'ar-XA-Chirp3-HD-Aoede', label: 'صوت معلمة (دافئ وواضح)' },
-  { id: 'ar-XA-Chirp3-HD-Puck', label: 'صوت معلم (شبابي وحماسي)' },
-  { id: 'ar-XA-Chirp3-HD-Kore', label: 'صوت معلمة (هادئ ومتزن)' }
+  { id: 'ar-XA-Wavenet-B', label: 'صوت معلم (واضح ونقي - موصى به)' },
+  { id: 'ar-XA-Wavenet-A', label: 'صوت معلمة (واضح ونقي - موصى به)' },
+  { id: 'ar-XA-Chirp3-HD-Fenrir', label: 'صوت معلم (عميق)' },
+  { id: 'ar-XA-Chirp3-HD-Aoede', label: 'صوت معلمة (دافئ)' }
 ];
 
 const MUSIC_OPTIONS = [

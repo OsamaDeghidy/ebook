@@ -4781,6 +4781,22 @@ function compileExplainrooScenesJs(opts: any): string {
     const _usedFigureAssets = new Set<string>();
     let _cropCycleIdx = 0;
     const _bottomClamp = isVertical ? (height - 420) : (height - 210);
+    const normalizeExplainrooColor = (rawColor?: string, fallback = "teal"): string => {
+      const c = String(rawColor || "").trim().toLowerCase();
+      const map: Record<string, string> = {
+        red: "red", rose: "red", crimson: "red",
+        orange: "orange", amber: "orange",
+        yellow: "yellow", gold: "yellow",
+        green: "green", emerald: "green", lime: "green",
+        teal: "teal", cyan: "teal", sky: "teal",
+        blue: "blue", indigo: "blue",
+        purple: "purple", violet: "purple",
+        pink: "pink", magenta: "pink",
+        gray: "gray", slate: "gray",
+        ink: "ink"
+      };
+      return map[c] || fallback;
+    };
     for (const sc of scriptData.scenes) {
       scenesJs += `  ${sc.id}(s) {\n`;
 
@@ -5556,15 +5572,15 @@ function compileExplainrooScenesJs(opts: any): string {
           spokes.forEach((sp: any, idx: number) => {
             const spokeId = `spoke_${sc.id}_${idx}`;
             const isLeft = idx % 2 === 0;
-            const posX = isVertical ? (isLeft ? (centerX - 240) : (centerX + 240)) : (isLeft ? (centerX - 540) : (centerX + 540));
-            const posY = isVertical ? (idx === 2 ? 1120 : 920) : (idx === 2 ? 680 : 470);
-            const spColor = esc(sp.color || (idx === 0 ? "teal" : (idx === 1 ? "orange" : "purple")));
+            const posX = isVertical ? (isLeft ? (centerX - 240) : (centerX + 240)) : (isLeft ? (centerX - 580) : (centerX + 580));
+            const posY = isVertical ? (idx === 2 ? 1120 : 920) : (idx === 2 ? 700 : 470);
+            const spColor = esc(normalizeExplainrooColor(sp.color, idx === 0 ? "teal" : (idx === 1 ? "orange" : "purple")));
             const spokeW = isVertical ? 420 : 340;
             const spIcon = resolveContextualIcon(sp.icon, `${sp.label} ${scText}`);
             scenesJs += `    s.box('${bidiEsc(sp.label)}', { id: '${spokeId}', x: ${posX}, y: ${posY}, w: ${spokeW}, size: 30, iconSize: 51, icon: '${spIcon}', color: '${spColor}', at: '#m2' });\n`;
             scenesJs += `    s.arrow('${centerId}', '${spokeId}', { color: 'orange', label: '${arrowText}', labelSize: 26, labelOffset: 38, at: '#m3' });\n`;
           });
-          scenesJs += `    s.annotate('${centerId}', { type: 'circle', color: 'orange', padding: 22, at: '#m4' });\n`;
+          scenesJs += `    s.annotate('${centerId}', { type: 'underline', color: 'orange', padding: 10, at: '#m4' });\n`;
 
           break;
         }
@@ -5578,7 +5594,7 @@ function compileExplainrooScenesJs(opts: any): string {
               const boxId = `flow_${sc.id}_${bIdx}`;
               const boxY = (hasValidMath ? 540 : 480) + bIdx * (hasValidMath ? 320 : 350);
               const bIcon = resolveContextualIcon(b.icon, `${b.label} ${scText}`);
-              scenesJs += emitIconLabelBox(`${bidiEsc(b.label)}`, { id: boxId, x: centerX, y: boxY, w: 900, icon: bIcon, color: esc(b.color || (bIdx === 0 ? "teal" : "orange")), base: 30, at: `'#m${bIdx + 1}'` });
+              scenesJs += emitIconLabelBox(`${bidiEsc(b.label)}`, { id: boxId, x: centerX, y: boxY, w: 900, icon: bIcon, color: esc(normalizeExplainrooColor(b.color, bIdx === 0 ? "teal" : "orange")), base: 30, at: `'#m${bIdx + 1}'` });
               scenesJs += `    s.focus('${boxId}', { at: '#m${bIdx + 1}' });\n`;
               if (bIdx > 0) {
                 const prevId = `flow_${sc.id}_${bIdx - 1}`;
@@ -5596,7 +5612,7 @@ function compileExplainrooScenesJs(opts: any): string {
               const boxId = `flow_${sc.id}_${bIdx}`;
               const curX = isArabic ? Math.round(endX - bIdx * stepX) : Math.round(startX + bIdx * stepX);
               const bIcon = resolveContextualIcon(b.icon, `${b.label} ${scText}`);
-              scenesJs += emitIconLabelBox(`${bidiEsc(b.label)}`, { id: boxId, x: curX, y: hasValidMath ? 550 : 530, w: colW, icon: bIcon, color: esc(b.color || (bIdx === 0 ? "teal" : "orange")), at: `'#m${bIdx + 1}'` });
+              scenesJs += emitIconLabelBox(`${bidiEsc(b.label)}`, { id: boxId, x: curX, y: hasValidMath ? 550 : 530, w: colW, icon: bIcon, color: esc(normalizeExplainrooColor(b.color, bIdx === 0 ? "teal" : "orange")), at: `'#m${bIdx + 1}'` });
               scenesJs += `    s.focus('${boxId}', { at: '#m${bIdx + 1}' });\n`;
               if (bIdx > 0) {
                 const prevId = `flow_${sc.id}_${bIdx - 1}`;
