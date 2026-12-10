@@ -1,17 +1,17 @@
-# Graph Report - ebook  (2026-12-05)
+# Graph Report - ebook  (2026-12-10)
 
 ## Corpus Check
-- 572 files · ~1,834,476 words
+- 719 files · ~2,755,929 words
 - Verdict: corpus is large enough that graph structure adds value.
-- Unclassified: 50 file(s) not represented in the graph (top: .woff2 26, (none) 16, .ttf 4)
+- Unclassified: 104 file(s) not represented in the graph (top: .csv 53, .woff2 26, (none) 17)
 
 ## Summary
-- 6994 nodes · 11300 edges · 438 communities (394 shown, 44 thin omitted)
-- Extraction: 99% EXTRACTED · 1% INFERRED · 0% AMBIGUOUS · INFERRED: 121 edges (avg confidence: 0.89)
+- 9574 nodes · 15118 edges · 562 communities (493 shown, 69 thin omitted)
+- Extraction: 98% EXTRACTED · 2% INFERRED · 0% AMBIGUOUS · INFERRED: 247 edges (avg confidence: 0.87)
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `3fa273e5`
+- Built from commit: `f6d8bebc`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
@@ -25,9 +25,9 @@
 - src/types.ts
 - src/components/ContentUploader.tsx
 - UI
-- ref_react
+- src/types.ts
 - ref_fs
-- json
+- pathlib
 - voice.js
 - .agents/package.json
 - cli.js
@@ -51,8 +51,8 @@
 - explainroo/package.json
 - Node.js Best Practices
 - stage.js
-- QuizSection
-- antigravity-doctor.mjs
+- supabase.ts
+- antigravity.test.mjs
 - music.js
 - BookDetailsRoute
 - Mobile Navigation Reference
@@ -70,7 +70,7 @@
 - validation_runner.py
 - Mobile Color System Reference
 - Engine
-- LandingPageView.tsx
+- LandingPageView
 - Backend Development Architect
 - Mobile Decision Trees
 - Mobile Design System
@@ -81,7 +81,7 @@
 - soundtrack.js
 - qa.js
 - skills
-- argparse
+- json
 - Deployment Procedures
 - Red Team Tactics
 - Database Architect
@@ -96,15 +96,15 @@
 - Web App Testing
 - synth.js
 - player.js
-- validate_kit.py
+- design_system.py
 - Game Audio Principles
 - PerformanceChecker
-- languages.test.js
+- validate_data.py
 - dependencies
 - Performance Optimizer
 - Collection
 - Mobile Design Thinking
-- bundle_analyzer.py
+- csv
 - Testing Patterns
 - App
 - phonemes.js
@@ -129,7 +129,7 @@
 - Capabilities
 - .agents/src/App.tsx
 - cjk.test.js
-- explainrooHarness.ts
+- ShadcnInstaller
 - PC/Console Game Development
 - Core Principles (All Platforms)
 - Performance Profiling
@@ -171,7 +171,7 @@
 - Mobile Game Development
 - type_coverage.py
 - Memory System — Persistent Cross-Session Memory
-- Next.js & React Performance Expert
+- scripts/core.py
 - SEO Fundamentals
 - Simplification Checklist
 - 📘 التقرير الشامل لجميع التعديلات والتحسينات المنجزة
@@ -184,13 +184,13 @@
 - Mobile Debugging Guide
 - Verify Changes — Prove Code Works
 - Scene API
-- hashStr
-- leap-years-ja/scenes.js
+- DesignSystemGenerator
+- gray
 - documentBlueprint.ts
 - Orchestrator — Antigravity-First Multi-Agent Coordination
 - AG Kit Architecture
 - Context Compression — Long Session Management
-- geo_checker.py
+- re
 - i18n_checker.py
 - 2. Bundle Size Optimization
 - Cache Components: `use cache` & `cacheLife`
@@ -199,7 +199,7 @@
 - /test - Test Generation and Execution
 - وثيقة التصميم المعماري وخطة العمل البرمجية لمحاكاة أسلوب "شخبطة" في محرك Explainroo (Architectural Blueprint & Implementation Plan)
 - explainroo/README.md
-- leap-years/scenes.js
+- Tailwind CSS Utility Reference
 - وثيقة التصميم المعماري وخطة العمل البرمجية لمحاكاة أسلوب "شخبطة" في محرك Explainroo (Architectural Blueprint & Implementation Plan)
 - capture.js
 - activityEngine.ts
@@ -217,13 +217,13 @@
 - 4. Client-Side Data Fetching
 - Systematic Debugging
 - OWASP Top 10 Audit Checklist
-- dependency_analyzer.py
+- visualAssetExtractor.ts
 - /deploy - Production Deployment
 - Why a circle has area pi r squared
 - 1. Strict Token Optimization & Quota Saving
 - .agents/README.md
 - AG Kit — Antigravity Native Integration
-- session_manager.py
+- Brand Guidelines v1.0
 - Next.js Static Site Template (Modern Edition)
 - Batch Operation Protocol
 - Design Audit
@@ -248,19 +248,19 @@
 - CLI Tool Template
 - Electron Desktop App Template
 - Turborepo Monorepo Template
-- lint_runner.py
+- Design
 - 8. Advanced Patterns
-- 📖 Section Details
+- Canvas Design System
 - Vulnerability Scanner
 - /preview - Preview Management
 - JavaScript: callbacks to async/await
 - ¿Por qué el cielo es azul?
 - MindMap
 - ⚙️ القطاع السادس عشر: محركات السيرفر والذكاء الاصطناعي لمدارس اللغات (Language Schools)
-- sync-mcp.mjs
+- Prerequisites
 - 🤖 INTELLIGENT AGENT ROUTING (STEP 2 - AUTO)
 - API Patterns
-- Project Scaffolding
+- project.js
 - Astro Static Site Template
 - Chrome Extension Template
 - Express.js API Template
@@ -280,9 +280,9 @@
 - g2p.py
 - git merge vs rebase
 - scripts
-- pedagogicalMemory.ts
+- Form & Input Components
 - causal_flow_visual.test.ts
-- 🔴 BUILD VERIFICATION (MANDATORY Before "Done")
+- Tailwind CSS Responsive Design
 - app-builder/SKILL.md
 - Architecture Patterns Reference
 - Migration Principles
@@ -295,7 +295,7 @@
 - whiteboard_layout.test.ts
 - 🤖 القطاع الثالث عشر: المساعد الذكي والتحفيز والأدوات المساعدة
 - .ag-kit/manifest.json
-- backend-specialist
+- ambient.js
 - code-archaeologist
 - debugger
 - devops-engineer
@@ -305,20 +305,20 @@
 - mobile-developer
 - orchestrator
 - penetration-tester
-- performance-optimizer
+- Typography Specifications
 - product-manager
 - project-planner
-- qa-automation-engineer
+- slide_search_core.py
 - security-auditor
 - seo-specialist
-- test-engineer
+- Logo Usage Rules
 - Code Rules (TIER 1) - AG Kit
 - Response Format Principles
 - Feature Building
 - Architecture Decision Framework
 - Database Design
-- APPENDICES - Real Source-Backed Reference Material
-- 📝 MOBILE BACKEND CHECKLIST
+- Component Specifications
+- html-token-validator.py
 - VideoSection
 - /coordinate — Advanced Multi-Agent Coordination
 - /create - Create Application
@@ -330,7 +330,7 @@
 - @aws-sdk/client-s3
 - 💳 القطاع العاشر: بوابات الدفع، الأمان، وإدارة الحسابات
 - 🛠️ Runtime Scripts
-- app-builder
+- shadcn/ui Accessibility Patterns
 - architecture
 - behavioral-modes
 - brainstorming
@@ -343,9 +343,9 @@
 - documentation-templates
 - frontend-architecture
 - frontend-design
-- game-development
+- align.js
 - geo-fundamentals
-- i18n-localization
+- Asset Approval Checklist
 - intelligent-routing
 - lint-and-validate
 - manifest.lock.json
@@ -353,14 +353,14 @@
 - mobile-design
 - nextjs-react-expert
 - parallel-agents
-- performance-profiling
+- Logo AI Prompt Engineering
 - plan-writing
 - powershell-windows
-- python-patterns
-- red-team-tactics
+- Color Palette Management
+- CIP Deliverable Guide
 - rust-pro
 - seo-fundamentals
-- server-management
+- States and Variants
 - simplify-code
 - skillify
 - systematic-debugging
@@ -379,13 +379,13 @@
 - Query Optimization
 - 0. BRIEF INFERENCE (Read the Room Before Anything Else)
 - 12. THE BLOCK LIBRARY (Contract - Implementations Land Here Iteratively)
-- 5. CONTEXT-AWARE PROACTIVITY
+- UI Styling Skill
 - 8. DARK MODE PROTOCOL
 - Make an explainer video with explainroo
 - {{title}}
 - ui-kit.test.js
-- pdf-parse
-- InstructorDashboard
+- Workflow
+- Design System
 - 📱 القطاع الثالث: الهيكل العام وشريط التنقل والتنبيهات
 - 📖 القطاع الرابع: مسار تفاصيل الكتاب وتجربة المذاكرة المزدوجة
 - 🎬 القطاع الخامس: استوديو الفيديو التفاعلي والشرح البيداغوجي
@@ -401,10 +401,10 @@
 - Tech Stack Selection (2026)
 - Context Discovery
 - ORM Selection
-- 7. DIAL DEFINITIONS (Technical Reference)
-- 7. Media & Binary Handling
-- 10. Quick Reference
-- 2. OLED Considerations
+- Tailwind CSS Customization
+- ExplainrooStudioView
+- generate-slide.py
+- spacing
 - avatarPresets.ts
 - 🏗️ القطاع الأول: المدخل العام والبنية التحتية الأساسية
 - 🧪 القطاع السادس: بنك التمارين والامتحانات والأنشطة التفاعلية
@@ -433,34 +433,152 @@
 - Videos in other languages
 - sqlite-demo/README.md
 - @elevenlabs/elevenlabs-js@^2.60.0
-- @google/genai@^2.4.0
+- dotenv@^17.2.3
 - lucide-react@^0.546.0
 - mammoth
-- motion@^12.23.24
+- Routing by Task Type
 - playwright-core@^1.65.0
 - qrcode
 - react-markdown@^10.1.0
 - rehype-katex
 - remark-math
-- roughjs@^4.6.6
+- shadcn/ui Theming & Customization
 - @tailwindcss/vite@^4.1.14
-- @types/multer@^2.3.0
+- TestTailwindConfigGenerator
 - @types/pdf-parse@^1.1.5
 - @types/qrcode@^1.5.6
-- vite@^6.2.3
+- Asset Organization Guide
 - @vitejs/plugin-react@^5.0.4
+- Primary Color Meanings
+- Core Logo Types
+- color
+- createMarkdownComponents
+- antigravity-doctor.mjs
+- 3. Logo Usage
+- Brand Consistency Checklist
+- CIP Mockup Prompt Engineering
+- Color Semantics
+- Design System Master File
+- Design Principles
+- Design Principles
+- cip/generate.py
+- fontSize
+- inngest.ts
+- CIP Design Reference
+- Icon Design Reference
+- Copywriting Formulas
+- Copywriting Formulas
+- CatalogRefreshTest
+- Banner Design - Multi-Format Creative Banner System
+- Messaging Framework
+- Brand Voice Framework
+- extract-colors.cjs
+- validate-asset.cjs
+- Layout Patterns
+- cip/core.py
+- Tailwind Integration
+- radius
+- Layout Patterns
+- TailwindConfigGenerator
+- TestWebStackFreshness
+- EshrahlyStudioPage
+- update.md
+- Logo Design Reference
+- logo/core.py
+- Token Architecture
+- BM25
+- design-tokens-starter.json
+- .test_node_check_parses_generated_config
+- TestDomainDetection
+- TestSearchDomains
+- الجزء الثاني — (R3): تحليل وحلول مشاهد فيديو `explainroo/` والنص السفلي المتزامن
+- aiRouter.ts
+- Primitive Tokens
+- validate-tokens.cjs
+- card
+- Core Visual Elements
+- inject-brand-context.cjs
+- CIP Design Style Guide
+- render-html.py
+- embed-tokens.cjs
+- main
+- TestNativeDesktopStackFreshness
+- api_validator.py
+- sync-brand-to-tokens.cjs
+- Brand
+- Slide Strategies
+- Component Tokens
+- generate-tokens.cjs
+- button
+- duration
+- Slide Strategies
+- BM25
+- BM25
+- input
+- probe-mindmap/scenes.js
+- Slides Reference
+- HTML Slide Template
+- ⛔ AI MOBILE ANTI-PATTERNS (BANNED LIST)
+- HTML Slide Template
+- TestThresholdGate
+- PurchaseModal.tsx
+- database-architect
+- explorer-agent
+- product-owner
+- 5. Android Navigation Patterns
+- 6. Material Components
+- Slides
+- TestTokenizer
+- probe-noimage-old/scenes.js
+- probe-noimage/scenes.js
+- api-patterns
+- bash-linux
+- code-review-checklist
+- database-design
+- mcp-builder
+- $type
+- radius
+- lg
+- sm
+- 1. Push Notifications
+- 3. Material Color System
+- TestBm25CoreBehavior
+- Mind-map probe
+- padding-y
+- xl
+- none
+- 16
+- 1
+- 3
+- 8
+- destructive
+- destructive-foreground
+- muted
+- primary-foreground
+- ring
+- secondary-foreground
+- No-image probe
+- No-image probe
+- slides-create.md
+- references/create.md
+- canvas-confetti@^1.9.4
+- @google-cloud/run
+- multer
+- react-dom@^19.0.1
+- @supabase/supabase-js
+- @types/react-router-dom@^5.3.3
 
 ## God Nodes (most connected - your core abstractions)
 1. `files` - 222 edges
 2. `components` - 219 edges
-3. `Stage` - 91 edges
+3. `Stage` - 106 edges
 4. `useLanguage()` - 87 edges
 5. `skills` - 62 edges
-6. `UI` - 53 edges
-7. `skills` - 42 edges
-8. `MarketplaceBook` - 41 edges
-9. `BookDetailsRoute()` - 38 edges
-10. `loadProject()` - 35 edges
+6. `TailwindConfigGenerator` - 58 edges
+7. `UI` - 53 edges
+8. `MarketplaceBook` - 43 edges
+9. `skills` - 42 edges
+10. `clamp()` - 40 edges
 
 ## Surprising Connections (you probably didn't know these)
 - `5. خطة العمل المرحلية ومصفوفة الملفات الواجب تعديلها (Implementation Roadmap)` --references--> `Stage`  [INFERRED]
@@ -471,13 +589,13 @@
   docs/audit-reports/02_books_lessons_exercises_solutions.md → server.ts
 - `2.2 السبب الجذري لغياب الصور والرسومات التوضيحية (`file:line`)` --references--> `generateLessonVideoCore()`  [INFERRED]
   docs/audit-reports/02_books_lessons_exercises_solutions.md → server.ts
-- `15. `src/components/AuthenticBookletViewer.tsx`` --references--> `useLanguage()`  [INFERRED]
-  ترجمه و موبايل.md → src/i18n/LanguageContext.tsx
+- `3) جدول `chapter_pages` — عدد الصفوف: `31` — الحالة: `مربوط فعلياً (R+W) مع نقص أعمدة وصفية`` --references--> `persistPageImagesToDisk()`  [INFERRED]
+  docs/audit-reports/01_supabase_database_audit.md → server.ts
 
 ## Import Cycles
 - None detected.
 
-## Communities (438 total, 44 thin omitted)
+## Communities (562 total, 69 thin omitted)
 
 ### Community 0 - "files"
 Cohesion: 0.01
@@ -489,63 +607,63 @@ Nodes (219): components, agent/backend-specialist.md, agent/code-archaeologist.m
 
 ### Community 2 - "server.ts"
 Cohesion: 0.02
-Nodes (86): 1) جدول `books` — عدد الصفوف: `15` — الحالة: `مربوط فعلياً (R+W) مع انحراف جزئي`, aiRateLimiter, app, AUDIO_CACHE_DIR, audioCacheCleanupTimer, BatchVideoJob, batchVideoJobs, BLOCKED_BOOKS_FILE (+78 more)
+Nodes (120): 1) جدول `books` — عدد الصفوف: `15` — الحالة: `مربوط فعلياً (R+W) مع انحراف جزئي`, aiRateLimiter, app, ARABIC_RELEVANCE_STOPWORDS, AUDIO_CACHE_DIR, audioCacheCleanupTimer, BatchVideoJob, batchVideoJobs (+112 more)
 
 ### Community 3 - "project.js"
-Cohesion: 0.08
-Nodes (41): root, getTheme(), findChrome(), hookExit(), launch(), open, openEngine(), playwrightBase() (+33 more)
+Cohesion: 0.10
+Nodes (26): delay(), findChrome(), hookExit(), isRetryableNetworkError(), launch(), open, openEngine(), openEngineOnce() (+18 more)
 
 ### Community 4 - "useLanguage"
 Cohesion: 0.05
-Nodes (41): react-router-dom, App(), AppContent(), checkAuthSession(), fetchUserProfile(), fetchUserPurchasedBooks(), AboutPageView(), ContextualAiTutor() (+33 more)
+Nodes (49): react-router-dom, App(), AppContent(), checkAuthSession(), fetchUserProfile(), fetchUserPurchasedBooks(), BookDetailsRoute, EduReelsFeedView (+41 more)
 
 ### Community 5 - "Stage"
-Cohesion: 0.11
-Nodes (9): boundsRecorder(), geom(), palette(), SceneError, Stage, unionBox(), colorOf(), fontString() (+1 more)
+Cohesion: 0.09
+Nodes (8): geom(), palette(), SceneError, Stage, unionBox(), colorOf(), fontString(), normWord()
 
 ### Community 6 - "src/types.ts"
-Cohesion: 0.05
-Nodes (49): handleDownloadReelVideo(), AdminInstructorHubProps, BookCover(), BookCoverProps, AvatarGesture, AvatarMood, EduAvatarHost(), handleRobotTap() (+41 more)
+Cohesion: 0.06
+Nodes (34): AdminInstructorHub, handleDownloadReelVideo(), AvatarGesture, AvatarMood, EduAvatarHost(), handleRobotTap(), EduAvatarHostProps, playRoboSound() (+26 more)
 
 ### Community 7 - "src/components/ContentUploader.tsx"
-Cohesion: 0.06
-Nodes (46): AddExternalBookModal(), handleAcademicSystemChange(), handleEducationLevelChange(), AddExternalBookModalProps, AiQuotaInfo, AiSuggestedMetadata, ContentUploader(), fetchAiSuggestions() (+38 more)
+Cohesion: 0.07
+Nodes (43): AddExternalBookModal(), handleAcademicSystemChange(), handleEducationLevelChange(), AddExternalBookModalProps, AiQuotaInfo, AiSuggestedMetadata, ContentUploader(), fetchAiSuggestions() (+35 more)
 
 ### Community 8 - "UI"
-Cohesion: 0.09
-Nodes (12): bell(), clamp(), DRAW_CALLS, FLOATERS, inOutCubic(), lerp(), mix(), outBack() (+4 more)
+Cohesion: 0.06
+Nodes (37): bell(), clamp(), DRAW_CALLS, FLOATERS, inOutCubic(), lerp(), mix(), outBack() (+29 more)
 
-### Community 9 - "ref_react"
-Cohesion: 0.07
-Nodes (36): SupportTicket, DetailedUser, UsersManagementTabProps, ContextualAiTutorProps, OmniscientStemAiTutor(), OmniscientStemAiTutorProps, ChapterEditorProps, DynamicDomainSandboxProps (+28 more)
+### Community 9 - "src/types.ts"
+Cohesion: 0.03
+Nodes (65): EshrahlyStudioPage, InteractiveLabView, AdminInstructorHubProps, DetailedUser, UsersManagementTabProps, AuthModalProps, BookCover(), BookCoverProps (+57 more)
 
 ### Community 10 - "ref_fs"
-Cohesion: 0.04
-Nodes (21): data, fs, db, dbPath, fs, path, ai, allKeys (+13 more)
+Cohesion: 0.03
+Nodes (32): buffer, parser, data, fs, db, dbPath, fs, path (+24 more)
 
-### Community 11 - "json"
-Cohesion: 0.07
-Nodes (19): load_module(), check_api_code(), check_openapi_spec(), find_api_files(), main(), find_schema_files(), main(), validate_prisma_schema() (+11 more)
+### Community 11 - "pathlib"
+Cohesion: 0.04
+Nodes (28): get_project_root(), get_start_command(), is_running(), main(), start_server(), status_server(), stop_server(), test_sync_parses_bundled_starter_template() (+20 more)
 
 ### Community 12 - "voice.js"
-Cohesion: 0.09
-Nodes (44): alignWords(), canon(), CURRENCY, editDistance(), expand(), intWords(), isNumberToken(), katakana() (+36 more)
+Cohesion: 0.17
+Nodes (26): readAlike(), transcribeWords(), generateSpeech(), decodeRecording(), recordingCuts(), recordingFiles(), saveRecording(), tempo() (+18 more)
 
 ### Community 13 - ".agents/package.json"
 Cohesion: 0.06
 Nodes (49): dependencies, dotenv@^17.2.3, express@^4.21.2, @google/genai@^2.4.0, lucide-react@^0.546.0, motion@^12.23.24, react@^19.0.1, react-dom@^19.0.1 (+41 more)
 
 ### Community 14 - "cli.js"
-Cohesion: 0.11
-Nodes (41): layoutAreas(), BOOL, icons(), init(), main(), num(), parseArgs(), preview() (+33 more)
+Cohesion: 0.08
+Nodes (47): BOOL, doctor(), icons(), init(), main(), num(), parseArgs(), preview() (+39 more)
 
 ### Community 15 - "Android Platform Guidelines"
-Cohesion: 0.04
-Nodes (48): 10. Android Checklist, 1. Material Design 3 Philosophy, 2. Android Typography, 3. Material Color System, 4. Android Layout & Spacing, 5. Android Navigation Patterns, 6. Material Components, 7. Android-Specific Patterns (+40 more)
+Cohesion: 0.06
+Nodes (31): 10. Android Checklist, 1. Material Design 3 Philosophy, 2. Android Typography, 4. Android Layout & Spacing, 7. Android-Specific Patterns, 8. Material Symbols, 9. Android Accessibility, Android Platform Guidelines (+23 more)
 
 ### Community 16 - "runtime.js"
-Cohesion: 0.09
-Nodes (33): 2.4 تقييم الجدوى وخطة التنفيذ للنص السفلي المتزامن كلمةً بكلمة (Bottom Word-Highlighted Captions), balancePhrases(), buildPhrases(), drawCaptions(), playbackTextIssue(), boot(), fetchState(), loadFonts() (+25 more)
+Cohesion: 0.08
+Nodes (37): 2.4 تقييم الجدوى وخطة التنفيذ للنص السفلي المتزامن كلمةً بكلمة (Bottom Word-Highlighted Captions), balancePhrases(), buildPhrases(), drawCaptions(), playbackTextIssue(), iconSuggest(), BLUEPRINT, CHALK (+29 more)
 
 ### Community 17 - "🧠 DEEP DESIGN THINKING (MANDATORY - BEFORE ANY DESIGN)"
 Cohesion: 0.04
@@ -560,16 +678,16 @@ Cohesion: 0.04
 Nodes (46): 1. The Mobile Performance Mindset, 2. React Native Performance, 3. Flutter Performance, 4. Animation Performance (Both Platforms), 5. Memory Management, 6. Battery Optimization, 7. Network Performance, 8. Performance Testing (+38 more)
 
 ### Community 20 - "r2_booklets_boundaries_exercises.test.ts"
-Cohesion: 0.09
-Nodes (26): checkTierOrSkip(), isLiveAiEnabled(), isMilestoneEnforced(), isTierEnabled(), MilestoneId, requireLiveAiOrSkip(), requireMilestoneOrSkip(), TestTier (+18 more)
+Cohesion: 0.06
+Nodes (42): checkTierOrSkip(), isLiveAiEnabled(), isMilestoneEnforced(), isTierEnabled(), MilestoneId, requireLiveAiOrSkip(), requireMilestoneOrSkip(), TestTier (+34 more)
 
 ### Community 21 - "ReadSection.tsx"
 Cohesion: 0.05
-Nodes (23): katex, AuthenticBookletViewer(), AuthenticBookletViewerProps, BookletPage, AuthenticExerciseBankProps, EvaluationResult, ExerciseItem, MathRenderer() (+15 more)
+Nodes (24): AuthenticBookletViewer(), MathRenderer(), MathRendererProps, renderKaTeXSegment(), repairLatexSyntax(), getSanitizedOptions(), QuizSection(), QuizSectionProps (+16 more)
 
 ### Community 22 - "documentParser.ts"
-Cohesion: 0.10
-Nodes (42): 3) جدول `chapter_pages` — عدد الصفوف: `31` — الحالة: `مربوط فعلياً (R+W) مع نقص أعمدة وصفية`, 1.1 سياق كتاب الاختبار المرجعي ومطابقة اللقطات الست (Screenshots Correlation), 1.2 خريطة تدفق الاستدعاءات من البداية للنهاية (End-to-End Call Flows), 1.3 المشاكل الأربع: الأسباب الجذرية (`file:line`) والحلول المنطقية, الجزء الأول — (R2): استكمال الكتب، حدود الدروس، استخراج التمارين، وتكرار الشرح, المشكلة (1): إعادة توليد صفحات تم توليدها مسبقاً (تكرار الصفحات), المشكلة (2): الفشل في تحديد بداية ونهاية كل درس بدقة وتراكم الترحيل (Shifting — مثل ص 56), المشكلة (3): ضعف مسح صفحات التمارين وأسئلتها وعدم حفظها في `chapter_exercises` / الواجهة (+34 more)
+Cohesion: 0.08
+Nodes (59): 1.1 سياق كتاب الاختبار المرجعي ومطابقة اللقطات الست (Screenshots Correlation), 1.2 خريطة تدفق الاستدعاءات من البداية للنهاية (End-to-End Call Flows), 1.3 المشاكل الأربع: الأسباب الجذرية (`file:line`) والحلول المنطقية, الجزء الأول — (R2): استكمال الكتب، حدود الدروس، استخراج التمارين، وتكرار الشرح, المشكلة (1): إعادة توليد صفحات تم توليدها مسبقاً (تكرار الصفحات), المشكلة (2): الفشل في تحديد بداية ونهاية كل درس بدقة وتراكم الترحيل (Shifting — مثل ص 56), المشكلة (3): ضعف مسح صفحات التمارين وأسئلتها وعدم حفظها في `chapter_exercises` / الواجهة, المشكلة (4): تكرار مواضيع الشرح عبر الدروس المتتالية (الأول -> الثاني -> الثالث) (+51 more)
 
 ### Community 23 - "Intelligent Agent Routing"
 Cohesion: 0.05
@@ -580,8 +698,8 @@ Cohesion: 0.05
 Nodes (44): 10. iOS Checklist, 1. Human Interface Guidelines Philosophy, 2. iOS Typography, 3. iOS Color System, 4. iOS Layout & Spacing, 5. iOS Navigation Patterns, 6. iOS Components, 7. iOS Specific Patterns (+36 more)
 
 ### Community 25 - "server.js"
-Cohesion: 0.11
-Nodes (33): VIDEO_FILE, copyPlayer(), exportPlayer(), localModules(), ensureFonts(), FONTS, languageFonts(), subsetFont() (+25 more)
+Cohesion: 0.17
+Nodes (20): mathHash(), MAX_TEX_LENGTH, multiply(), svgTransform(), typesetMath(), allowedName(), cachedClip(), clipCacheFile() (+12 more)
 
 ### Community 26 - "instruments.js"
 Cohesion: 0.13
@@ -589,7 +707,7 @@ Nodes (31): mtof(), adsr(), bass(), BELL, bell(), clap(), crash(), epiano() (+23
 
 ### Community 27 - "pathdata.js"
 Cohesion: 0.11
-Nodes (24): 1.1 تشخيص الفجوة الحالية, 1. الملخص التنفيذي والتشخيص المعماري (Executive Summary & Gap Diagnosis), absolutize(), ellipseD(), expandArcFlags(), lengths, PARAMS, parsePath() (+16 more)
+Nodes (23): 1.1 تشخيص الفجوة الحالية, absolutize(), ellipseD(), expandArcFlags(), lengths, PARAMS, parsePath(), pathLength() (+15 more)
 
 ### Community 28 - "AdminInstructorHub"
 Cohesion: 0.07
@@ -605,35 +723,35 @@ Nodes (38): 10. Decision Checklist, 11. Anti-Patterns to Avoid, 1. Framework Sel
 
 ### Community 31 - "4.2 الجداول الـ 18 ذات الـ `0` صفوف (Empty Tables)"
 Cohesion: 0.06
-Nodes (39): 10) جدول `edu_reels` — الصفوف: `0` — الحالة: `غير مربوط / مكرر لجدول reels`, 11) جدول `reels` — الصفوف: `0` — الحالة: `تعارض أعمدة وأنواع (كل الكتابات تفشل بصمت)`, 12) جدول `reel_interactions` — الصفوف: `0` — الحالة: `غير مربوط / مهجور`, 13) جدول `payments` — الصفوف: `0` — الحالة: `كتابة فقط داخل مسار لا يتم بلوغه`, 14) جدول `purchases` — الصفوف: `0` — الحالة: `R+W مسدود المنبع`, 15) جدول `user_purchases` — الصفوف: `0` — الحالة: `فشل PGRST204 في جميع مواضع الكتابة الـ 3`, 16) جدول `quiz_attempts` — الصفوف: `0` — الحالة: `كتابة مشروطة بـ Auth + قراءة أدمن مكسورة`, 17) جدول `device_sessions` — الصفوف: `0` — الحالة: `غير مربوط + RLS صارم` (+31 more)
+Nodes (40): 10) جدول `edu_reels` — الصفوف: `0` — الحالة: `غير مربوط / مكرر لجدول reels`, 11) جدول `reels` — الصفوف: `0` — الحالة: `تعارض أعمدة وأنواع (كل الكتابات تفشل بصمت)`, 12) جدول `reel_interactions` — الصفوف: `0` — الحالة: `غير مربوط / مهجور`, 13) جدول `payments` — الصفوف: `0` — الحالة: `كتابة فقط داخل مسار لا يتم بلوغه`, 14) جدول `purchases` — الصفوف: `0` — الحالة: `R+W مسدود المنبع`, 15) جدول `user_purchases` — الصفوف: `0` — الحالة: `فشل PGRST204 في جميع مواضع الكتابة الـ 3`, 16) جدول `quiz_attempts` — الصفوف: `0` — الحالة: `كتابة مشروطة بـ Auth + قراءة أدمن مكسورة`, 17) جدول `device_sessions` — الصفوف: `0` — الحالة: `غير مربوط + RLS صارم` (+32 more)
 
 ### Community 32 - "explainroo/package.json"
 Cohesion: 0.06
-Nodes (38): author, bin, explainroo, bugs, url, dependencies, harfbuzzjs@1.6.2, mathjax@4.1.3 (+30 more)
+Nodes (36): author, bin, explainroo, bugs, url, dependencies, harfbuzzjs@1.6.2, mathjax@4.1.3 (+28 more)
 
 ### Community 33 - "Node.js Best Practices"
 Cohesion: 0.05
 Nodes (37): 10. Decision Checklist, 1. Framework Selection, 2. Runtime Considerations, 3. Architecture Principles, 4. Error Handling Principles, 5. Async Patterns Principles, 6. Validation Principles, 7. Security Principles (+29 more)
 
 ### Community 34 - "stage.js"
-Cohesion: 0.11
-Nodes (27): codeMorphState(), codeTokens(), commentStart(), highlightLine(), highlightMarkdown(), KEYWORDS, keywordSet(), matchTokens() (+19 more)
+Cohesion: 0.09
+Nodes (36): codeMorphState(), codeTokens(), commentStart(), highlightLine(), highlightMarkdown(), KEYWORDS, keywordSet(), matchTokens() (+28 more)
 
-### Community 35 - "QuizSection"
-Cohesion: 0.07
-Nodes (15): StudentStreakBadgeProps, getSanitizedOptions(), QuizSection(), QuizSectionProps, StoredExam, sanitizeEducationalMarkdown(), meta, supabase (+7 more)
+### Community 35 - "supabase.ts"
+Cohesion: 0.22
+Nodes (5): StudentStreakBadgeProps, meta, supabase, supabaseAnonKey, supabaseUrl
 
-### Community 36 - "antigravity-doctor.mjs"
-Cohesion: 0.11
-Nodes (29): add(), checkDiscovery(), checkHooks(), checkMcp(), checkOrchestration(), checkPlugin(), checkValidation(), diagnose() (+21 more)
+### Community 36 - "antigravity.test.mjs"
+Cohesion: 0.13
+Nodes (20): buildPlugin(), convertWorkflows(), copyTree(), frontmatterDescription(), inventory(), sha256(), tomlMultiline(), tomlString() (+12 more)
 
 ### Community 37 - "music.js"
-Cohesion: 0.13
-Nodes (32): clamp(), approach(), C(), createMusic(), EP_PATTERNS, inKey(), melodyNote(), musicPlan() (+24 more)
+Cohesion: 0.14
+Nodes (31): clamp(), approach(), C(), createMusic(), EP_PATTERNS, inKey(), melodyNote(), musicPlan() (+23 more)
 
 ### Community 38 - "BookDetailsRoute"
-Cohesion: 0.07
-Nodes (17): ChapterEditor(), handleFindAndReplace(), showToast(), ExplainrooStudioView(), fetchBatchStatus(), fetchChapterVideos(), handleCancelBatchVideo(), handleGenerateLessonVideo() (+9 more)
+Cohesion: 0.06
+Nodes (22): OmniscientStemAiTutor(), OmniscientStemAiTutorProps, ChapterEditor(), handleFindAndReplace(), RouteLoadingFallback(), RouteLoadingFallbackProps, showToast(), PurchaseModal() (+14 more)
 
 ### Community 39 - "Mobile Navigation Reference"
 Cohesion: 0.06
@@ -652,12 +770,12 @@ Cohesion: 0.11
 Nodes (33): alpha(), backup(), BANNER, box(), BOXCH, boxChar(), clamp(), CREATE (+25 more)
 
 ### Community 43 - "fireConfetti"
-Cohesion: 0.09
-Nodes (20): mermaid, CurriculumMindMap(), handleGenerateMindMap(), CurriculumMindMapProps, FullCurriculumExplanation(), handleAudioEnded(), handleBatchGenerateAllChapters(), FullCurriculumExplanationProps (+12 more)
+Cohesion: 0.06
+Nodes (31): katex, mermaid, DynamicDomainSandbox, SupportTicket, ContextualAiTutor(), ContextualAiTutorProps, AuthenticBookletViewerProps, BookletPage (+23 more)
 
 ### Community 44 - "Mobile Backend Patterns"
-Cohesion: 0.06
-Nodes (33): 1. Push Notifications, 2. Offline Sync & Conflict Resolution, 3. Mobile API Optimization, 4. App Versioning, 5. Authentication for Mobile, 6. Error Handling for Mobile, 8. Security for Mobile, 9. Monitoring & Analytics (+25 more)
+Cohesion: 0.05
+Nodes (38): 2. Offline Sync & Conflict Resolution, 3. Mobile API Optimization, 4. App Versioning, 5. Authentication for Mobile, 6. Error Handling for Mobile, 7. Media & Binary Handling, 8. Security for Mobile, 9. Monitoring & Analytics (+30 more)
 
 ### Community 45 - "Mobile Testing Patterns"
 Cohesion: 0.06
@@ -669,15 +787,15 @@ Nodes (25): buildEducationalPodcastPrompt(), EducationalPodcastPayload, PodcastD
 
 ### Community 47 - "useGlobalAudio"
 Cohesion: 0.07
-Nodes (14): FloatingAudioBar(), HostMessage, PodcastData, PodcastLounge(), handleSendMessage(), playAudioSnippet(), playTranscriptLine(), togglePlayPodcast() (+6 more)
+Nodes (15): FloatingAudioBar(), FloatingAudioBarProps, HostMessage, PodcastData, PodcastLounge(), handleSendMessage(), playAudioSnippet(), playTranscriptLine() (+7 more)
 
 ### Community 48 - "Project Planner - Smart Project Planning"
 Cohesion: 0.06
 Nodes (31): 1. Run All Verifications (RECOMMENDED), 2. Or Run Individually, 3. Build Verification, 📊 4-PHASE WORKFLOW (BMAD-Inspired), 4. Rule Compliance (Manual Check), 4. Runtime Verification, 5. Phase X Completion Marker, 🟢 ANALYTICAL MODE vs. PLANNING MODE (+23 more)
 
 ### Community 49 - "director.js"
-Cohesion: 0.15
-Nodes (25): BACKDROPS, backgroundShot(), cameraAt(), cameraMoving(), clampShot(), clean(), compose(), contains() (+17 more)
+Cohesion: 0.14
+Nodes (26): BACKDROPS, backgroundShot(), cameraAt(), cameraMoving(), clampShot(), clean(), compose(), contains() (+18 more)
 
 ### Community 50 - "rules"
 Cohesion: 0.06
@@ -688,16 +806,16 @@ Cohesion: 0.17
 Nodes (14): main(), CheckResult, CheckSpec, _command_for(), Console, _decode_timeout(), execute_suite(), locate_toolkit_root() (+6 more)
 
 ### Community 52 - "Mobile Color System Reference"
-Cohesion: 0.06
-Nodes (30): 1. Mobile Color Fundamentals, 3. Dark Mode Design, 4. Outdoor Visibility, 5. Semantic Colors, 6. Dynamic Color (Android), 7. Color Accessibility, 8. Color Anti-Patterns, 9. Color System Checklist (+22 more)
+Cohesion: 0.05
+Nodes (38): 10. Quick Reference, 1. Mobile Color Fundamentals, 2. OLED Considerations, 3. Dark Mode Design, 4. Outdoor Visibility, 5. Semantic Colors, 6. Dynamic Color (Android), 7. Color Accessibility (+30 more)
 
 ### Community 53 - "Engine"
-Cohesion: 0.11
-Nodes (7): clipFrame(), ClipFrames, clipURL(), loadClips(), VIDEO_FILE, Engine, renderAudio()
+Cohesion: 0.10
+Nodes (11): clipFrame(), ClipFrames, clipURL(), loadClips(), VIDEO_FILE, boot(), Engine, fetchState() (+3 more)
 
-### Community 54 - "LandingPageView.tsx"
-Cohesion: 0.12
-Nodes (23): PlatformSettingsTab(), handleLogoFileChange(), handleReset(), handleSave(), BookQrCodeModal(), handleDownloadPoster(), loadImage(), BookQrCodeModalProps (+15 more)
+### Community 54 - "LandingPageView"
+Cohesion: 0.39
+Nodes (7): LandingPageView(), cleanTextForTts(), handleRunDemo(), handleToggleHeroPlay(), playHeroDialogueStep(), playSpeech(), stopAllSpeech()
 
 ### Community 55 - "Backend Development Architect"
 Cohesion: 0.07
@@ -708,40 +826,40 @@ Cohesion: 0.07
 Nodes (30): 10. Quick Reference, 1. Framework Selection, 2. State Management Selection, 3. Navigation Pattern Selection, 4. Storage Strategy Selection, 5. Offline Strategy Selection, 6. Authentication Pattern Selection, 7. Project Type Templates (+22 more)
 
 ### Community 57 - "Mobile Design System"
-Cohesion: 0.07
-Nodes (30): ⛔ AI MOBILE ANTI-PATTERNS (BANNED LIST), Animation Performance, Architecture Sins, Before Every Screen, Before Release, Before Starting ANY Mobile Project, 📝 CHECKPOINT (MANDATORY Before Any Mobile Work), ⚠️ CRITICAL: ASK BEFORE ASSUMING (MANDATORY) (+22 more)
+Cohesion: 0.09
+Nodes (23): Animation Performance, Before Every Screen, Before Release, Before Starting ANY Mobile Project, 📝 CHECKPOINT (MANDATORY Before Any Mobile Work), Fitts' Law for Touch, Flutter Critical Rules, 🔧 Framework Decision Tree (+15 more)
 
 ### Community 58 - "الجزء الأول — (R4): فيديوهات Stick Man البرمجية (Claude Code / Antigravity) مقابل محرك `explainroo/`"
-Cohesion: 0.07
-Nodes (26): 2.1 ملخص معمارية `explainroo/` في المشروع, 2.2 السبب الجذري لغياب الصور والرسومات التوضيحية (`file:line`), 2.3 الحل المنطقي لإضافة الرسومات والصور التوضيحية (استراتيجية هجينة من 3 مستويات), التقرير 02: التحليل الجذري والحلول المنطقية لمشاكل استكمال الكتب، حدود الدروس، التمارين، ومشاهد فيديو `explainroo/`, الجزء الثاني — (R3): تحليل وحلول مشاهد فيديو `explainroo/` والنص السفلي المتزامن, 1.1 الوضع الحقيقي لمحرك `explainroo/` في المنصة, 1.2 آلية عمل أسلوب Stick Man البرمجي وكيفية تنفيذه, 1.3 تقييم الجدوى: هل يمكن تطبيقه في المنصة بنفس احترافية فيديوهات يوتيوب الفيرال؟ (+18 more)
+Cohesion: 0.14
+Nodes (13): 1.1 الوضع الحقيقي لمحرك `explainroo/` في المنصة, 1.2 آلية عمل أسلوب Stick Man البرمجي وكيفية تنفيذه, 1.3 تقييم الجدوى: هل يمكن تطبيقه في المنصة بنفس احترافية فيديوهات يوتيوب الفيرال؟, 1.4 الستايلات المطلوبة وكيفية الحصول على البرومبت وضبطه, 1.5 مقارنة التكلفة التشغيلية الرقمية (هل هي أكبر أم أصغر من الوضع الحالي؟), 1.6 مصادر البحث الموثقة (R4), 2.1 الوضع الرسمي لموديلات جوجل حتى تاريخ 2 ديسمبر 2026, 2.3 الحكم النهائي: الجودة مقابل التكلفة ومصفوفة التوجيه الموصى بها (+5 more)
 
 ### Community 59 - "steps"
 Cohesion: 0.07
 Nodes (29): node, os, jobs, test, include, node, os, name (+21 more)
 
 ### Community 60 - "agents"
-Cohesion: 0.07
-Nodes (28): agents, database-architect, explorer-agent, product-owner, contracts, antigravityRuntime, componentApi, memorySchema (+20 more)
+Cohesion: 0.06
+Nodes (34): agents, backend-specialist, performance-optimizer, qa-automation-engineer, test-engineer, model, path, requires (+26 more)
 
 ### Community 61 - "component_registry.py"
-Cohesion: 0.15
-Nodes (16): build_lock(), build_manifest(), canonical_json(), compatible_range(), component_files(), extract_frontmatter(), _fallback_frontmatter(), load_frontmatter() (+8 more)
+Cohesion: 0.12
+Nodes (36): build_lock(), build_manifest(), canonical_json(), compatible_range(), component_files(), extract_frontmatter(), _fallback_frontmatter(), is_semver() (+28 more)
 
 ### Community 62 - "soundtrack.js"
-Cohesion: 0.13
+Cohesion: 0.14
 Nodes (22): dbToGain(), fadeEdges(), limitInPlace(), STYLE_INFO, KERNEL, parseWav(), resample(), toMono() (+14 more)
 
 ### Community 63 - "qa.js"
-Cohesion: 0.19
-Nodes (22): buildChapters(), chapterHints(), toChapterMetadata(), toChaptersText(), extractClip(), ffmpeg(), ffmpegPath(), ffmpegVersion() (+14 more)
+Cohesion: 0.16
+Nodes (27): buildChapters(), chapterHints(), toChapterMetadata(), toChaptersText(), extractClip(), VIDEO_FILE, ffmpeg(), ffmpegPath() (+19 more)
 
 ### Community 64 - "skills"
-Cohesion: 0.07
-Nodes (28): allowedTools, path, scripts, version, allowedTools, path, scripts, version (+20 more)
+Cohesion: 0.06
+Nodes (33): allowedTools, path, scripts, version, allowedTools, path, scripts, version (+25 more)
 
-### Community 65 - "argparse"
-Cohesion: 0.15
-Nodes (13): get_project_root(), get_start_command(), is_running(), main(), start_server(), status_server(), stop_server(), main() (+5 more)
+### Community 65 - "json"
+Cohesion: 0.07
+Nodes (28): analyze_package_json(), count_files(), detect_features(), get_project_root(), main(), print_status(), format_brief(), format_results() (+20 more)
 
 ### Community 66 - "Deployment Procedures"
 Cohesion: 0.07
@@ -780,8 +898,8 @@ Cohesion: 0.08
 Nodes (24): 4-Phase Debugging Process, After Fix, Anti-Patterns (What NOT to Do), Backend Issues, Before Starting, Binary Search Debugging, Browser Issues, Bug Categories & Investigation Strategy (+16 more)
 
 ### Community 75 - "Mobile Developer"
-Cohesion: 0.08
-Nodes (25): 📝 CHECKPOINT (MANDATORY Before Any Mobile Work), ⚠️ CRITICAL: ASK BEFORE ASSUMING (MANDATORY), ⛔ DEFAULT TENDENCIES TO AVOID:, Development Decision Process, FlatList (React Native), ListView.builder (Flutter), 🔴 MANDATORY: Read Skill Files Before Working!, 🚫 MOBILE ANTI-PATTERNS (NEVER DO THESE!) (+17 more)
+Cohesion: 0.06
+Nodes (32): Build Commands by Framework, 🔴 BUILD VERIFICATION (MANDATORY Before "Done"), 📝 CHECKPOINT (MANDATORY Before Any Mobile Work), Common Build Errors to Watch For, ⚠️ CRITICAL: ASK BEFORE ASSUMING (MANDATORY), ⛔ DEFAULT TENDENCIES TO AVOID:, Development Decision Process, 📱 Emulator Quick Commands (All Platforms) (+24 more)
 
 ### Community 76 - ".agents/server.ts"
 Cohesion: 0.10
@@ -799,21 +917,21 @@ Nodes (12): ALLPASSES, biquadCoefs(), biquadRun(), BLOCK, COMBS, Lane, makeFilte
 Cohesion: 0.15
 Nodes (24): audio, canvas, captions, controls(), draw(), formatTime(), fullscreen(), get() (+16 more)
 
-### Community 80 - "validate_kit.py"
-Cohesion: 0.30
-Nodes (20): is_semver(), normalize_list(), version_satisfies(), add(), extract_frontmatter(), fallback_frontmatter(), Finding, main() (+12 more)
+### Community 80 - "design_system.py"
+Cohesion: 0.03
+Nodes (30): ansi_ljust(), _contrast_ratio(), _derive_dark_palette(), _detect_page_type(), _filter_anti_patterns_for_mode(), format_ascii_box(), format_markdown(), format_master_md() (+22 more)
 
 ### Community 81 - "Game Audio Principles"
 Cohesion: 0.08
 Nodes (23): 1. Audio Category System, 2. Sound Design Decisions, 3. Music Integration, 4. Adaptive Audio Decisions, 5. 3D Audio Decisions, 6. Platform Considerations, 7. Mix Hierarchy, 8. Anti-Patterns (+15 more)
 
-### Community 83 - "languages.test.js"
-Cohesion: 0.14
-Nodes (16): doctor(), ASR_MODEL, asrModel(), asrPromises, LANGUAGES, lib(), loadASR(), loadTTS() (+8 more)
+### Community 83 - "validate_data.py"
+Cohesion: 0.06
+Nodes (44): read_rows(), TestAccessibilityGuidance, TestChartsTypographyAndIcons, TestCurrentReactGuidance, TestSemanticColors, TestGeneratedCatalogContract, _catalog_date(), _check_app_interface_contract() (+36 more)
 
 ### Community 84 - "dependencies"
 Cohesion: 0.08
-Nodes (24): dependencies, @aws-sdk/lib-storage@^3.1164.0, canvas-confetti@^1.9.4, dotenv@^17.2.3, elevenlabs-node@^2.0.3, express@^4.21.2, katex@^0.19.0, mermaid@^12.1.0 (+16 more)
+Nodes (24): dependencies, @aws-sdk/lib-storage@^3.1164.0, elevenlabs-node@^2.0.3, express@^4.21.2, inngest@^4.27.0, katex@^0.19.0, mermaid@^12.1.0, motion@^12.23.24 (+16 more)
 
 ### Community 85 - "Performance Optimizer"
 Cohesion: 0.09
@@ -827,9 +945,9 @@ Nodes (21): AI & LLM Platforms, Automotive, Backend, Database & DevOps, Collecti
 Cohesion: 0.09
 Nodes (23): 🚫 AI MOBILE DEFAULTS (FORBIDDEN LIST), Analysis for Every Gesture, 🧪 ANTI-MEMORIZATION TEST, Ask Yourself Before Every Solution, 🔍 COMPONENT DECOMPOSITION (MANDATORY), 📊 CONTEXT-BASED DECISION PROTOCOL, Decomposition Analysis for Every Screen, 🧠 DEEP MOBILE THINKING PROTOCOL (+15 more)
 
-### Community 88 - "bundle_analyzer.py"
-Cohesion: 0.13
-Nodes (9): generate_section_file(), group_rules_by_section(), main(), parse_frontmatter(), parse_rule_file(), analyze(), human_bytes(), main() (+1 more)
+### Community 88 - "csv"
+Cohesion: 0.04
+Nodes (17): load_module(), generate_css_for_background(), get_background_image(), get_curated_images(), get_overlay_css(), get_pexels_search_url(), load_backgrounds_config(), load_brand_colors() (+9 more)
 
 ### Community 89 - "Testing Patterns"
 Cohesion: 0.09
@@ -841,11 +959,11 @@ Nodes (17): App(), cleanTextForSpeech(), generateChapterSoundtrack(), handleAddC
 
 ### Community 91 - "phonemes.js"
 Cohesion: 0.15
-Nodes (15): binary(), E2M, englishPhonemes(), ESPEAK_LANGUAGES, espeakVersion(), japaneseDecimals(), japaneseReadings(), mapPhonemes() (+7 more)
+Nodes (14): binary(), E2M, englishPhonemes(), ESPEAK_LANGUAGES, espeakVersion(), japaneseDecimals(), japaneseReadings(), mapPhonemes() (+6 more)
 
 ### Community 92 - "EduReelsFeedView.tsx"
-Cohesion: 0.18
-Nodes (20): EduReelsFeedView(), handleDeleteSavedNote(), handleNext(), handlePrev(), handleTouchEnd(), refreshNotes(), EduReelsFeedViewProps, deleteSavedNote() (+12 more)
+Cohesion: 0.11
+Nodes (23): ErrorBoundary, ErrorBoundaryProps, ErrorBoundaryState, EduReelsFeedView(), handleDeleteSavedNote(), handleNext(), handlePrev(), handleTouchEnd() (+15 more)
 
 ### Community 93 - "Penetration Tester"
 Cohesion: 0.09
@@ -924,12 +1042,12 @@ Cohesion: 0.21
 Nodes (12): BookCoverProps, ChapterEditor(), ChapterEditorProps, MindMapProps, QuizSectionProps, VideoSectionProps, Chapter, ConversionResponse (+4 more)
 
 ### Community 112 - "cjk.test.js"
-Cohesion: 0.23
-Nodes (12): clingsToPrevious(), ATTR_NUMBERS, parseAttrs(), parseScript(), ScriptError, tokenizeNarration(), lines(), subtitleCues() (+4 more)
+Cohesion: 0.14
+Nodes (22): clingsToPrevious(), copyPlayer(), exportPlayer(), localModules(), normalizeLoudness(), ensureFonts(), FONTS, languageFonts() (+14 more)
 
-### Community 113 - "explainrooHarness.ts"
-Cohesion: 0.15
-Nodes (16): createSilentWavBuffer(), createTempExplainrooProject(), detectBlackSegments(), execFileAsync, EXPLAINROO_DIR, ExplainrooCliResult, probeVideo(), runExplainrooCli() (+8 more)
+### Community 113 - "ShadcnInstaller"
+Cohesion: 0.05
+Nodes (3): main(), ShadcnInstaller, TestShadcnInstaller
 
 ### Community 114 - "PC/Console Game Development"
 Cohesion: 0.11
@@ -992,8 +1110,8 @@ Cohesion: 0.12
 Nodes (16): AAA Pattern, Anti-Patterns, Core Philosophy, Coverage Strategy, Deep Audit Approach, Discovery, Framework Selection, Mocking Principles (+8 more)
 
 ### Community 131 - "skills"
-Cohesion: 0.12
-Nodes (17): allowedTools, path, scripts, version, allowedTools, path, scripts, version (+9 more)
+Cohesion: 0.09
+Nodes (22): allowedTools, path, scripts, version, allowedTools, path, scripts, version (+14 more)
 
 ### Community 132 - "Available Modes"
 Cohesion: 0.12
@@ -1036,8 +1154,8 @@ Cohesion: 0.12
 Nodes (15): 1. README Structure, 2. API Documentation Structure, 3. Code Comment Guidelines, 4. Changelog Template (Keep a Changelog), 5. Architecture Decision Record (ADR), 6. AI-Friendly Documentation, 7. Structure Principles, Documentation Templates (+7 more)
 
 ### Community 142 - "Frontend Architecture"
-Cohesion: 0.12
-Nodes (16): 10. Props, 11. Anti "god component", 12. Tailwind class hygiene, 13. TypeScript, 14. Minimum testing, 15. Accessibility floor, 1. Separation of Concerns — the core rule, 2. File Responsibility & Size (+8 more)
+Cohesion: 0.04
+Nodes (45): Next.js Full-Stack Structure (Next.js 16 Optimized), Path Aliases (tsconfig.json), Project Scaffolding, Structure Principles, When to Use What, 10. Props, 11. Anti "god component", 12. Tailwind class hygiene (+37 more)
 
 ### Community 143 - "SKILL: Industrial Brutalism & Tactical Telemetry UI"
 Cohesion: 0.12
@@ -1087,9 +1205,9 @@ Nodes (7): _annotation_complete(), check_python_coverage(), check_typescript_cov
 Cohesion: 0.13
 Nodes (14): Architecture, MEMORY.md Index Format, Memory System — Persistent Cross-Session Memory, Memory Taxonomy, Memory vs. Plan vs. Task, Operations, Overview, Prune (Trigger: index exceeds 200 lines) (+6 more)
 
-### Community 155 - "Next.js & React Performance Expert"
-Cohesion: 0.13
-Nodes (15): ❌ Anti-Patterns (Common Mistakes), 🎓 Best Practices Summary, 📑 Content Map, For Debugging Slow Performance:, For New Features:, For Performance Reviews:, 🎯 How to Use This Skill, 📊 Impact Priority Guide (+7 more)
+### Community 155 - "scripts/core.py"
+Cohesion: 0.06
+Nodes (31): BM25, _contains_phrase(), detect_domain(), _domain_keywords(), _exact_match_diagnostic(), _exact_row_identity(), _exact_stack_identifier(), _file_signature() (+23 more)
 
 ### Community 156 - "SEO Fundamentals"
 Cohesion: 0.13
@@ -1104,8 +1222,8 @@ Cohesion: 0.13
 Nodes (14): 10. قسم الفيديوهات والمرئيات الموحد (Reels & Explanations), 11. إدارة صلاحيات المعلم والأدمن ووضع التعديل (Role-Based Control), 12. البنية التحتية البرمجية وقواعد البيانات (Backend & Database Sync), 1. هندسة تجربة المستخدم والواجهات (UI/UX), 2. شريط التنقل العلوي الموحد (Global Navbar), 3. متجر ومكتبة المقررات (Marketplace View), 4. استوديو الرفع والتوليد الذكي للمقررات (Smart Content Uploader), 5. مشغل الصوت العائم الذكي (Floating Audio Bar) (+6 more)
 
 ### Community 159 - "arabic_tts_cleaner.test.ts"
-Cohesion: 0.16
-Nodes (12): cleanScientificTextForSpeech(), sanitizeTextForHumanNarration(), CHEMISTRY_RULES, COMPUTER_SCIENCE_RULES, MATHEMATICS_RULES, PHYSICS_AND_UNITS_RULES, STEMLexiconRule, transpileSTEMToSpokenArabic() (+4 more)
+Cohesion: 0.19
+Nodes (10): CHEMISTRY_RULES, COMPUTER_SCIENCE_RULES, MATHEMATICS_RULES, PHYSICS_AND_UNITS_RULES, STEMLexiconRule, transpileSTEMToSpokenArabic(), cleanArabicTtsText(), cleanerFn (+2 more)
 
 ### Community 160 - "Code Archaeologist"
 Cohesion: 0.14
@@ -1139,17 +1257,17 @@ Nodes (13): Anti-Patterns, API / Backend, CLI / Script, Core Principle, Integrat
 Cohesion: 0.14
 Nodes (14): Camera, groups and your own drawing, Code and terminal, Colors and fonts, Icons, images and video clips, Layout, Lists, numbers and charts, Math, Options most elements take (+6 more)
 
-### Community 168 - "hashStr"
-Cohesion: 0.25
-Nodes (9): brushMask(), drawTransition(), scratch(), scratches, TRANSITION_NAMES, hashStr(), mulberry32(), noise1() (+1 more)
+### Community 168 - "DesignSystemGenerator"
+Cohesion: 0.06
+Nodes (12): DesignSystemGenerator, apply_decision_rules(), _object_without_duplicates(), parse_decision_rules(), _validate_action(), TestReasoningMatch, read_rows(), split_values() (+4 more)
 
-### Community 169 - "leap-years-ja/scenes.js"
-Cohesion: 0.42
-Nodes (13): calendar(), close(), correction(), date(), drift(), examples(), fractions(), header() (+5 more)
+### Community 169 - "gray"
+Cohesion: 0.05
+Nodes (53): $type, $value, $type, $value, $type, $value, $type, $value (+45 more)
 
 ### Community 170 - "documentBlueprint.ts"
 Cohesion: 0.22
-Nodes (12): blueprintResponseSchema, detectTocBoundary(), DocumentSyllabusBlueprint, extractDocumentBlueprint(), findLessonStartPosition(), findNormalizedInRaw(), getPendingLessons(), markLessonsCompleted() (+4 more)
+Nodes (12): buildFaithfulLessonPrompt(), blueprintResponseSchema, detectTocBoundary(), DocumentSyllabusBlueprint, extractDocumentBlueprint(), findLessonStartPosition(), findNormalizedInRaw(), normalizeForSearch() (+4 more)
 
 ### Community 171 - "Orchestrator — Antigravity-First Multi-Agent Coordination"
 Cohesion: 0.15
@@ -1163,9 +1281,9 @@ Nodes (13): AG Kit Architecture, 🤖 Agents (20), Antigravity runtime architect
 Cohesion: 0.15
 Nodes (12): Best Practices, Compression Levels, Compression Protocol, Context Compression — Long Session Management, Level 1: Micro-Compact (Tool Output), Level 2: Phase Summary, Level 3: Session Checkpoint, Overview (+4 more)
 
-### Community 174 - "geo_checker.py"
-Cohesion: 0.28
-Nodes (6): check_page(), find_web_pages(), is_page_file(), _lower_parts(), main(), _read_route_content()
+### Community 174 - "re"
+Cohesion: 0.06
+Nodes (26): find_schema_files(), main(), validate_prisma_schema(), apply_color(), apply_viewbox_size(), extract_svgs(), generate_batch(), generate_icon() (+18 more)
 
 ### Community 175 - "i18n_checker.py"
 Cohesion: 0.38
@@ -1192,16 +1310,16 @@ Cohesion: 0.15
 Nodes (12): Behavior, Examples, For Test Execution, For Test Generation, Generate Tests, Key Principles, Output Format, Purpose (+4 more)
 
 ### Community 181 - "وثيقة التصميم المعماري وخطة العمل البرمجية لمحاكاة أسلوب "شخبطة" في محرك Explainroo (Architectural Blueprint & Implementation Plan)"
-Cohesion: 0.15
-Nodes (12): 2.1 مخطط بيانات المشاهد المقترح (`shakhbata_storyboard_v1`), 2.2 صياغة أمر مخرج شخبطة لنموذج Gemini (`buildShakhbataDirectorPrompt`), 2. إعادة هندسة الأوامر ومخطط بيانات المشاهد (Prompt Engineering & Storyboard Schema), 3.1 بنية مكتبة الدودلز (`explainroo/engine/doodles.json`), 3.2 توسيع محرك الرسم بدعم `Stage.prototype.doodle` (`stage.js`), 3. متطلبات مكتبة الرسوم والعناصر البصرية (Doodle Vector Asset Bank), 4.1 توليد التعليق الصوتي الطبيعي, 4.2 دمج الموسيقى الأكوستيك وخفض الصوت التلقائي عبر FFmpeg (+4 more)
+Cohesion: 0.14
+Nodes (13): 1. الملخص التنفيذي والتشخيص المعماري (Executive Summary & Gap Diagnosis), 2.1 مخطط بيانات المشاهد المقترح (`shakhbata_storyboard_v1`), 2.2 صياغة أمر مخرج شخبطة لنموذج Gemini (`buildShakhbataDirectorPrompt`), 2. إعادة هندسة الأوامر ومخطط بيانات المشاهد (Prompt Engineering & Storyboard Schema), 3.1 بنية مكتبة الدودلز (`explainroo/engine/doodles.json`), 3.2 توسيع محرك الرسم بدعم `Stage.prototype.doodle` (`stage.js`), 3. متطلبات مكتبة الرسوم والعناصر البصرية (Doodle Vector Asset Bank), 4.1 توليد التعليق الصوتي الطبيعي (+5 more)
 
 ### Community 182 - "explainroo/README.md"
 Cohesion: 0.15
 Nodes (11): Credits and license, How does it work?, Install it yourself, Looks, Make a video, More than an MP4, News, Pace (+3 more)
 
-### Community 183 - "leap-years/scenes.js"
-Cohesion: 0.44
-Nodes (12): close(), correction(), dateCard(), drift(), examples(), fractions(), frame(), hook() (+4 more)
+### Community 183 - "Tailwind CSS Utility Reference"
+Cohesion: 0.05
+Nodes (43): Arbitrary Values, Aspect Ratio, Background Colors, Border Color, Border Radius, Border Style, Border Width, Borders (+35 more)
 
 ### Community 184 - "وثيقة التصميم المعماري وخطة العمل البرمجية لمحاكاة أسلوب "شخبطة" في محرك Explainroo (Architectural Blueprint & Implementation Plan)"
 Cohesion: 0.15
@@ -1271,9 +1389,9 @@ Nodes (10): 4-Phase Debugging Process, Anti-Patterns, Common Debugging Commands,
 Cohesion: 0.18
 Nodes (11): A01: Broken Access Control, A02: Security Misconfiguration, A03: Software Supply Chain Failures, A04: Cryptographic Failures, A05: Injection, A06: Insecure Design, A07: Authentication Failures, A08: Software or Data Integrity Failures (+3 more)
 
-### Community 202 - "dependency_analyzer.py"
-Cohesion: 0.47
-Nodes (7): add(), analyze(), analyze_package_json(), analyze_requirements(), iter_named_files(), main(), should_fail()
+### Community 202 - "visualAssetExtractor.ts"
+Cohesion: 0.09
+Nodes (35): aiRouter, cleanResponseSchema(), disabledKeysMap, generateWithGoogleAPI(), generateWithRouter(), GenerateWithRouterOptions, generateWithVertex(), getApiKeysPool() (+27 more)
 
 ### Community 203 - "/deploy - Production Deployment"
 Cohesion: 0.18
@@ -1295,9 +1413,9 @@ Nodes (4): AG Kit Dependency Graph, Contracts, Run and deploy your AI Studio app
 Cohesion: 0.20
 Nodes (10): AG Kit — Antigravity Native Integration, Build a plugin bundle, MCP setup, Native safety hook, Orchestration, Primary Antigravity references, Quick verification, Release and operations (+2 more)
 
-### Community 208 - "session_manager.py"
-Cohesion: 0.42
-Nodes (6): analyze_package_json(), count_files(), detect_features(), get_project_root(), main(), print_status()
+### Community 208 - "Brand Guidelines v1.0"
+Cohesion: 0.05
+Nodes (37): 1. Color Palette, 2. Typography, 3. Logo Usage, 4. Voice & Tone, 5. Imagery Guidelines, 6. Design Components, Accessibility, AI Image Generation (+29 more)
 
 ### Community 209 - "Next.js Static Site Template (Modern Edition)"
 Cohesion: 0.20
@@ -1312,16 +1430,16 @@ Cohesion: 0.20
 Nodes (10): Code Quality, Color and Surfaces, Component Patterns, Content, Design Audit, Iconography, Interactivity and States, Layout (+2 more)
 
 ### Community 212 - "frontend-design/SKILL.md"
-Cohesion: 0.20
-Nodes (7): Style: Industrial Brutalist, Design Workflow, Guidelines Source, How It Works, Related Skills, Usage, Web Interface Guidelines
+Cohesion: 0.12
+Nodes (13): APPENDICES - Real Source-Backed Reference Material, Appendix A - Install Commands per Design System, Appendix C - Apple Liquid Glass: Honest Web Approximation, Safer web approximation skeleton, What is NOT official, What is official, Style: Industrial Brutalist, Design Workflow (+5 more)
 
 ### Community 213 - "10. REFERENCE VOCABULARY (Pattern Names the Agent Should Know)"
 Cohesion: 0.20
 Nodes (10): 10. REFERENCE VOCABULARY (Pattern Names the Agent Should Know), Animation Library Choice, Cards & Containers, Galleries & Media, Hero Paradigms, Layout & Grids, Micro-Interactions & Effects, Navigation & Menus (+2 more)
 
 ### Community 214 - "Frontend Design — Anti-Slop Web UI"
-Cohesion: 0.20
-Nodes (10): 13. OUT OF SCOPE, 14. FINAL PRE-FLIGHT CHECK, 1.A Dial Inference (design read → dial values), 1.B Use-Case Presets, 1.C How the Dials Drive Output, 1. THE THREE DIALS (Core Configuration), 2.A When to reach for a real design system (use official packages), 2.B When the brief is an aesthetic, not a system (+2 more)
+Cohesion: 0.11
+Nodes (19): 13. OUT OF SCOPE, 14. FINAL PRE-FLIGHT CHECK, 1.A Dial Inference (design read → dial values), 1.B Use-Case Presets, 1.C How the Dials Drive Output, 1. THE THREE DIALS (Core Configuration), 2.A When to reach for a real design system (use official packages), 2.B When the brief is an aesthetic, not a system (+11 more)
 
 ### Community 215 - "seo_checker.py"
 Cohesion: 0.31
@@ -1395,17 +1513,17 @@ Nodes (8): Best Practices, Build Targets, Directory Structure, Electron Desktop 
 Cohesion: 0.22
 Nodes (8): Best Practices, Common Commands, Directory Structure, Key Concepts, Setup Steps, Tech Stack, Turbo Tasks (turbo.json), Turborepo Monorepo Template
 
-### Community 233 - "lint_runner.py"
-Cohesion: 0.33
-Nodes (3): detect_project_type(), main(), run_linter()
+### Community 233 - "Design"
+Cohesion: 0.06
+Nodes (35): Banner Design (Built-in), Banner: Design Rules, Banner: Quick Size Reference, Banner: Top Art Styles, Banner: Workflow, CIP Design (Built-in), CIP: Generate Brief, CIP: Generate Mockups (+27 more)
 
 ### Community 234 - "8. Advanced Patterns"
 Cohesion: 0.22
 Nodes (8): 8. Advanced Patterns, Initialize App Once, Not Per Mount, Overview, Rule 8.1: Initialize App Once, Not Per Mount, Rule 8.2: Store Event Handlers in Refs, Rule 8.3: useEffectEvent for Stable Callback Refs, Store Event Handlers in Refs, useEffectEvent for Stable Callback Refs
 
-### Community 235 - "📖 Section Details"
-Cohesion: 0.22
-Nodes (9): Section 1: Eliminating Waterfalls (CRITICAL), Section 2: Bundle Size Optimization (CRITICAL), Section 3: Server-Side Performance (HIGH), Section 4: Client-Side Data Fetching (MEDIUM-HIGH), Section 5: Re-render Optimization (MEDIUM), Section 6: Rendering Performance (MEDIUM), Section 7: JavaScript Performance (LOW-MEDIUM), Section 8: Advanced Patterns (VARIABLE) (+1 more)
+### Community 235 - "Canvas Design System"
+Cohesion: 0.06
+Nodes (35): 1. Visual Communication First, 2. Minimal Text Integration, 3. Expert Craftsmanship, 4. Systematic Patterns, Analog Meditation, Approach, Canvas Boundaries, Canvas Design System (+27 more)
 
 ### Community 236 - "Vulnerability Scanner"
 Cohesion: 0.22
@@ -1423,13 +1541,17 @@ Nodes (8): asyncVersion {chapter="Async and await" transition=cut}, callbacks {t
 Cohesion: 0.22
 Nodes (8): cierre {hold=1.5}, colores, moleculas {chapter="El papel del aire"}, ocaso {chapter="El cielo al atardecer"}, ojos, ondas, ¿Por qué el cielo es azul?, pregunta {chapter="La luz del Sol"}
 
+### Community 241 - "MindMap"
+Cohesion: 0.18
+Nodes (3): MindMap(), MindMapProps, MindMapNode
+
 ### Community 242 - "⚙️ القطاع السادس عشر: محركات السيرفر والذكاء الاصطناعي لمدارس اللغات (Language Schools)"
 Cohesion: 0.22
 Nodes (9): 74. `server/services/documentBlueprint.ts`, 75. `server/services/curriculumMindMap.ts`, 76. `server/services/interactiveExplanationV2.ts`, 77. `server/services/activityEngine.ts`, 78. `server/services/arabicSTEMLexicon.ts`, 79 & 80. `server/services/educationalPodcast.ts` و `educationalReels.ts`, 81 إلى 85. ملفات معالجة النصوص والمذكرات:, 86. `server.ts` — محرك الأصوات متعدد اللغات (Explainroo Voice Engine) (+1 more)
 
-### Community 243 - "sync-mcp.mjs"
-Cohesion: 0.39
-Nodes (5): containsPlaceholder(), mergeServers(), planSync(), readJson(), targetPath()
+### Community 243 - "Prerequisites"
+Cohesion: 0.06
+Nodes (34): Accessibility, Available Domains, Available Stacks, Common Rules for Professional UI, Common Sticking Points, Example Workflow, How to Use This Skill, Icons & Visual Elements (+26 more)
 
 ### Community 244 - "🤖 INTELLIGENT AGENT ROUTING (STEP 2 - AUTO)"
 Cohesion: 0.25
@@ -1439,9 +1561,9 @@ Nodes (7): ⚠️ AGENT ROUTING CHECKLIST (MANDATORY BEFORE EVERY CODE/DESIGN RE
 Cohesion: 0.25
 Nodes (7): ❌ Anti-Patterns, API Patterns, 📑 Content Map, ✅ Decision Checklist, 🔗 Related Skills, Script, 🎯 Selective Reading Rule
 
-### Community 246 - "Project Scaffolding"
-Cohesion: 0.25
-Nodes (5): Next.js Full-Stack Structure (Next.js 16 Optimized), Path Aliases (tsconfig.json), Project Scaffolding, Structure Principles, When to Use What
+### Community 246 - "project.js"
+Cohesion: 0.10
+Nodes (27): headerSafeTop(), layoutAreas(), safeTopMargin(), getTheme(), ASPECTS, BRAND_COLORS, BRAND_KEYS, BUILTIN_FONTS (+19 more)
 
 ### Community 247 - "Astro Static Site Template"
 Cohesion: 0.25
@@ -1515,17 +1637,17 @@ Nodes (7): git merge vs rebase, hashes, hook, merge, outro {hold=1.2}, rebase, r
 Cohesion: 0.25
 Nodes (8): scripts, build, dev, start, test, test:e2e, test:integration, test:unit
 
-### Community 266 - "pedagogicalMemory.ts"
-Cohesion: 0.39
-Nodes (7): fetchPedagogicalGuardrails(), loadLocalMemory(), LOCAL_MEMORY_FILE, PedagogicalRule, processTeacherEditSelfLearning(), recordPedagogicalInsight(), saveLocalMemory()
+### Community 266 - "Form & Input Components"
+Cohesion: 0.06
+Nodes (32): Accordion, Alert, Alert Dialog, Avatar, Badge, Button, Card, Checkbox (+24 more)
 
 ### Community 267 - "causal_flow_visual.test.ts"
 Cohesion: 0.25
 Nodes (3): ArrowEntity, BoxShape, SyntheticStageRenderer
 
-### Community 268 - "🔴 BUILD VERIFICATION (MANDATORY Before "Done")"
-Cohesion: 0.29
-Nodes (7): Build Commands by Framework, 🔴 BUILD VERIFICATION (MANDATORY Before "Done"), Common Build Errors to Watch For, 📱 Emulator Quick Commands (All Platforms), Mandatory Build Checklist, What to Check After Build, Why This Is Non-Negotiable
+### Community 268 - "Tailwind CSS Responsive Design"
+Cohesion: 0.06
+Nodes (32): 1. Mobile-First Design, 2. Consistent Breakpoint Usage, 3. Test at Breakpoint Boundaries, 4. Use Container for Content Width, 5. Progressive Enhancement, 6. Avoid Too Many Breakpoints, Best Practices, Breakpoint System (+24 more)
 
 ### Community 269 - "app-builder/SKILL.md"
 Cohesion: 0.33
@@ -1575,9 +1697,9 @@ Nodes (7): 53 & 54. `src/components/ai/ContextualAiTutor.tsx` و `OmniscientStem
 Cohesion: 0.33
 Nodes (5): installedAt, lastRunId, schemaVersion, toolkitVersion, updatedAt
 
-### Community 281 - "backend-specialist"
-Cohesion: 0.33
-Nodes (6): backend-specialist, model, path, requires, tools, version
+### Community 281 - "ambient.js"
+Cohesion: 0.11
+Nodes (19): beats, activeBeats(), anchorOf(), arrowPoint(), chooseAction(), DEFAULT_INTERVAL, dot(), drawAmbient() (+11 more)
 
 ### Community 282 - "code-archaeologist"
 Cohesion: 0.33
@@ -1615,9 +1737,9 @@ Nodes (6): orchestrator, model, path, requires, tools, version
 Cohesion: 0.33
 Nodes (6): penetration-tester, model, path, requires, tools, version
 
-### Community 291 - "performance-optimizer"
-Cohesion: 0.33
-Nodes (6): performance-optimizer, model, path, requires, tools, version
+### Community 291 - "Typography Specifications"
+Cohesion: 0.06
+Nodes (30): Accessibility, Base System, Best Practices, Clean & Modern, Common Font Pairings, Contrast Requirements, CSS Implementation, Editorial (+22 more)
 
 ### Community 292 - "product-manager"
 Cohesion: 0.33
@@ -1627,9 +1749,9 @@ Nodes (6): product-manager, model, path, requires, tools, version
 Cohesion: 0.33
 Nodes (6): project-planner, model, path, requires, tools, version
 
-### Community 294 - "qa-automation-engineer"
-Cohesion: 0.33
-Nodes (6): qa-automation-engineer, model, path, requires, tools, version
+### Community 294 - "slide_search_core.py"
+Cohesion: 0.12
+Nodes (14): format_context(), format_result(), main(), calculate_pattern_break(), detect_domain(), get_background_config(), get_color_for_emotion(), get_layout_for_goal() (+6 more)
 
 ### Community 295 - "security-auditor"
 Cohesion: 0.33
@@ -1639,9 +1761,9 @@ Nodes (6): security-auditor, model, path, requires, tools, version
 Cohesion: 0.33
 Nodes (6): seo-specialist, model, path, requires, tools, version
 
-### Community 297 - "test-engineer"
-Cohesion: 0.33
-Nodes (6): test-engineer, model, path, requires, tools, version
+### Community 297 - "Logo Usage Rules"
+Cohesion: 0.07
+Nodes (28): Absolute Don'ts, Approved Backgrounds, Before Using Logo, Clear Space, Co-branding, Color Rules, Color Usage, Color Variants (+20 more)
 
 ### Community 298 - "Code Rules (TIER 1) - AG Kit"
 Cohesion: 0.33
@@ -1663,13 +1785,13 @@ Nodes (5): Architecture Decision Framework, Core Principle, 🔗 Related Skills,
 Cohesion: 0.33
 Nodes (5): Anti-Patterns, ⚠️ Core Principle, Database Design, Decision Checklist, 🎯 Selective Reading Rule
 
-### Community 303 - "APPENDICES - Real Source-Backed Reference Material"
-Cohesion: 0.33
-Nodes (6): APPENDICES - Real Source-Backed Reference Material, Appendix A - Install Commands per Design System, Appendix C - Apple Liquid Glass: Honest Web Approximation, Safer web approximation skeleton, What is NOT official, What is official
+### Community 303 - "Component Specifications"
+Cohesion: 0.07
+Nodes (28): Alert, Anatomy, Anatomy, Anatomy, Anatomy, Anatomy, Badge, Button (+20 more)
 
-### Community 304 - "📝 MOBILE BACKEND CHECKLIST"
-Cohesion: 0.33
-Nodes (6): Authentication, Before API Design, For Every Endpoint, 📝 MOBILE BACKEND CHECKLIST, Push Notifications, Release
+### Community 304 - "html-token-validator.py"
+Cohesion: 0.13
+Nodes (12): get_context(), is_allowed_exception(), is_allowed_rgba(), is_inside_block(), load_css_variables(), main(), print_result(), print_summary() (+4 more)
 
 ### Community 306 - "/coordinate — Advanced Multi-Agent Coordination"
 Cohesion: 0.33
@@ -1699,10 +1821,6 @@ Nodes (5): Example Output, /status - Show Status, Task, Technical, What It Shows
 Cohesion: 0.33
 Nodes (5): 🔴 CRITICAL RULES, Expected Output, Task, Usage Examples, /verify — Prove Code Works
 
-### Community 313 - "@aws-sdk/client-s3"
-Cohesion: 0.20
-Nodes (6): @aws-sdk/client-s3@^3.1149.0, react-dom@^19.0.1, @types/react-router-dom@^5.3.3, react-dom, @aws-sdk/client-s3, @types/react-router-dom
-
 ### Community 314 - "💳 القطاع العاشر: بوابات الدفع، الأمان، وإدارة الحسابات"
 Cohesion: 0.33
 Nodes (6): 37. `src/components/PurchaseModal.tsx`, 38. `src/components/AuthModal.tsx`, 39. `src/components/common/BookQrCodeModal.tsx`, 40 & 41. `src/components/security/ForensicWatermark.tsx` و `ScreenShieldGuard.tsx`, 42. `src/utils/voucherSystem.ts`, 💳 القطاع العاشر: بوابات الدفع، الأمان، وإدارة الحسابات
@@ -1711,9 +1829,9 @@ Nodes (6): 37. `src/components/PurchaseModal.tsx`, 38. `src/components/AuthModal
 Cohesion: 0.40
 Nodes (5): Antigravity runtime utilities, 🛠️ Runtime Scripts, Toolkit utilities, Usage, Verification coverage
 
-### Community 316 - "app-builder"
-Cohesion: 0.40
-Nodes (5): allowedTools, path, scripts, version, app-builder
+### Community 316 - "shadcn/ui Accessibility Patterns"
+Cohesion: 0.07
+Nodes (28): Accordion, Alert, ARIA Labels, Checkbox and Radio, Color Contrast, Command Palette Navigation, Component-Specific Patterns, Dialog/Modal Navigation (+20 more)
 
 ### Community 317 - "architecture"
 Cohesion: 0.40
@@ -1763,17 +1881,17 @@ Nodes (5): allowedTools, path, scripts, version, frontend-architecture
 Cohesion: 0.40
 Nodes (5): allowedTools, path, scripts, version, frontend-design
 
-### Community 329 - "game-development"
-Cohesion: 0.40
-Nodes (5): allowedTools, path, scripts, version, game-development
+### Community 329 - "align.js"
+Cohesion: 0.14
+Nodes (24): pinyin-pro@3.29.4, alignWords(), canon(), CURRENCY, editDistance(), expand(), intWords(), isNumberToken() (+16 more)
 
 ### Community 330 - "geo-fundamentals"
 Cohesion: 0.40
 Nodes (5): allowedTools, path, scripts, version, geo-fundamentals
 
-### Community 331 - "i18n-localization"
-Cohesion: 0.40
-Nodes (5): allowedTools, path, scripts, version, i18n-localization
+### Community 331 - "Asset Approval Checklist"
+Cohesion: 0.08
+Nodes (25): Accessibility, Archival, Asset Approval Checklist, Automation Support, Color Compliance, Common Issues & Fixes, Content Accessibility, Content Quality (+17 more)
 
 ### Community 332 - "intelligent-routing"
 Cohesion: 0.40
@@ -1803,9 +1921,9 @@ Nodes (5): allowedTools, path, scripts, version, nextjs-react-expert
 Cohesion: 0.40
 Nodes (5): allowedTools, path, scripts, version, parallel-agents
 
-### Community 339 - "performance-profiling"
-Cohesion: 0.40
-Nodes (5): allowedTools, path, scripts, version, performance-profiling
+### Community 339 - "Logo AI Prompt Engineering"
+Cohesion: 0.08
+Nodes (25): Common Pitfalls, Core Prompt Structure, Detailed Brief, Eco/Sustainable, Effective Keywords by Style, Fashion Brand, Healthcare, Industry-Specific Prompts (+17 more)
 
 ### Community 340 - "plan-writing"
 Cohesion: 0.40
@@ -1815,13 +1933,13 @@ Nodes (5): allowedTools, path, scripts, version, plan-writing
 Cohesion: 0.40
 Nodes (5): allowedTools, path, scripts, version, powershell-windows
 
-### Community 342 - "python-patterns"
-Cohesion: 0.40
-Nodes (5): allowedTools, path, scripts, version, python-patterns
+### Community 342 - "Color Palette Management"
+Cohesion: 0.08
+Nodes (24): Accessibility Requirements, Brand Compliance Validation, Checking Contrast, Color Documentation Format, Color Extraction, Color Palette Examples, Color Palette Management, Color System Structure (+16 more)
 
-### Community 343 - "red-team-tactics"
-Cohesion: 0.40
-Nodes (5): allowedTools, path, scripts, version, red-team-tactics
+### Community 343 - "CIP Deliverable Guide"
+Cohesion: 0.08
+Nodes (24): Apparel, Business Card, Car/Sedan, CIP Deliverable Guide, Core Identity, Digital Assets, Email Signature, Envelope (+16 more)
 
 ### Community 344 - "rust-pro"
 Cohesion: 0.40
@@ -1831,9 +1949,9 @@ Nodes (5): allowedTools, path, scripts, version, rust-pro
 Cohesion: 0.40
 Nodes (5): allowedTools, path, scripts, version, seo-fundamentals
 
-### Community 346 - "server-management"
-Cohesion: 0.40
-Nodes (5): allowedTools, path, scripts, version, server-management
+### Community 346 - "States and Variants"
+Cohesion: 0.08
+Nodes (24): Accessibility, Accessibility Requirements, ARIA States, Color Contrast, Color Variants, Disabled States, Error Messages, Error States (+16 more)
 
 ### Community 347 - "simplify-code"
 Cohesion: 0.40
@@ -1907,9 +2025,9 @@ Nodes (5): 0.A Read these signals first, 0.B Output a one-line "Design Read" bef
 Cohesion: 0.40
 Nodes (5): 12.A File Location, 12.B Required Frontmatter, 12.C Required Body Sections, 12.D Block-Library Discipline, 12. THE BLOCK LIBRARY (Contract - Implementations Land Here Iteratively)
 
-### Community 365 - "5. CONTEXT-AWARE PROACTIVITY"
-Cohesion: 0.40
-Nodes (5): 5.A Sticky-Stack - Canonical Skeleton, 5.B Horizontal-Pan - Canonical Skeleton, 5.C Scroll-Reveal Stagger - Canonical Skeleton (lighter alternative), 5. CONTEXT-AWARE PROACTIVITY, 5.D Forbidden Animation Patterns
+### Community 365 - "UI Styling Skill"
+Cohesion: 0.08
+Nodes (24): Accessibility Patterns, Alternative: Tailwind-Only Setup, Best Practices, Common Patterns, Component Layer: shadcn/ui, Component Library Guide, Component + Styling Setup, Core Stack (+16 more)
 
 ### Community 366 - "8. DARK MODE PROTOCOL"
 Cohesion: 0.40
@@ -1923,9 +2041,13 @@ Nodes (4): Find or install explainroo, Make an explainer video with explainroo, 
 Cohesion: 0.40
 Nodes (4): hook, outro {hold=1.5}, steps, {{title}}
 
-### Community 370 - "pdf-parse"
-Cohesion: 0.40
-Nodes (4): buffer, parser, pdf-parse@^2.4.5, pdf-parse
+### Community 370 - "Workflow"
+Cohesion: 0.08
+Nodes (23): Art Direction Styles (Reuse from Banner), Color & Contrast, Design Best Practices, HTML Design Rules, HTML Template Structure, Option A: Chrome Headless CLI (Recommended — zero dependencies), Option B: chrome-devtools skill, Option C: Playwright script (+15 more)
+
+### Community 371 - "Design System"
+Cohesion: 0.09
+Nodes (22): Best Practices, Chart.js Integration, Command, Component Spec Pattern, Contextual Decision Flow, Decision System CSVs, Design System, Integration (+14 more)
 
 ### Community 372 - "📱 القطاع الثالث: الهيكل العام وشريط التنقل والتنبيهات"
 Cohesion: 0.40
@@ -1987,21 +2109,21 @@ Nodes (3): Context Discovery, Project Classification Matrix, Question Hierarchy 
 Cohesion: 0.50
 Nodes (3): Comparison, Decision Tree, ORM Selection
 
-### Community 387 - "7. DIAL DEFINITIONS (Technical Reference)"
-Cohesion: 0.50
-Nodes (4): 7. DIAL DEFINITIONS (Technical Reference), DESIGN_VARIANCE (Level 1-10), MOTION_INTENSITY (Level 1-10), VISUAL_DENSITY (Level 1-10)
+### Community 387 - "Tailwind CSS Customization"
+Cohesion: 0.09
+Nodes (22): @apply Directive, Best Practices, Color Customization, Complete Tailwind Config, Configuration Examples, Content Configuration, Custom Color Palette, Custom Font Sizes (+14 more)
 
-### Community 388 - "7. Media & Binary Handling"
-Cohesion: 0.50
-Nodes (4): 7. Media & Binary Handling, Chunked Upload (Large Files), Image Optimization, Streaming Audio/Video
+### Community 388 - "ExplainrooStudioView"
+Cohesion: 0.17
+Nodes (19): cleanTakeawayText(), ExplainrooStudioView(), checkLessonVideoStatus(), fetchBatchStatus(), fetchChapterVideos(), getChapterDurationBadge(), handleCancelBatchVideo(), handleGenerateLessonVideo() (+11 more)
 
-### Community 389 - "10. Quick Reference"
-Cohesion: 0.50
-Nodes (4): 10. Quick Reference, Contrast Ratios, Dark Mode Backgrounds, Text on Dark
+### Community 389 - "generate-slide.py"
+Cohesion: 0.13
+Nodes (11): _e(), generate_chart_slide(), generate_cta_slide(), generate_deck(), generate_metrics_slide(), generate_problem_slide(), generate_solution_slide(), generate_testimonial_slide() (+3 more)
 
-### Community 390 - "2. OLED Considerations"
-Cohesion: 0.50
-Nodes (4): 2. OLED Considerations, Battery Savings with OLED, How OLED Differs, True Black vs Near Black
+### Community 390 - "spacing"
+Cohesion: 0.09
+Nodes (22): $type, $value, $type, $value, $type, $value, $type, $value (+14 more)
 
 ### Community 393 - "🏗️ القطاع الأول: المدخل العام والبنية التحتية الأساسية"
 Cohesion: 0.50
@@ -2055,24 +2177,416 @@ Nodes (3): Layouts that work, The camera, What makes the pictures good
 Cohesion: 0.67
 Nodes (3): 25 & 26. `src/components/interactive/CurriculumMindMap.tsx` و `src/components/MindMap.tsx`, 27. `src/components/FlashcardsSection.tsx`, 🧠 القطاع السابع: الخرائط الذهنية وبطاقات الذاكرة
 
+### Community 421 - "dotenv@^17.2.3"
+Cohesion: 0.20
+Nodes (6): dotenv@^17.2.3, @google/genai@^2.4.0, react@^19.0.1, dotenv, @google/genai, react
+
+### Community 424 - "Routing by Task Type"
+Cohesion: 0.10
+Nodes (19): Banner Design Tasks, Brand Identity Tasks, Component Creation, Corporate Identity Program Tasks, Design Routing Guide, Design System Migration, Icon Design Tasks, Implementation Tasks (+11 more)
+
+### Community 430 - "shadcn/ui Theming & Customization"
+Cohesion: 0.10
+Nodes (19): Base Color Presets, Best Practices, Color Customization, Color Format, Component Customization, CSS Variable System, Customize Styles, Customize Variants (+11 more)
+
+### Community 435 - "Asset Organization Guide"
+Cohesion: 0.11
+Nodes (18): Asset Entry (manifest.json), Asset Organization Guide, By Campaign, By Status, By Type, Cleanup Workflow, Components, Directory Structure (+10 more)
+
+### Community 438 - "Primary Color Meanings"
+Cohesion: 0.11
+Nodes (18): Accessibility Considerations, Analogous, Black, Blue, Color Combinations by Industry, Color Harmony Types, Complementary, Green (+10 more)
+
+### Community 439 - "Core Logo Types"
+Cohesion: 0.11
+Nodes (18): 1. Wordmark (Logotype), 2. Lettermark (Monogram), 3. Pictorial Mark (Brand Mark), 4. Abstract Mark, 5. Mascot, 6. Emblem, 7. Combination Mark, Aesthetic Styles (+10 more)
+
+### Community 440 - "color"
+Cohesion: 0.11
+Nodes (19): $type, $value, background, foreground, muted-foreground, primary, primary-hover, secondary (+11 more)
+
+### Community 442 - "antigravity-doctor.mjs"
+Cohesion: 0.26
+Nodes (15): add(), checkDiscovery(), checkHooks(), checkMcp(), checkOrchestration(), checkPlugin(), checkValidation(), diagnose() (+7 more)
+
+### Community 443 - "3. Logo Usage"
+Cohesion: 0.11
+Nodes (17): 3. Logo Usage, 4. Voice & Tone, 5. Imagery Guidelines, Brand Guidelines Template, Brand Personality, Clear Space, Document Structure, Don'ts (+9 more)
+
+### Community 444 - "Brand Consistency Checklist"
+Cohesion: 0.11
+Nodes (17): Audit Frequency, Brand Consistency Checklist, Channel Audit, Collateral, Colors, Common Issues, Email, Imagery (+9 more)
+
+### Community 445 - "CIP Mockup Prompt Engineering"
+Cohesion: 0.11
+Nodes (17): Apparel (Polo/T-Shirt), Base Prompt Structure, Business Card, CIP Mockup Prompt Engineering, Context Modifiers, Corporate Minimal, Deliverable-Specific Modifiers, Letterhead (+9 more)
+
+### Community 446 - "Color Semantics"
+Cohesion: 0.11
+Nodes (17): Accent, Applying Semantic Tokens, Background & Foreground, Border & Ring, Color Semantics, Dark Mode Overrides, Destructive, Interactive States (+9 more)
+
+### Community 447 - "Design System Master File"
+Cohesion: 0.12
+Nodes (16): Additional Forbidden Patterns, Anti-Patterns (Do NOT Use), Buttons, Cards, Color Palette, Component Specs, Design System Master File, Global Rules (+8 more)
+
+### Community 448 - "Design Principles"
+Cohesion: 0.12
+Nodes (15): 22 Art Direction Styles, Banner Sizes & Art Direction Styles Reference, Complete Banner Sizes, CTA Rules, Design Principles, Pinterest Research Queries, Print, Print Specs (+7 more)
+
+### Community 449 - "Design Principles"
+Cohesion: 0.12
+Nodes (15): 22 Art Direction Styles, Banner Sizes & Art Direction Styles Reference, Complete Banner Sizes, CTA Rules, Design Principles, Pinterest Research Queries, Print, Print Specs (+7 more)
+
+### Community 450 - "cip/generate.py"
+Cohesion: 0.19
+Nodes (7): build_cip_prompt(), check_logo_required(), generate_cip_set(), generate_with_nano_banana(), load_env(), load_logo_image(), main()
+
+### Community 451 - "fontSize"
+Cohesion: 0.12
+Nodes (16): $type, $value, $type, $value, $type, $value, $type, $value (+8 more)
+
+### Community 453 - "inngest.ts"
+Cohesion: 0.14
+Nodes (14): allInngestFunctions, dispatchCloudRunJob(), ebookConversionFunction, expandChaptersFunction, inngest, podcastGenerationFunction, transcribeChapterFunction, VideoRenderEventData (+6 more)
+
+### Community 454 - "CIP Design Reference"
+Cohesion: 0.13
+Nodes (14): CIP Brief (Start Here), CIP Design Reference, Commands, Deliverable Categories, Design Styles, Detailed References, Generate Mockups, HTML Presentation Features (+6 more)
+
+### Community 455 - "Icon Design Reference"
+Cohesion: 0.13
+Nodes (14): Available Styles, CLI Options, Commands, Generate Batch Variations, Generate Multiple Sizes, Generate Single Icon, Icon Categories, Icon Design Reference (+6 more)
+
+### Community 456 - "Copywriting Formulas"
+Cohesion: 0.13
+Nodes (14): AIDA (Attention-Interest-Desire-Action), Before-After-Bridge, Contrast Patterns, Copywriting Formulas, Core Formulas, Cost of Inaction, FAB (Features-Advantages-Benefits), Formula-to-Slide Mapping (+6 more)
+
+### Community 457 - "Copywriting Formulas"
+Cohesion: 0.13
+Nodes (14): AIDA (Attention-Interest-Desire-Action), Before-After-Bridge, Contrast Patterns, Copywriting Formulas, Core Formulas, Cost of Inaction, FAB (Features-Advantages-Benefits), Formula-to-Slide Mapping (+6 more)
+
+### Community 459 - "Banner Design - Multi-Format Creative Banner System"
+Cohesion: 0.14
+Nodes (13): Art Direction Styles (Top 10), Banner Design - Multi-Format Creative Banner System, Banner Size Quick Reference, Design Rules, Prerequisites, Security, Step 1: Gather Requirements (AskUserQuestion), Step 2: Research & Art Direction (+5 more)
+
+### Community 460 - "Messaging Framework"
+Cohesion: 0.14
+Nodes (13): Core Statements, Elevator Pitches, Framework Structure, Message Architecture, Message by Audience, Message Testing, Messaging Framework, Mission Statement (+5 more)
+
+### Community 461 - "Brand Voice Framework"
+Cohesion: 0.14
+Nodes (13): Brand Voice Framework, Character Spectrum, Emotion Spectrum, Language Spectrum, Step 1: Define Personality Traits, Step 2: Create Voice Chart, Step 3: Context Adaptation, Tone Spectrum (+5 more)
+
+### Community 462 - "extract-colors.cjs"
+Cohesion: 0.22
+Nodes (11): calculateCompliance(), colorDistance(), displayPalette(), extractHexColors(), findNearestBrandColor(), fs, generateImageMagickCommand(), hexToRgb() (+3 more)
+
+### Community 463 - "validate-asset.cjs"
+Cohesion: 0.25
+Nodes (13): checkManifest(), formatBytes(), formatOutput(), fs, main(), parseFilename(), path, RULES (+5 more)
+
+### Community 464 - "Layout Patterns"
+Cohesion: 0.14
+Nodes (13): Card Styles, Component Variants, CSS Structures, Feature Grid (3 columns), Layout Decision Flow, Layout Patterns, Layout Selection by Use Case, Metric Styles (+5 more)
+
+### Community 465 - "cip/core.py"
+Cohesion: 0.20
+Nodes (6): detect_domain(), get_cip_brief(), _load_csv(), search(), search_all(), _search_csv()
+
+### Community 466 - "Tailwind Integration"
+Cohesion: 0.14
+Nodes (13): Animation Tokens, Base Layer, Button Example, Component Classes, CSS Variables Setup, Dark Mode Toggle, HSL Format Benefits, shadcn/ui Alignment (+5 more)
+
+### Community 467 - "radius"
+Cohesion: 0.19
+Nodes (14): $type, $value, $type, $value, $type, $value, primitive, radius (+6 more)
+
+### Community 468 - "Layout Patterns"
+Cohesion: 0.14
+Nodes (13): Card Styles, Component Variants, CSS Structures, Feature Grid (3 columns), Layout Decision Flow, Layout Patterns, Layout Selection by Use Case, Metric Styles (+5 more)
+
+### Community 471 - "EshrahlyStudioPage"
+Cohesion: 0.18
+Nodes (6): createTemplateScene(), EshrahlyStudioPage(), handleAddImageUrl(), handleAddSceneFromTemplate(), handleUploadImageFile(), updateActiveScene()
+
+### Community 472 - "update.md"
+Cohesion: 0.15
+Nodes (12): Color Presets, Examples, Files Modified, Important, Overview, Skills Used, Step 1: Gather Brand Input, Step 2: Update Brand Guidelines (+4 more)
+
+### Community 473 - "Logo Design Reference"
+Cohesion: 0.15
+Nodes (12): Available Styles, Color Psychology, Commands, Design Brief (Start Here), Detailed References, Generate Logo, Industry Defaults, Logo Design Reference (+4 more)
+
+### Community 474 - "logo/core.py"
+Cohesion: 0.21
+Nodes (5): detect_domain(), _load_csv(), search(), search_all(), _search_csv()
+
+### Community 475 - "Token Architecture"
+Cohesion: 0.15
+Nodes (12): Categories, Dark Mode, File Organization, Layer 1: Primitive Tokens, Layer 2: Semantic Tokens, Layer 3: Component Tokens, Layer Overview, Migration from Flat Tokens (+4 more)
+
+### Community 476 - "BM25"
+Cohesion: 0.18
+Nodes (3): BM25, _load_csv(), _search_csv()
+
+### Community 477 - "design-tokens-starter.json"
+Cohesion: 0.15
+Nodes (12): component, $type, $value, dark, semantic, $schema, $type, $value (+4 more)
+
+### Community 481 - "الجزء الثاني — (R3): تحليل وحلول مشاهد فيديو `explainroo/` والنص السفلي المتزامن"
+Cohesion: 0.17
+Nodes (10): 2.1 ملخص معمارية `explainroo/` في المشروع, 2.2 السبب الجذري لغياب الصور والرسومات التوضيحية (`file:line`), 2.3 الحل المنطقي لإضافة الرسومات والصور التوضيحية (استراتيجية هجينة من 3 مستويات), التقرير 02: التحليل الجذري والحلول المنطقية لمشاكل استكمال الكتب، حدود الدروس، التمارين، ومشاهد فيديو `explainroo/`, الجزء الثاني — (R3): تحليل وحلول مشاهد فيديو `explainroo/` والنص السفلي المتزامن, حزمة تقارير التدقيق والحلول والبحث التقني (R1 – R5), فهرس التقارير, مصفوفة الأولويات المقترحة للتنفيذ المستقبلي (+2 more)
+
+### Community 482 - "aiRouter.ts"
+Cohesion: 0.21
+Nodes (12): aiRouter(), AiRouterParams, AiRouterResponse, AiTaskType, disabledKeysMap, getApiKeysPool(), getGenAIClient(), LITE_MODELS (+4 more)
+
+### Community 483 - "Primitive Tokens"
+Cohesion: 0.17
+Nodes (11): Border Radius, Color Scales, Gray Scale, Motion / Duration, Primary Colors (Blue), Primitive Tokens, Shadows, Spacing Scale (+3 more)
+
+### Community 484 - "validate-tokens.cjs"
+Cohesion: 0.24
+Nodes (11): extensions, formatReport(), fs, getFiles(), main(), parseArgs(), path, patterns (+3 more)
+
+### Community 485 - "card"
+Cohesion: 0.20
+Nodes (12): $type, $value, bg, bg, padding, shadow, card, bg (+4 more)
+
+### Community 486 - "Core Visual Elements"
+Cohesion: 0.18
+Nodes (10): Color Palette, Colors, Core Visual Elements, Logo, Logo, Quick Checks, Typography, Typography (+2 more)
+
+### Community 487 - "inject-brand-context.cjs"
+Cohesion: 0.31
+Nodes (10): extractColorsFromTable(), extractCoreAttributes(), extractHexColors(), extractImageStyle(), extractTypography(), extractVoice(), fs, generatePromptAddition() (+2 more)
+
+### Community 488 - "CIP Design Style Guide"
+Cohesion: 0.18
+Nodes (10): Bold Dynamic, CIP Design Style Guide, Classic Traditional, Color Psychology, Corporate Minimal, Fresh Modern, Luxury Premium, Modern Tech (+2 more)
+
+### Community 489 - "render-html.py"
+Cohesion: 0.25
+Nodes (4): generate_html(), get_deliverable_info(), get_image_base64(), main()
+
+### Community 490 - "embed-tokens.cjs"
+Cohesion: 0.18
+Nodes (8): args, fs, minimal, MINIMAL_TOKENS, path, projectRoot, tokensPath, wrapStyle
+
+### Community 493 - "api_validator.py"
+Cohesion: 0.31
+Nodes (4): check_api_code(), check_openapi_spec(), find_api_files(), main()
+
+### Community 494 - "sync-brand-to-tokens.cjs"
+Cohesion: 0.29
+Nodes (8): adjustBrightness(), { execFileSync }, extractColorsFromMarkdown(), fs, generateColorScale(), main(), path, updateDesignTokens()
+
+### Community 495 - "Brand"
+Cohesion: 0.20
+Nodes (9): Brand, Brand Sync Workflow, Quick Start, References, Routing, Scripts, Subcommands, Templates (+1 more)
+
+### Community 496 - "Slide Strategies"
+Cohesion: 0.20
+Nodes (9): Common Structures, Duarte Sparkline Pattern, Matching Strategy to Context, Product Demo (6 slides), Sales Pitch (9 slides), Search Commands, Slide Strategies, Strategy Selection (+1 more)
+
+### Community 497 - "Component Tokens"
+Cohesion: 0.20
+Nodes (9): Alert Tokens, Badge Tokens, Button Tokens, Card Tokens, Component Tokens, Dialog/Modal Tokens, Input Tokens, Table Tokens (+1 more)
+
+### Community 498 - "generate-tokens.cjs"
+Cohesion: 0.36
+Nodes (9): flattenTokens(), fs, generateCSS(), generateTailwind(), main(), parseArgs(), path, resolveReference() (+1 more)
+
+### Community 499 - "button"
+Cohesion: 0.20
+Nodes (10): fg, font-size, hover-bg, button, $type, $value, $type, $value (+2 more)
+
+### Community 500 - "duration"
+Cohesion: 0.20
+Nodes (10): fast, normal, slow, $type, $value, $type, $value, duration (+2 more)
+
+### Community 501 - "Slide Strategies"
+Cohesion: 0.20
+Nodes (9): Common Structures, Duarte Sparkline Pattern, Matching Strategy to Context, Product Demo (6 slides), Sales Pitch (9 slides), Search Commands, Slide Strategies, Strategy Selection (+1 more)
+
+### Community 505 - "input"
+Cohesion: 0.29
+Nodes (8): padding-x, input, $type, $value, focus-ring, padding-x, $type, $value
+
+### Community 509 - "probe-mindmap/scenes.js"
+Cohesion: 0.46
+Nodes (7): card(), estTextWidth(), fitSize(), mindmap(), scene1(), scene2(), scene3()
+
+### Community 510 - "Slides Reference"
+Cohesion: 0.29
+Nodes (6): Key Features, Knowledge Base, Slides Reference, Usage, When to Use, Workflow
+
+### Community 511 - "HTML Slide Template"
+Cohesion: 0.29
+Nodes (6): Animation Classes, Background Images, Base Structure, Chart.js Integration, CSS Variables Reference, HTML Slide Template
+
+### Community 512 - "⛔ AI MOBILE ANTI-PATTERNS (BANNED LIST)"
+Cohesion: 0.29
+Nodes (7): ⛔ AI MOBILE ANTI-PATTERNS (BANNED LIST), Architecture Sins, ⚠️ CRITICAL: ASK BEFORE ASSUMING (MANDATORY), Performance Sins, Security Sins, Touch/UX Sins, You MUST Ask If Not Specified:
+
+### Community 513 - "HTML Slide Template"
+Cohesion: 0.29
+Nodes (6): Animation Classes, Background Images, Base Structure, Chart.js Integration, CSS Variables Reference, HTML Slide Template
+
+### Community 516 - "PurchaseModal.tsx"
+Cohesion: 0.38
+Nodes (5): PaymentTab, PurchaseModalProps, saveRedeemedCode(), validateVoucherCode(), VoucherResult
+
+### Community 517 - "database-architect"
+Cohesion: 0.33
+Nodes (6): database-architect, model, path, requires, tools, version
+
+### Community 518 - "explorer-agent"
+Cohesion: 0.33
+Nodes (6): explorer-agent, model, path, requires, tools, version
+
+### Community 519 - "product-owner"
+Cohesion: 0.33
+Nodes (6): product-owner, model, path, requires, tools, version
+
+### Community 520 - "5. Android Navigation Patterns"
+Cohesion: 0.33
+Nodes (6): 5. Android Navigation Patterns, Back Navigation, Bottom Navigation, Navigation Components, Navigation Rail (Tablets), Top App Bar
+
+### Community 521 - "6. Material Components"
+Cohesion: 0.33
+Nodes (6): 6. Material Components, Buttons, Cards, Chips, Floating Action Button (FAB), Text Fields
+
+### Community 522 - "Slides"
+Cohesion: 0.33
+Nodes (5): References (Knowledge Base), Routing, Slides, Subcommands, When to Use
+
+### Community 524 - "probe-noimage-old/scenes.js"
+Cohesion: 0.60
+Nodes (5): card(), estTextWidth(), fitSize(), mindmap(), scene1()
+
+### Community 525 - "probe-noimage/scenes.js"
+Cohesion: 0.60
+Nodes (5): card(), conceptMindmap(), estTextWidth(), fitSize(), scene1()
+
+### Community 526 - "api-patterns"
+Cohesion: 0.40
+Nodes (5): allowedTools, path, scripts, version, api-patterns
+
+### Community 527 - "bash-linux"
+Cohesion: 0.40
+Nodes (5): allowedTools, path, scripts, version, bash-linux
+
+### Community 528 - "code-review-checklist"
+Cohesion: 0.40
+Nodes (5): allowedTools, path, scripts, version, code-review-checklist
+
+### Community 529 - "database-design"
+Cohesion: 0.40
+Nodes (5): allowedTools, path, scripts, version, database-design
+
+### Community 530 - "mcp-builder"
+Cohesion: 0.40
+Nodes (5): allowedTools, path, scripts, version, mcp-builder
+
+### Community 531 - "$type"
+Cohesion: 0.60
+Nodes (5): $type, $value, border, border, border
+
+### Community 532 - "radius"
+Cohesion: 0.60
+Nodes (5): radius, radius, radius, $type, $value
+
+### Community 533 - "lg"
+Cohesion: 0.60
+Nodes (5): lg, $type, $value, lg, lg
+
+### Community 534 - "sm"
+Cohesion: 0.60
+Nodes (5): sm, sm, sm, $type, $value
+
+### Community 535 - "1. Push Notifications"
+Cohesion: 0.40
+Nodes (5): 1. Push Notifications, Anti-Patterns, Platform Architecture, Push Types, Token Management
+
+### Community 536 - "3. Material Color System"
+Cohesion: 0.40
+Nodes (5): 3. Material Color System, Dark Theme, Dynamic Color (Material You), Error, Warning, Success Colors, Semantic Color Roles
+
+### Community 538 - "Mind-map probe"
+Cohesion: 0.40
+Nodes (4): Mind-map probe, scene1 {min=6}, scene2 {min=6}, scene3 {min=6}
+
+### Community 539 - "padding-y"
+Cohesion: 0.67
+Nodes (4): padding-y, padding-y, $type, $value
+
+### Community 540 - "xl"
+Cohesion: 0.67
+Nodes (4): xl, xl, $type, $value
+
+### Community 541 - "none"
+Cohesion: 0.67
+Nodes (4): $type, $value, none, none
+
+### Community 542 - "16"
+Cohesion: 0.67
+Nodes (3): $type, $value, 16
+
+### Community 543 - "1"
+Cohesion: 0.67
+Nodes (3): $type, $value, 1
+
+### Community 544 - "3"
+Cohesion: 0.67
+Nodes (3): $type, $value, 3
+
+### Community 545 - "8"
+Cohesion: 0.67
+Nodes (3): $type, $value, 8
+
+### Community 546 - "destructive"
+Cohesion: 0.67
+Nodes (3): destructive, $type, $value
+
+### Community 547 - "destructive-foreground"
+Cohesion: 0.67
+Nodes (3): destructive-foreground, $type, $value
+
+### Community 548 - "muted"
+Cohesion: 0.67
+Nodes (3): muted, $type, $value
+
+### Community 549 - "primary-foreground"
+Cohesion: 0.67
+Nodes (3): primary-foreground, $type, $value
+
+### Community 550 - "ring"
+Cohesion: 0.67
+Nodes (3): ring, $type, $value
+
+### Community 551 - "secondary-foreground"
+Cohesion: 0.67
+Nodes (3): secondary-foreground, $type, $value
+
 ## Knowledge Gaps
 - **2 isolated node(s):** `./lib/draw.mjs?v=1`, `./.private.js`
-  These have ≤1 connection - possible missing edges or undocumented components. (Counts symbols only; 4148 node(s) total have ≤1 connection when file, concept and rationale nodes are included.)
-- **44 thin communities (<3 nodes) omitted from report** — run `graphify query` to explore isolated nodes.
+  These have ≤1 connection - possible missing edges or undocumented components. (Counts symbols only; 5616 node(s) total have ≤1 connection when file, concept and rationale nodes are included.)
+- **69 thin communities (<3 nodes) omitted from report** — run `graphify query` to explore isolated nodes.
 
 ## Suggested Questions
 _Questions this graph is uniquely positioned to answer:_
 
-- **Why does `@supabase/supabase-js` connect `dependencies` to `pedagogicalMemory.ts`, `QuizSection`, `package.json`, `server.ts`?**
-  _High betweenness centrality (0.053) - this node is a cross-community bridge._
+- **Why does `sharp` connect `visualAssetExtractor.ts` to `package.json`, `project.js`?**
+  _High betweenness centrality (0.027) - this node is a cross-community bridge._
 - **Are the 2 inferred relationships involving `Stage` (e.g. with `5. خطة العمل المرحلية ومصفوفة الملفات الواجب تعديلها (Implementation Roadmap)` and `5. خطة العمل المرحلية ومصفوفة الملفات الواجب تعديلها (Implementation Roadmap)`) actually correct?**
   _`Stage` has 2 INFERRED edges - model-reasoned connections that need verification._
 - **What connects `./lib/draw.mjs?v=1`, `./.private.js` to the rest of the system?**
   _2 weakly-connected nodes found - possible documentation gaps or missing edges._
 - **Should `files` be split into smaller, more focused modules?**
   _Cohesion score 0.009009009009009009 - nodes in this community are weakly interconnected._
-- **Why does `Stage` connect `Stage` to `stage.js`, `project.js`, `hashStr`, `runtime.js`, `director.js`, `ui-kit.test.js`, `وثيقة التصميم المعماري وخطة العمل البرمجية لمحاكاة أسلوب "شخبطة" في محرك Explainroo (Architectural Blueprint & Implementation Plan)`, `Engine`, `وثيقة التصميم المعماري وخطة العمل البرمجية لمحاكاة أسلوب "شخبطة" في محرك Explainroo (Architectural Blueprint & Implementation Plan)`, `pathdata.js`?**
-  _High betweenness centrality (0.017) - this node is a cross-community bridge._
+- **Why does `@supabase/supabase-js` connect `@supabase/supabase-js` to `ref_fs`, `supabase.ts`, `package.json`, `server.ts`?**
+  _High betweenness centrality (0.022) - this node is a cross-community bridge._
 - **Are the 3 inferred relationships involving `useLanguage()` (e.g. with `15. `src/components/AuthenticBookletViewer.tsx`` and `18. `src/components/interactive/ExplainrooStudioView.tsx``) actually correct?**
   _`useLanguage()` has 3 INFERRED edges - model-reasoned connections that need verification._
 - **Should `components` be split into smaller, more focused modules?**
