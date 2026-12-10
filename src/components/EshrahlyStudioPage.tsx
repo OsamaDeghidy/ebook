@@ -108,10 +108,12 @@ const THEME_OPTIONS = [
 ];
 
 const VOICE_OPTIONS = [
-  { id: 'ar-XA-Wavenet-B', label: 'صوت معلم (واضح ونقي - موصى به)' },
-  { id: 'ar-XA-Wavenet-A', label: 'صوت معلمة (واضح ونقي - موصى به)' },
-  { id: 'ar-XA-Chirp3-HD-Fenrir', label: 'صوت معلم (عميق)' },
-  { id: 'ar-XA-Chirp3-HD-Aoede', label: 'صوت معلمة (دافئ)' }
+  { id: 'ar-XA-Chirp3-HD-Fenrir', label: 'صوت معلم - Google Chirp3 HD (عميق وطبيعي)' },
+  { id: 'ar-XA-Chirp3-HD-Aoede', label: 'صوت معلمة - Google Chirp3 HD (دافئ وطبيعي)' },
+  { id: 'ar-XA-Chirp3-HD-Charon', label: 'صوت معلم - Google Chirp3 HD (هادئ وواضح)' },
+  { id: 'ar-XA-Chirp3-HD-Kore', label: 'صوت معلمة - Google Chirp3 HD (واضح ومتزن)' },
+  { id: 'ar-XA-Wavenet-B', label: 'صوت معلم - Wavenet' },
+  { id: 'ar-XA-Wavenet-A', label: 'صوت معلمة - Wavenet' }
 ];
 
 const MUSIC_OPTIONS = [
