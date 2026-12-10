@@ -49,7 +49,7 @@ import { transpileSTEMToSpokenArabic } from "./server/services/arabicSTEMLexicon
 import { extractBookletCrops, CropMetadata, extractAndPersistChapterVisualCrops, ChapterVisualCrop } from "./server/services/visualAssetExtractor";
 import { inngest, allInngestFunctions, dispatchCloudRunJob } from "./server/inngest";
 import { serve } from "inngest/express";
-import { searchUnsplashPhotos } from "./server/services/unsplashService";
+import { searchUnsplashPhotos, findBookletUnsplashCover } from "./server/services/unsplashService";
 
 dotenv.config();
 
@@ -8737,6 +8737,27 @@ export async function runBackgroundEbookConversion(
       finalizedEbook.raw_full_text = extractedText;
     }
     finalizedEbook.source_file_url = fileUrl || savedLocalFile || (finalizedEbook as any).source_file_url || "";
+
+    // 🖼️ Auto-fetch a content-matched English-queried Unsplash cover for every generated booklet
+    if (!finalizedEbook.thumbnail_url) {
+      try {
+        const unsplashCover = await findBookletUnsplashCover(
+          {
+            title: finalizedEbook.title,
+            description: finalizedEbook.description,
+            category,
+            subcategory,
+            chapters: finalizedEbook.chapters
+          },
+          ai
+        );
+        if (unsplashCover) {
+          finalizedEbook.thumbnail_url = unsplashCover;
+        }
+      } catch (coverErr: any) {
+        console.warn("[Unsplash Cover] Non-blocking cover fetch failed:", coverErr?.message || coverErr);
+      }
+    }
 
     ebooks.push(finalizedEbook);
     saveEbooks(ebooks, finalizedEbook); // Persist to JSON db & sync target book to Supabase

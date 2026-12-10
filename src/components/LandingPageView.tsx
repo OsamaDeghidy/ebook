@@ -252,9 +252,9 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
                   className="group cursor-pointer overflow-hidden rounded-2xl border border-slate-200/80 bg-white transition-all hover:-translate-y-1 hover:border-indigo-300 hover:shadow-xl"
                 >
                   <div className="aspect-[16/10] w-full overflow-hidden bg-slate-100">
-                    {book.coverUrl ? (
+                    {book.thumbnail_url ? (
                       <img
-                        src={book.coverUrl}
+                        src={book.thumbnail_url}
                         alt={book.title}
                         className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
                       />
@@ -272,7 +272,7 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
                       {book.title}
                     </h3>
                     <div className="mt-3 flex items-center justify-between text-xs text-slate-500">
-                      <span>{book.author || 'أوسيرا AI'}</span>
+                      <span>{book.author_name || 'أوسيرا AI'}</span>
                       <span className="font-bold text-slate-800">
                         {book.price && Number(book.price) > 0 ? `${book.price} ج.م` : 'مجاني'}
                       </span>

@@ -103,6 +103,7 @@ export async function searchUnsplashPhotos(
     orientation?: "landscape" | "portrait" | "squarish";
     aiClient?: any;
     accessKey?: string;
+    skipTranslation?: boolean;
   }
 ): Promise<UnsplashPhotoResult[]> {
   const count = options?.count || 3;
@@ -114,8 +115,10 @@ export async function searchUnsplashPhotos(
     return [];
   }
 
-  // Translate to English keywords if needed
-  const englishQuery = await translateTopicToEnglishKeywords(query, options?.aiClient);
+  // Translate to English keywords if needed (Unsplash only understands English)
+  const englishQuery = options?.skipTranslation
+    ? query.replace(/[^a-zA-Z0-9\s-]/g, " ").trim() || "education learning"
+    : await translateTopicToEnglishKeywords(query, options?.aiClient);
   const cacheKey = `${englishQuery}_${count}_${orientation}`;
 
   if (queryCache.has(cacheKey)) {
@@ -156,4 +159,122 @@ export async function searchUnsplashPhotos(
     console.warn("[Unsplash Service] Search failed:", err?.message || err);
     return [];
   }
+}
+
+/**
+ * Generates a unique, content-matched English Unsplash cover URL for an Arabic/English booklet.
+ * Uses Gemini to extract visual English photography keywords from the booklet's title,
+ * description, category, and chapter titles, then selects a varied Unsplash photo.
+ */
+export async function findBookletUnsplashCover(
+  meta: {
+    title?: string;
+    description?: string;
+    category?: string;
+    subcategory?: string;
+    chapters?: Array<{ title?: string }>;
+  },
+  aiClient?: any
+): Promise<string | null> {
+  const title = (meta.title || "").trim();
+  const description = (meta.description || "").trim();
+  const category = (meta.subcategory || meta.category || "").trim();
+  const chapterTitles = (meta.chapters || [])
+    .slice(0, 4)
+    .map((c) => (c?.title || "").trim())
+    .filter(Boolean)
+    .join(" | ");
+
+  const rawContext = [title, category, chapterTitles, description.slice(0, 180)]
+    .filter(Boolean)
+    .join(" — ");
+
+  let englishQuery = "";
+
+  if (aiClient && rawContext) {
+    try {
+      const prompt = `You are selecting a cover photograph on Unsplash for an educational study booklet.
+Unsplash ONLY understands English search queries.
+Read the booklet details below and output ONLY 2 to 4 concrete, visual English search keywords that best match THIS specific booklet's topic (no Arabic, no quotes, no punctuation).
+Examples:
+- "الكيمياء العضوية - الهيدروكربونات" -> organic chemistry laboratory molecules
+- "تاريخ الدولة العباسية" -> islamic architecture ancient manuscript
+- "أساسيات البرمجة بلغة بايثون" -> python programming code laptop
+- "الفيزياء الكهربائية والمغناطيسية" -> physics electricity circuit experiment
+
+Booklet title: "${title}"
+Subject/Category: "${category}"
+Chapters: "${chapterTitles}"
+Summary: "${description.slice(0, 180)}"`;
+
+      const res = await aiClient.models.generateContent({
+        model: "gemini-2.5-flash",
+        contents: prompt
+      });
+      const cleaned = (res.text || "")
+        .trim()
+        .replace(/[^a-zA-Z0-9\s-]/g, " ")
+        .replace(/\s+/g, " ")
+        .trim()
+        .slice(0, 60);
+      if (cleaned.length >= 3) {
+        englishQuery = cleaned;
+      }
+    } catch (err: any) {
+      console.warn("[Unsplash Cover] AI English keyword extraction fallback:", err?.message || err);
+    }
+  }
+
+  if (!englishQuery) {
+    englishQuery = await translateTopicToEnglishKeywords(rawContext || "education", aiClient);
+  }
+
+  console.log(`[Unsplash Cover] Searching Unsplash for "${title}" using English query: "${englishQuery}"`);
+
+  let photos = await searchUnsplashPhotos(englishQuery, {
+    count: 10,
+    orientation: "landscape",
+    skipTranslation: true
+  });
+
+  // Fallback to broader 2-word query if overly specific query returned no hits
+  if (photos.length === 0) {
+    const words = englishQuery.split(/\s+/).filter(Boolean);
+    if (words.length > 2) {
+      photos = await searchUnsplashPhotos(words.slice(0, 2).join(" "), {
+        count: 8,
+        orientation: "landscape",
+        skipTranslation: true
+      });
+    }
+  }
+
+  if (photos.length === 0) {
+    const fallbackQuery = await translateTopicToEnglishKeywords(category || title || "education", aiClient);
+    photos = await searchUnsplashPhotos(fallbackQuery, {
+      count: 8,
+      orientation: "landscape",
+      skipTranslation: true
+    });
+  }
+
+  if (photos.length === 0) {
+    photos = await searchUnsplashPhotos("modern education study", {
+      count: 6,
+      orientation: "landscape",
+      skipTranslation: true
+    });
+  }
+
+  if (photos.length === 0) return null;
+
+  // Deterministic hash on title + chapters so different booklets pick distinct photos
+  const seedStr = `${title}:${chapterTitles}:${Date.now() % 1000}`;
+  let hash = 0;
+  for (let i = 0; i < seedStr.length; i++) {
+    hash = (hash * 31 + seedStr.charCodeAt(i)) >>> 0;
+  }
+  const chosen = photos[hash % photos.length];
+  console.log(`[Unsplash Cover] Selected photo ${chosen.id} for "${title}": ${chosen.url}`);
+  return chosen.url;
 }
