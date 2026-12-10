@@ -6627,6 +6627,21 @@ app.get("/api/ebooks/:bookId/chapters/:chapterId/videos", async (req, res) => {
 // 🎬 ESHRAHLY STUDIO (اشرحلي): Teacher-Directed Explainroo Video Builder & Library
 // ============================================================================
 const ESHRAHLY_DB_FILE = path.join(process.cwd(), "data", "eshrahly-videos.json");
+const ESHRAHLY_GCS_KEY = "metadata/eshrahly-videos.json";
+let eshrahlyHydratedFromGcs = false;
+
+function getEshrahlyGcsClient(): S3Client | null {
+  if (!process.env.GCS_ACCESS_KEY || !process.env.GCS_SECRET_KEY) return null;
+  return new S3Client({
+    endpoint: "https://storage.googleapis.com",
+    region: "auto",
+    credentials: {
+      accessKeyId: process.env.GCS_ACCESS_KEY,
+      secretAccessKey: process.env.GCS_SECRET_KEY
+    },
+    forcePathStyle: true
+  });
+}
 
 function loadEshrahlyVideos(): any[] {
   try {
@@ -6638,6 +6653,30 @@ function loadEshrahlyVideos(): any[] {
   return [];
 }
 
+async function hydrateEshrahlyVideosFromGcs(): Promise<any[]> {
+  const local = loadEshrahlyVideos();
+  if (eshrahlyHydratedFromGcs || local.length > 0) return local;
+  eshrahlyHydratedFromGcs = true;
+  const s3 = getEshrahlyGcsClient();
+  if (!s3) return local;
+  try {
+    const resp = await s3.send(new GetObjectCommand({
+      Bucket: process.env.GCS_BUCKET_NAME || "ebookstoreg-osaera",
+      Key: ESHRAHLY_GCS_KEY
+    }));
+    const raw = await resp.Body?.transformToString("utf8");
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed) && parsed.length > 0) {
+        fs.mkdirSync(path.dirname(ESHRAHLY_DB_FILE), { recursive: true });
+        fs.writeFileSync(ESHRAHLY_DB_FILE, JSON.stringify(parsed, null, 2), "utf8");
+        return parsed;
+      }
+    }
+  } catch { }
+  return local;
+}
+
 function saveEshrahlyVideos(items: any[]) {
   try {
     fs.mkdirSync(path.dirname(ESHRAHLY_DB_FILE), { recursive: true });
@@ -6645,11 +6684,20 @@ function saveEshrahlyVideos(items: any[]) {
   } catch (err) {
     console.warn("[Eshrahly DB Save Warning]:", err);
   }
+  const s3 = getEshrahlyGcsClient();
+  if (s3) {
+    s3.send(new PutObjectCommand({
+      Bucket: process.env.GCS_BUCKET_NAME || "ebookstoreg-osaera",
+      Key: ESHRAHLY_GCS_KEY,
+      Body: JSON.stringify(items, null, 2),
+      ContentType: "application/json"
+    })).catch((err) => console.warn("[Eshrahly GCS Sync Warning]:", err?.message || err));
+  }
 }
 
-app.get("/api/eshrahly/videos", (req, res) => {
+app.get("/api/eshrahly/videos", async (req, res) => {
   const teacherEmail = String(req.query.email || "").trim().toLowerCase();
-  const all = loadEshrahlyVideos();
+  const all = await hydrateEshrahlyVideosFromGcs();
   const filtered = teacherEmail
     ? all.filter((v) => !v.teacherEmail || String(v.teacherEmail).toLowerCase() === teacherEmail)
     : all;
