@@ -800,14 +800,14 @@ function AppContent() {
 
   return (
     <div className="min-h-screen bg-gray-50 text-gray-900 flex flex-col font-sans selection:bg-teal-500 selection:text-white" dir={dir}>
-      {/* 🌟 GLOBAL SAAS NAVBAR (Dynamic White-Label & Responsive Design) */}
-      <header className="bg-white/95 border-b border-gray-200 sticky top-0 z-40 px-3 sm:px-6 py-3 backdrop-blur-md flex items-center justify-between print:hidden">
+      {/* GLOBAL SAAS NAVBAR (ui-ux-pro-max AI-Native Glassmorphic Header) */}
+      <header className="bg-white/85 border-b border-[#DDD6FE] sticky top-0 z-40 px-3 sm:px-6 py-3 backdrop-blur-xl shadow-[0_2px_20px_-6px_rgba(124,58,237,0.12)] flex items-center justify-between print:hidden">
         
         {/* BRAND LOGO & TITLE */}
         <div className="flex items-center gap-2.5 sm:gap-3 shrink-0">
-          <Link to="/" className="flex items-center gap-2.5 sm:gap-3 cursor-pointer group">
+          <Link to="/" className="flex items-center gap-2.5 sm:gap-3 cursor-pointer group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED] rounded-2xl">
             {platformConfig.brandLogoUrl ? (
-              <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-2xl bg-white border border-slate-200/80 shadow-xs flex items-center justify-center p-1 overflow-hidden shrink-0 group-hover:scale-105 transition">
+              <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-2xl bg-white border border-[#DDD6FE] shadow-xs flex items-center justify-center p-1 overflow-hidden shrink-0 group-hover:scale-105 transition-transform duration-200">
                 <img 
                   src={platformConfig.brandLogoUrl} 
                   alt={platformConfig.brandName} 
@@ -819,35 +819,35 @@ function AppContent() {
                 />
               </div>
             ) : (
-              <div className="w-9 h-9 sm:w-10 sm:h-10 bg-gradient-to-tr from-sky-600 to-indigo-600 rounded-2xl flex items-center justify-center shadow-md shadow-sky-500/25 text-white font-black text-lg sm:text-xl shrink-0 group-hover:scale-105 transition">
+              <div className="w-9 h-9 sm:w-10 sm:h-10 bg-gradient-to-tr from-[#7C3AED] to-[#0891B2] rounded-2xl flex items-center justify-center shadow-md shadow-violet-600/25 text-white font-black text-lg sm:text-xl shrink-0 group-hover:scale-105 transition-transform duration-200">
                 {platformConfig.brandName ? platformConfig.brandName.charAt(0) : 'أ'}
               </div>
             )}
 
             <div className="text-start">
               <div className="flex items-center gap-1.5">
-                <span className="font-black text-sm sm:text-lg text-slate-900 tracking-tight leading-none line-clamp-1 max-w-[140px] sm:max-w-[200px] md:max-w-none">
+                <span className="font-black text-sm sm:text-lg text-[#1E1B4B] tracking-tight leading-none line-clamp-1 max-w-[140px] sm:max-w-[200px] md:max-w-none">
                   {platformConfig.brandName}
                 </span>
-                <span className="hidden sm:inline-flex text-[9px] sm:text-[10px] font-black bg-sky-50 text-sky-700 border border-sky-200 px-1.5 py-0.5 rounded-md shrink-0">
+                <span className="hidden sm:inline-flex text-[9px] sm:text-[10px] font-black bg-[#FAF5FF] text-[#7C3AED] border border-[#DDD6FE] px-1.5 py-0.5 rounded-md shrink-0">
                   AI LMS
                 </span>
               </div>
-              <p className="text-[11px] text-slate-500 font-bold hidden xs:block line-clamp-1 max-w-[160px] sm:max-w-[240px] md:max-w-none mt-0.5">
+              <p className="text-[11px] text-[#475569] font-bold hidden xs:block line-clamp-1 max-w-[160px] sm:max-w-[240px] md:max-w-none mt-0.5">
                 {platformConfig.brandSubtitle}
               </p>
             </div>
           </Link>
         </div>
 
-        {/* 🌟 DESKTOP NAVIGATION LINKS (Exactly 3 clean core links: الرئيسية | المتجر | فيديوهات قصيرة) */}
-        <nav className="hidden md:flex items-center gap-1.5 text-xs font-bold">
+        {/* DESKTOP NAVIGATION PILLS */}
+        <nav className="hidden md:flex items-center gap-1 p-1 bg-[#FAF5FF] border border-[#DDD6FE] rounded-2xl text-xs font-bold">
           <Link
             to="/"
-            className={`px-3.5 py-2 rounded-xl transition ${
+            className={`px-4 py-2 rounded-xl transition-all duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED] ${
               isLandingPage
-                ? 'bg-slate-900 text-white font-black shadow-xs'
-                : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100/80'
+                ? 'bg-gradient-to-r from-[#7C3AED] to-[#0891B2] text-white font-black shadow-sm shadow-violet-600/20'
+                : 'text-[#475569] hover:text-[#1E1B4B] hover:bg-white/90'
             }`}
           >
             {t('nav.home', 'الرئيسية')}
@@ -855,16 +855,16 @@ function AppContent() {
 
           <Link
             to="/marketplace"
-            className={`px-3.5 py-2 rounded-xl transition flex items-center gap-1.5 ${
+            className={`px-4 py-2 rounded-xl transition-all duration-200 flex items-center gap-1.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED] ${
               location.pathname === '/marketplace'
-                ? 'bg-slate-900 text-white font-black shadow-xs'
-                : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100/80'
+                ? 'bg-gradient-to-r from-[#7C3AED] to-[#0891B2] text-white font-black shadow-sm shadow-violet-600/20'
+                : 'text-[#475569] hover:text-[#1E1B4B] hover:bg-white/90'
             }`}
           >
-            <BookOpen className="w-3.5 h-3.5 text-teal-600" />
+            <BookOpen className={`w-3.5 h-3.5 ${location.pathname === '/marketplace' ? 'text-white' : 'text-[#0891B2]'}`} />
             <span>{t('nav.marketplace', 'المتجر والمقررات')}</span>
             <span className={`px-1.5 py-0.5 rounded-full text-[10px] font-black ${
-              location.pathname === '/marketplace' ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-600'
+              location.pathname === '/marketplace' ? 'bg-white/20 text-white' : 'bg-white text-[#7C3AED] border border-[#DDD6FE]'
             }`}>
               {ebooks.length}
             </span>
@@ -874,29 +874,29 @@ function AppContent() {
           {platformConfig.showReels && (
             <Link
               to="/reels"
-              className={`px-3.5 py-2 rounded-xl transition flex items-center gap-1.5 ${
+              className={`px-4 py-2 rounded-xl transition-all duration-200 flex items-center gap-1.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED] ${
                 location.pathname === '/reels'
-                  ? 'bg-slate-900 text-white font-black shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100/80'
+                  ? 'bg-gradient-to-r from-[#7C3AED] to-[#0891B2] text-white font-black shadow-sm shadow-violet-600/20'
+                  : 'text-[#475569] hover:text-[#1E1B4B] hover:bg-white/90'
               }`}
             >
-              <Sparkles className="w-3.5 h-3.5 text-purple-500" />
-              <span>فيديوهات قصيرة 🎬</span>
+              <Sparkles className={`w-3.5 h-3.5 ${location.pathname === '/reels' ? 'text-white' : 'text-[#7C3AED]'}`} />
+              <span>فيديوهات قصيرة</span>
             </Link>
           )}
         </nav>
 
-        {/* 🌟 LEFT ACTION CONTROLS & AUTH (Cart + Profile + Menu) */}
-        <div className="flex items-center gap-1 sm:gap-2">
-          {/* 🛒 MY BOOKS / CART ICON (Direct jump to enrolled & purchased materials) */}
+        {/* LEFT ACTION CONTROLS & AUTH */}
+        <div className="flex items-center gap-1.5 sm:gap-2">
+          {/* MY BOOKS / CART ICON */}
           <Link
             to="/marketplace?tab=my_library"
-            className="relative p-2 text-slate-700 hover:text-slate-900 hover:bg-slate-100 rounded-xl transition flex items-center justify-center cursor-pointer"
+            className="relative p-2 text-[#475569] hover:text-[#1E1B4B] hover:bg-[#FAF5FF] border border-transparent hover:border-[#DDD6FE] rounded-xl transition-all duration-200 flex items-center justify-center cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED]"
             title="مقرراتي المشترك بها والمشتريات"
           >
-            <ShoppingCart className="w-5 h-5 text-slate-700" />
+            <ShoppingCart className="w-5 h-5" />
             {ebooks.filter(b => b.is_published).length > 0 && (
-              <span className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-teal-500 ring-2 ring-white" />
+              <span className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-[#0891B2] ring-2 ring-white" />
             )}
           </Link>
 
@@ -1038,10 +1038,11 @@ function AppContent() {
             </div>
           ) : (
             <button
+              type="button"
               onClick={() => setIsAuthModalOpen(true)}
-              className="hidden md:flex px-3.5 py-2 bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs rounded-xl shadow-xs transition active:scale-95 items-center gap-1.5 cursor-pointer"
+              className="hidden md:flex px-4 py-2 bg-gradient-to-r from-[#7C3AED] to-[#0891B2] hover:opacity-95 text-white font-black text-xs rounded-xl shadow-md shadow-violet-600/20 transition-all duration-200 active:scale-95 items-center gap-1.5 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED]"
             >
-              <User className="w-3.5 h-3.5 text-teal-400" />
+              <User className="w-3.5 h-3.5 text-white" />
               <span>{t('nav.sign_in', 'تسجيل الدخول')}</span>
             </button>
           )}
