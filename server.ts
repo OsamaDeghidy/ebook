@@ -1625,10 +1625,64 @@ app.get("/api/admin/gemini/health", async (req, res) => {
 });
 
 // 1. Get all ebooks (Slim Catalog by default for instant 50ms rendering)
+/**
+ * Signs a private GCS object URL (`https://storage.googleapis.com/<bucket>/<key>`)
+ * with an HMAC-SHA1 V2 GET signature so only the app backend grants read access
+ * while Public Access Prevention stays enforced on the bucket.
+ */
+function signGcsReadUrlIfNeeded(rawUrl: string): string {
+  if (!rawUrl || typeof rawUrl !== "string") return rawUrl;
+  const accessKey = process.env.GCS_ACCESS_KEY;
+  const secretKey = process.env.GCS_SECRET_KEY;
+  if (!accessKey || !secretKey) return rawUrl;
+  const targetBucket = process.env.GCS_BUCKET_NAME || "ebookstoreg-osaera";
+  const prefix = `https://storage.googleapis.com/${targetBucket}/`;
+  if (!rawUrl.startsWith(prefix) || rawUrl.includes("GoogleAccessId=")) return rawUrl;
+  const key = rawUrl.slice(prefix.length).split("?")[0];
+  const expires = Math.floor(Date.now() / 1000) + 21600; // 6 hours
+  const stringToSign = ["GET", "", "", expires, `/${targetBucket}/${key}`].join("\n");
+  const signature = crypto.createHmac("sha1", secretKey).update(stringToSign).digest("base64");
+  return `${prefix}${key}?GoogleAccessId=${encodeURIComponent(accessKey)}&Expires=${expires}&Signature=${encodeURIComponent(signature)}`;
+}
+
+function withSignedVideoUrls(v: any): any {
+  if (!v || typeof v !== "object") return v;
+  return {
+    ...v,
+    videoUrl: v.videoUrl ? signGcsReadUrlIfNeeded(v.videoUrl) : v.videoUrl,
+    url: v.url ? signGcsReadUrlIfNeeded(v.url) : v.url
+  };
+}
+
+function withSignedBookMediaUrls(book: any): any {
+  if (!book || typeof book !== "object") return book;
+  return {
+    ...book,
+    source_file_url: book.source_file_url ? signGcsReadUrlIfNeeded(book.source_file_url) : book.source_file_url,
+    preview_video_url: book.preview_video_url ? signGcsReadUrlIfNeeded(book.preview_video_url) : book.preview_video_url,
+    blueprint: book.blueprint
+      ? {
+          ...book.blueprint,
+          source_file_url: book.blueprint.source_file_url
+            ? signGcsReadUrlIfNeeded(book.blueprint.source_file_url)
+            : book.blueprint.source_file_url
+        }
+      : book.blueprint,
+    chapters: Array.isArray(book.chapters)
+      ? book.chapters.map((c: any) => ({
+          ...c,
+          video_url: c.video_url ? signGcsReadUrlIfNeeded(c.video_url) : c.video_url,
+          explainroo_video_url: c.explainroo_video_url ? signGcsReadUrlIfNeeded(c.explainroo_video_url) : c.explainroo_video_url,
+          videos: Array.isArray(c.videos) ? c.videos.map(withSignedVideoUrls) : c.videos
+        }))
+      : book.chapters
+  };
+}
+
 app.get("/api/ebooks", (req, res) => {
   const isFull = req.query.full === "true";
   if (isFull) {
-    return res.json(ebooks);
+    return res.json(ebooks.map(withSignedBookMediaUrls));
   }
 
   // Ultra-fast slim catalog (reduces payload by 99% for instantaneous marketplace rendering)
@@ -1647,15 +1701,15 @@ app.get("/api/ebooks", (req, res) => {
     price: Number(b.price) || 0,
     is_external: !!b.is_external,
     external_url: b.external_url,
-    preview_video_url: b.preview_video_url,
+    preview_video_url: b.preview_video_url ? signGcsReadUrlIfNeeded(b.preview_video_url) : b.preview_video_url,
     is_published: b.is_published !== false,
     thumbnail_url: b.thumbnail_url || 'https://images.unsplash.com/photo-1532012197267-da84d127e765?auto=format&fit=crop&w=800&q=80',
     rating: b.rating || 5.0,
     reviews_count: b.reviews_count || 120,
     created_at: b.created_at || b.createdAt,
     tags: b.tags || ['كتاب_تفاعلي'],
-    source_file_url: b.source_file_url || (b.blueprint as any)?.source_file_url || null,
-    blueprint: b.blueprint ? { total_lessons: b.blueprint.total_lessons, is_scanned_pdf: b.blueprint.is_scanned_pdf, total_pdf_pages: b.blueprint.total_pdf_pages, source_file_url: b.blueprint.source_file_url } : null,
+    source_file_url: (b.source_file_url || (b.blueprint as any)?.source_file_url) ? signGcsReadUrlIfNeeded(b.source_file_url || (b.blueprint as any)?.source_file_url) : null,
+    blueprint: b.blueprint ? { total_lessons: b.blueprint.total_lessons, is_scanned_pdf: b.blueprint.is_scanned_pdf, total_pdf_pages: b.blueprint.total_pdf_pages, source_file_url: b.blueprint.source_file_url ? signGcsReadUrlIfNeeded(b.blueprint.source_file_url) : b.blueprint.source_file_url } : null,
     chapters_count: (b.chapters || []).length,
     chapters: (b.chapters || []).map((c: any) => ({
       id: c.id,
@@ -1694,7 +1748,7 @@ app.get("/api/ebooks/:id", async (req, res) => {
   if (!ebook) {
     return res.status(404).json({ error: "Ebook not found" });
   }
-  res.json(ebook);
+  res.json(withSignedBookMediaUrls(ebook));
 });
 
 // 3. Delete ebook and cascade delete all associated reels & assets
@@ -2423,7 +2477,7 @@ app.get("/api/explainroo/chapter-status/:chapterId", async (req, res) => {
     status: isReady ? "ready" : (liveProgress?.status || "idle"),
     step: liveProgress?.step || (isReady ? "الفيديو جاهز للمشاهدة" : "في انتظار التوليد"),
     progress: liveProgress?.progress ?? (isReady ? 100 : 0),
-    videoUrl,
+    videoUrl: videoUrl ? signGcsReadUrlIfNeeded(videoUrl) : null,
     youtubeUrl,
     sizeMb,
     error: liveProgress?.error
@@ -2496,7 +2550,7 @@ app.get("/api/explainroo/chapter-video-status/:bookId/:chapterId", (req, res) =>
     status: isReady ? "ready" : (liveProgress?.status || "idle"),
     step: liveProgress?.step || (isReady ? "الفيديو جاهز للمشاهدة" : "في انتظار التوليد"),
     progress: liveProgress?.progress ?? (isReady ? 100 : 0),
-    videoUrl,
+    videoUrl: videoUrl ? signGcsReadUrlIfNeeded(videoUrl) : null,
     youtubeUrl,
     sizeMb,
     error: liveProgress?.error
@@ -6499,7 +6553,7 @@ app.get("/api/ebooks/:bookId/chapters/:chapterId/videos", async (req, res) => {
 
   res.json({
     success: true,
-    videos: rawVideos.filter((v: any) => isRealRenderedVideo(v))
+    videos: rawVideos.filter((v: any) => isRealRenderedVideo(v)).map(withSignedVideoUrls)
   });
 });
 
