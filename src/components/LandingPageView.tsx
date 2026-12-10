@@ -411,179 +411,218 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
     <div className="w-full text-right font-sans selection:bg-teal-500 selection:text-white overflow-x-hidden bg-slate-50/50" dir={dir}>
       <SeoStructuredData type="landing" platformName={platformConfig.brandName || 'Ebook Osera AI'} />
 
-      {/* 🌟 1. INTERACTIVE LIVE HERO SECTION (محاكي حي بالصوت الحقيقي المسموع) */}
-      <section className="relative overflow-hidden pt-8 pb-16 lg:pt-16 lg:pb-24 bg-gradient-to-b from-indigo-950 via-slate-950 to-slate-900 text-white border-b border-indigo-950">
-        <div className="absolute top-0 right-1/4 w-96 h-96 bg-teal-500/10 rounded-full blur-3xl pointer-events-none" />
-        <div className="absolute bottom-0 left-10 w-96 h-96 bg-indigo-500/15 rounded-full blur-3xl pointer-events-none" />
+      {/* 1. AI-NATIVE INTERACTIVE LIVE HERO SECTION */}
+      <section className="relative overflow-hidden pt-10 pb-16 lg:pt-16 lg:pb-24 bg-[#0B0F19] text-white border-b border-violet-500/20">
+        <div className="absolute -top-24 right-1/4 w-[28rem] h-[28rem] bg-violet-600/20 rounded-full blur-3xl pointer-events-none" />
+        <div className="absolute -bottom-24 left-10 w-[26rem] h-[26rem] bg-cyan-500/15 rounded-full blur-3xl pointer-events-none" />
 
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 relative z-10">
 
-          {/* 🌟 AUDIENCE SWITCHER (EL MAESTRO AXIS 4) */}
-          <div className="flex items-center justify-center mb-8">
-            <div className="inline-flex p-1.5 bg-slate-900/90 border border-indigo-500/40 rounded-2xl shadow-xl backdrop-blur-md">
+          {/* AUDIENCE SWITCHER */}
+          <div className="flex items-center justify-center mb-10">
+            <div className="inline-flex p-1.5 bg-slate-900/90 border border-violet-500/30 rounded-2xl shadow-xl backdrop-blur-md">
               <button
+                type="button"
                 onClick={() => setHeroAudience('student')}
-                className={`px-5 py-2.5 rounded-xl font-black text-xs sm:text-sm flex items-center gap-2 transition cursor-pointer ${
+                className={`px-5 py-2.5 rounded-xl font-bold text-xs sm:text-sm flex items-center gap-2 transition-all duration-200 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-400 ${
                   heroAudience === 'student'
-                    ? 'bg-gradient-to-r from-teal-500 to-indigo-600 text-white shadow-md'
+                    ? 'bg-gradient-to-r from-violet-600 to-cyan-600 text-white shadow-lg shadow-violet-600/25'
                     : 'text-slate-400 hover:text-white'
                 }`}
               >
                 <GraduationCap className="w-4 h-4" />
-                <span>أنا طالب أبحث عن التفوق 🎓</span>
+                <span>أنا طالب أبحث عن التفوق</span>
               </button>
 
               <button
+                type="button"
                 onClick={() => setHeroAudience('teacher')}
-                className={`px-5 py-2.5 rounded-xl font-black text-xs sm:text-sm flex items-center gap-2 transition cursor-pointer ${
+                className={`px-5 py-2.5 rounded-xl font-bold text-xs sm:text-sm flex items-center gap-2 transition-all duration-200 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400 ${
                   heroAudience === 'teacher'
-                    ? 'bg-gradient-to-r from-amber-500 to-rose-600 text-white shadow-md'
+                    ? 'bg-gradient-to-r from-amber-500 to-rose-600 text-white shadow-lg shadow-rose-600/25'
                     : 'text-slate-400 hover:text-white'
                 }`}
               >
                 <Briefcase className="w-4 h-4" />
-                <span>أنا معلم / صانع محتوى 💼</span>
+                <span>أنا معلم / صانع محتوى</span>
               </button>
             </div>
           </div>
 
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-center">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-12 items-center">
             
             {/* RIGHT COLUMN: PUNCHY HEADLINE & CTA */}
             <div className="lg:col-span-6 space-y-6 text-center lg:text-right">
               {heroAudience === 'student' ? (
                 <>
-                  <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-indigo-900/80 border border-indigo-500/40 text-teal-300 text-xs font-black shadow-lg shadow-indigo-950/50">
-                    <span className="w-2 h-2 rounded-full bg-teal-400 animate-ping" />
-                    <span>مساعدك الدراسي الذكي الشامل بالذكاء الاصطناعي ✨</span>
+                  <div className="inline-flex items-center gap-2.5 px-4 py-1.5 rounded-full bg-violet-950/90 border border-violet-400/30 text-cyan-300 text-xs font-bold shadow-lg shadow-violet-950/50">
+                    <span className="w-2 h-2 rounded-full bg-cyan-400 motion-safe:animate-ping" />
+                    <Sparkles className="w-3.5 h-3.5 text-violet-300" />
+                    <span>مساعدك الدراسي الذكي الشامل بالذكاء الاصطناعي</span>
                   </div>
 
-                  <h1 className="text-3xl sm:text-5xl lg:text-5xl font-black text-white leading-[1.3] tracking-tight">
+                  <h1 className="text-3xl sm:text-5xl lg:text-[3.25rem] font-black text-white leading-[1.25] tracking-tight">
                     حوّل أي مذكرة أو كتاب إلى{' '}
-                    <span className="text-transparent bg-clip-text bg-gradient-to-r from-teal-400 via-teal-300 to-indigo-300">
-                      تجربة تعليمية حيّة في ثوانٍ!
+                    <span className="text-transparent bg-clip-text bg-gradient-to-r from-cyan-400 via-violet-300 to-violet-400">
+                      تجربة تعليمية حيّة في ثوانٍ
                     </span>
                   </h1>
 
                   <p className="text-sm sm:text-base text-slate-300 font-medium leading-relaxed max-w-xl mx-auto lg:mx-0">
-                    مساعدك الذكي لإنجاز المذاكرة: بودكاست صوتي مسموع بين شخصيتين (كريم وفرح)، معامل تفاعلية حية، خرائط ذهنية لكل درس، وامتحانات موقوتة بنماذج إجابة معتمدة.
+                    منصة متكاملة لإنجاز المذاكرة: شرح فيديو بالسبورة البيضاء، بودكاست صوتي مسموع بين كريم وفرح، معامل تفاعلية، خرائط ذهنية لكل درس، وامتحانات موقوتة بنماذج إجابة معتمدة.
                   </p>
 
                   {/* Primary Dual CTA Buttons */}
                   <div className="flex flex-wrap items-center justify-center lg:justify-start gap-3.5 pt-2">
                     <button
+                      type="button"
                       onClick={onOpenAuth}
-                      className="px-7 py-3.5 bg-gradient-to-r from-teal-500 via-teal-400 to-indigo-500 hover:from-teal-400 hover:to-indigo-400 text-slate-950 font-black text-sm sm:text-base rounded-2xl shadow-xl shadow-teal-500/25 hover:shadow-teal-500/40 transition transform hover:-translate-y-0.5 active:translate-y-0 flex items-center gap-2.5 cursor-pointer"
+                      className="px-7 py-3.5 bg-gradient-to-r from-violet-600 via-indigo-600 to-cyan-600 hover:from-violet-500 hover:to-cyan-500 text-white font-black text-sm sm:text-base rounded-2xl shadow-xl shadow-violet-600/30 hover:shadow-cyan-500/30 transition-all duration-200 transform hover:-translate-y-0.5 active:translate-y-0 flex items-center gap-2.5 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400"
                     >
-                      <Sparkles className="w-5 h-5 text-slate-950" />
-                      <span>جرّب مجاناً الآن 🚀</span>
-                      <ArrowLeft className="w-4 h-4 text-slate-950" />
+                      <Sparkles className="w-5 h-5 text-cyan-200" />
+                      <span>جرّب مجاناً الآن</span>
+                      <ArrowLeft className="w-4 h-4 text-white" />
                     </button>
 
                     <button
-                      onClick={() => setIsVideoModalOpen(true)}
-                      className="px-6 py-3.5 bg-white/10 hover:bg-white/15 text-white font-bold text-sm sm:text-base rounded-2xl border border-white/20 backdrop-blur-md transition flex items-center gap-2 cursor-pointer"
+                      type="button"
+                      onClick={() => navigate('/marketplace')}
+                      className="px-6 py-3.5 bg-white/10 hover:bg-white/15 text-white font-bold text-sm sm:text-base rounded-2xl border border-white/20 backdrop-blur-md transition-all duration-200 flex items-center gap-2 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-400"
                     >
-                      <Play className="w-4 h-4 text-teal-300 fill-teal-300" />
-                      <span>شاهد كيف يعمل في دقيقة ▶</span>
+                      <BookOpen className="w-4 h-4 text-cyan-300" />
+                      <span>تصفح المكتبة</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setIsVideoModalOpen(true)}
+                      className="px-5 py-3.5 bg-slate-900/80 hover:bg-slate-800 text-slate-200 font-bold text-sm rounded-2xl border border-slate-700/80 transition-all duration-200 flex items-center gap-2 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400"
+                    >
+                      <Play className="w-4 h-4 text-cyan-400 fill-cyan-400" />
+                      <span>شاهد كيف يعمل</span>
                     </button>
                   </div>
                 </>
               ) : (
                 <>
-                  <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-amber-950/80 border border-amber-500/40 text-amber-300 text-xs font-black shadow-lg">
-                    <span className="w-2 h-2 rounded-full bg-amber-400 animate-ping" />
-                    <span>منصة المعلم الرقمي المتكاملة لحماية ونشر المذكرات 🛡️</span>
+                  <div className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-amber-950/80 border border-amber-500/40 text-amber-300 text-xs font-bold shadow-lg">
+                    <span className="w-2 h-2 rounded-full bg-amber-400 motion-safe:animate-ping" />
+                    <ShieldCheck className="w-3.5 h-3.5 text-amber-300" />
+                    <span>منصة المعلم الرقمي المتكاملة لحماية ونشر المذكرات</span>
                   </div>
 
-                  <h1 className="text-3xl sm:text-5xl lg:text-5xl font-black text-white leading-[1.3] tracking-tight">
+                  <h1 className="text-3xl sm:text-5xl lg:text-[3.25rem] font-black text-white leading-[1.25] tracking-tight">
                     حوّل مذكراتك إلى{' '}
-                    <span className="text-transparent bg-clip-text bg-gradient-to-r from-amber-400 via-rose-300 to-indigo-300">
-                      أكاديمية تفاعلية واحمِ ملكيتك الفكرية!
+                    <span className="text-transparent bg-clip-text bg-gradient-to-r from-amber-300 via-rose-300 to-violet-300">
+                      أكاديمية تفاعلية واحمِ ملكيتك الفكرية
                     </span>
                   </h1>
 
                   <p className="text-sm sm:text-base text-slate-300 font-medium leading-relaxed max-w-xl mx-auto lg:mx-0">
-                    حماية تامة من التسريب، توليد بنوك أسئلة وامتحانات مطبوعة آلياً، رادار لحظي لكشف تعثر الطلاب ونقاط الاختناق، وسحب فوري لصافي أرباحك بنسبة 85% عبر فودافون كاش وإنستاباي.
+                    حماية تامة من التسريب، توليد فيديوهات شرح وبنوك أسئلة وامتحانات مطبوعة آلياً، رادار لحظي لكشف تعثر الطلاب، وسحب فوري لصافي أرباحك بنسبة 85% عبر فودافون كاش وإنستاباي.
                   </p>
 
                   {/* Primary Dual CTA Buttons */}
                   <div className="flex flex-wrap items-center justify-center lg:justify-start gap-3.5 pt-2">
                     <button
+                      type="button"
                       onClick={onOpenAuth}
-                      className="px-7 py-3.5 bg-gradient-to-r from-amber-500 via-rose-500 to-indigo-600 hover:from-amber-400 hover:to-indigo-500 text-white font-black text-sm sm:text-base rounded-2xl shadow-xl shadow-rose-500/25 transition transform hover:-translate-y-0.5 active:translate-y-0 flex items-center gap-2.5 cursor-pointer"
+                      className="px-7 py-3.5 bg-gradient-to-r from-amber-500 via-rose-500 to-violet-600 hover:from-amber-400 hover:to-violet-500 text-white font-black text-sm sm:text-base rounded-2xl shadow-xl shadow-rose-500/25 transition-all duration-200 transform hover:-translate-y-0.5 active:translate-y-0 flex items-center gap-2.5 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
                     >
                       <Briefcase className="w-5 h-5 text-white" />
-                      <span>انضم كمعلم معتمد 💼</span>
+                      <span>انضم كمعلم معتمد</span>
                       <ArrowLeft className="w-4 h-4 text-white" />
                     </button>
 
                     <button
+                      type="button"
                       onClick={() => navigate('/admin')}
-                      className="px-6 py-3.5 bg-white/10 hover:bg-white/15 text-white font-bold text-sm sm:text-base rounded-2xl border border-white/20 backdrop-blur-md transition flex items-center gap-2 cursor-pointer"
+                      className="px-6 py-3.5 bg-white/10 hover:bg-white/15 text-white font-bold text-sm sm:text-base rounded-2xl border border-white/20 backdrop-blur-md transition-all duration-200 flex items-center gap-2 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
                     >
                       <BarChart3 className="w-4 h-4 text-amber-300" />
-                      <span>استكشف رادار كشف التعثر 📊</span>
+                      <span>استكشف رادار كشف التعثر</span>
                     </button>
                   </div>
                 </>
               )}
 
               {/* Trust Indicators */}
-              <div className="pt-4 flex flex-wrap items-center justify-center lg:justify-start gap-5 text-xs font-bold text-slate-400 border-t border-slate-800/80">
+              <div className="pt-4 flex flex-wrap items-center justify-center lg:justify-start gap-5 text-xs font-bold text-slate-300 border-t border-slate-800/80">
                 <div className="flex items-center gap-1.5">
-                  <CheckCircle2 className="w-4 h-4 text-emerald-400" />
-                  <span>50+ مقرر تفاعلي معتمد</span>
+                  <CheckCircle2 className="w-4 h-4 text-cyan-400" />
+                  <span>{books.length > 0 ? `${books.length}+` : '50+'} مقرر تفاعلي معتمد</span>
                 </div>
                 <div className="flex items-center gap-1.5">
                   <Star className="w-4 h-4 text-amber-400 fill-amber-400" />
                   <span>+15,000 طالب نشط</span>
                 </div>
                 <div className="flex items-center gap-1.5">
-                  <ShieldCheck className="w-4 h-4 text-teal-400" />
+                  <ShieldCheck className="w-4 h-4 text-violet-400" />
                   <span>100% حماية ملكية فكرية وعائد 85%</span>
                 </div>
               </div>
             </div>
 
-            {/* LEFT COLUMN: LIVE DUAL-SPEAKER PODCAST SIMULATOR (WITH ACTUAL AUDIBLE SPEECH) */}
+            {/* LEFT COLUMN: LIVE DUAL-SPEAKER PODCAST SIMULATOR */}
             <div className="lg:col-span-6 relative">
               <div className="relative mx-auto max-w-md lg:max-w-none">
-                <div className="bg-slate-900/95 backdrop-blur-2xl border-2 border-indigo-500/40 rounded-3xl p-5 sm:p-6 shadow-2xl shadow-indigo-950/80 space-y-4 relative overflow-hidden">
+                <div className="bg-slate-900/90 backdrop-blur-2xl border border-violet-500/35 rounded-3xl p-5 sm:p-6 shadow-2xl shadow-violet-950/60 space-y-4 relative overflow-hidden">
                   
                   {/* Decorative Header with Audio Play Button */}
-                  <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+                  <div className="flex items-center justify-between gap-2 border-b border-slate-800 pb-3">
                     <div className="flex items-center gap-2.5">
-                      <span className="w-3 h-3 rounded-full bg-rose-500 animate-pulse" />
+                      <span className="w-2.5 h-2.5 rounded-full bg-cyan-400 motion-safe:animate-pulse" />
                       <div>
-                        <h4 className="text-xs font-black text-white flex items-center gap-1.5">
+                        <h4 className="text-xs font-black text-white flex items-center gap-2">
                           <span>استوديو البودكاست الحي</span>
-                          <span className="text-[10px] font-bold text-teal-400 bg-teal-950/80 px-2 py-0.5 rounded-md border border-teal-500/30">صوت حقيقي 🔊</span>
+                          <span className="text-[10px] font-bold text-cyan-300 bg-cyan-950/80 px-2 py-0.5 rounded-md border border-cyan-500/30 inline-flex items-center gap-1">
+                            <Radio className="w-3 h-3" />
+                            <span>صوت حقيقي</span>
+                          </span>
                         </h4>
-                        <p className="text-[10px] text-slate-400">انقر للاستماع للنطق البشري الحي لكريم وفرح</p>
+                        <p className="text-[11px] text-slate-400">انقر للاستماع للنطق البشري الحي لكريم وفرح</p>
                       </div>
                     </div>
 
-                    <button
-                      onClick={handleToggleHeroPlay}
-                      className={`px-4 py-2 rounded-xl font-black text-xs flex items-center gap-2 transition shadow-md cursor-pointer ${
-                        isHeroPlaying 
-                          ? 'bg-amber-500 text-slate-950 ring-2 ring-amber-400' 
-                          : 'bg-gradient-to-r from-teal-500 to-indigo-600 text-white'
-                      }`}
-                    >
-                      {isHeroPlaying ? (
-                        <>
-                          <Pause className="w-3.5 h-3.5 fill-current" />
-                          <span>إيقاف الصوت ⏸️</span>
-                        </>
-                      ) : (
-                        <>
-                          <Volume2 className="w-4 h-4" />
-                          <span>اسمع الحوار الآن 🎧</span>
-                        </>
-                      )}
-                    </button>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const next = !isMuted;
+                          setIsMuted(next);
+                          if (next && typeof window !== 'undefined' && 'speechSynthesis' in window) {
+                            window.speechSynthesis.cancel();
+                            setIsHeroPlaying(false);
+                          }
+                        }}
+                        aria-label={isMuted ? 'إلغاء كتم الصوت' : 'كتم الصوت'}
+                        className="p-2 rounded-xl bg-slate-800/80 hover:bg-slate-700 text-slate-300 hover:text-white border border-slate-700 transition-colors duration-200 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400"
+                      >
+                        {isMuted ? <VolumeX className="w-4 h-4 text-rose-400" /> : <Volume2 className="w-4 h-4 text-cyan-300" />}
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={handleToggleHeroPlay}
+                        className={`px-4 py-2 rounded-xl font-black text-xs flex items-center gap-2 transition-all duration-200 shadow-md cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400 ${
+                          isHeroPlaying 
+                            ? 'bg-amber-400 text-slate-950 ring-2 ring-amber-300' 
+                            : 'bg-gradient-to-r from-violet-600 to-cyan-600 hover:from-violet-500 hover:to-cyan-500 text-white'
+                        }`}
+                      >
+                        {isHeroPlaying ? (
+                          <>
+                            <Pause className="w-3.5 h-3.5 fill-current" />
+                            <span>إيقاف الصوت</span>
+                          </>
+                        ) : (
+                          <>
+                            <Play className="w-3.5 h-3.5 fill-current" />
+                            <span>اسمع الحوار الآن</span>
+                          </>
+                        )}
+                      </button>
+                    </div>
                   </div>
 
                   {/* Dual Speakers Dialogue Box with Animated Waves */}
@@ -595,30 +634,43 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
                       return (
                         <div
                           key={idx}
+                          role="button"
+                          tabIndex={0}
                           onClick={() => {
                             setIsHeroPlaying(true);
                             playHeroDialogueStep(idx);
                           }}
-                          className={`p-3.5 rounded-2xl border transition-all duration-300 cursor-pointer ${
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' || e.key === ' ') {
+                              e.preventDefault();
+                              setIsHeroPlaying(true);
+                              playHeroDialogueStep(idx);
+                            }
+                          }}
+                          className={`p-3.5 rounded-2xl border transition-all duration-200 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400 ${
                             isActive
                               ? isKarim
                                 ? 'bg-cyan-950/90 border-cyan-400 text-white shadow-lg ring-1 ring-cyan-400/40'
-                                : 'bg-purple-950/90 border-purple-400 text-white shadow-lg ring-1 ring-purple-400/40'
-                              : 'bg-slate-800/60 border-slate-700/60 text-slate-300 opacity-80 hover:opacity-100'
+                                : 'bg-violet-950/90 border-violet-400 text-white shadow-lg ring-1 ring-violet-400/40'
+                              : 'bg-slate-800/60 border-slate-700/60 text-slate-300 opacity-85 hover:opacity-100 hover:border-slate-600'
                           }`}
                         >
                           <div className="flex items-center justify-between mb-1">
-                            <div className="flex items-center gap-1.5">
-                              <span className="text-sm">{item.avatar}</span>
-                              <span className={`text-xs font-black ${isKarim ? 'text-cyan-300' : 'text-purple-300'}`}>
+                            <div className="flex items-center gap-2">
+                              {isKarim ? (
+                                <GraduationCap className="w-4 h-4 text-cyan-300" />
+                              ) : (
+                                <Sparkles className="w-4 h-4 text-violet-300" />
+                              )}
+                              <span className={`text-xs font-black ${isKarim ? 'text-cyan-300' : 'text-violet-300'}`}>
                                 {item.name}
                               </span>
                             </div>
                             {isActive && (
                               <div className="flex items-center gap-0.5 h-3">
-                                <span className={`w-1 rounded-full animate-soundwave ${isKarim ? 'bg-cyan-400' : 'bg-purple-400'}`} style={{ animationDelay: '0.1s' }} />
-                                <span className={`w-1 rounded-full animate-soundwave ${isKarim ? 'bg-cyan-400' : 'bg-purple-400'}`} style={{ animationDelay: '0.3s' }} />
-                                <span className={`w-1 rounded-full animate-soundwave ${isKarim ? 'bg-cyan-400' : 'bg-purple-400'}`} style={{ animationDelay: '0.2s' }} />
+                                <span className={`w-1 rounded-full motion-safe:animate-soundwave ${isKarim ? 'bg-cyan-400' : 'bg-violet-400'}`} style={{ animationDelay: '0.1s' }} />
+                                <span className={`w-1 rounded-full motion-safe:animate-soundwave ${isKarim ? 'bg-cyan-400' : 'bg-violet-400'}`} style={{ animationDelay: '0.3s' }} />
+                                <span className={`w-1 rounded-full motion-safe:animate-soundwave ${isKarim ? 'bg-cyan-400' : 'bg-violet-400'}`} style={{ animationDelay: '0.2s' }} />
                               </div>
                             )}
                           </div>
@@ -630,17 +682,20 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
                     })}
                   </div>
 
-                  {/* Golden Platform Advantage Card */}
-                  <div className="p-3.5 bg-gradient-to-r from-amber-950/70 via-slate-900 to-indigo-950 border border-amber-500/40 rounded-2xl space-y-1.5 text-right">
+                  {/* Platform Advantage Card */}
+                  <div className="p-3.5 bg-gradient-to-r from-violet-950/70 via-slate-900 to-cyan-950/60 border border-violet-500/30 rounded-2xl space-y-1.5 text-right">
                     <div className="flex items-center justify-between text-[11px]">
-                      <span className="text-amber-400 font-black flex items-center gap-1.5">
-                        <Sparkles className="w-3.5 h-3.5 text-amber-300" />
-                        <span>سِرُّ التَّفَوُّقِ وَالإِنْجَازِ فِي المَنَصَّةِ ✨</span>
+                      <span className="text-amber-300 font-black flex items-center gap-1.5">
+                        <Award className="w-3.5 h-3.5 text-amber-300" />
+                        <span>سرّ التفوق والإنجاز في المنصة</span>
                       </span>
-                      <span className="text-[10px] text-teal-300 font-mono">مَذَاكَرَةٌ مُتَعَدِّدَةُ الحَوَاسِّ 🎧</span>
+                      <span className="text-[10px] text-cyan-300 font-semibold flex items-center gap-1">
+                        <Brain className="w-3 h-3" />
+                        <span>مذاكرة متعددة الحواس</span>
+                      </span>
                     </div>
-                    <p className="text-xs text-amber-100 font-bold leading-relaxed">
-                      "تَحْوِيلُ المَذَاكَرَةِ إِلَى حِوَارٍ صَوْتِيٍّ مَسْمُوعٍ مَعَ خَرَائِطَ ذِهْنِيَّةٍ بَصَرِيَّةٍ وَامْتِحَانَاتٍ وَرَقِيَّةٍ مَطْبُوعَةٍ؛ يَرْفَعُ نِسْبَةَ تَثْبِيتِ المَعْلُومَاتِ لَدَيْكَ إِلَى 95% دُونَ إِرْهَاقٍ ذِهْنِيٍّ."
+                    <p className="text-xs text-slate-200 font-semibold leading-relaxed">
+                      تحويل المذاكرة إلى حوار صوتي مسموع مع خرائط ذهنية بصرية وفيديوهات شرح وامتحانات مطبوعة يرفع تثبيت المعلومات إلى 95% دون إرهاق ذهني.
                     </p>
                   </div>
 
@@ -1698,68 +1753,83 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-3 gap-6 pt-4">
-            <div className="p-6 bg-white/5 border border-white/10 rounded-3xl space-y-3 text-right backdrop-blur-md">
-              <div className="flex items-center gap-1 text-amber-400 text-xs">★★★★★</div>
+            <div className="p-6 bg-white/5 border border-white/10 rounded-3xl space-y-3 text-right backdrop-blur-md hover:border-cyan-400/30 transition-colors duration-200">
+              <div className="flex items-center gap-1 text-amber-400" aria-label="تقييم 5 من 5">
+                {[0, 1, 2, 3, 4].map((i) => <Star key={i} className="w-3.5 h-3.5 fill-amber-400 text-amber-400" />)}
+              </div>
               <p className="text-xs sm:text-sm text-slate-300 leading-relaxed font-medium">
                 "حوار كريم وفرح غير طريقتي في المذاكرة تماماً! بقيت أسمع الدرس وأنا في الطريق وأدخل الامتحان حاسس إني راجعت المنهج 3 مرات."
               </p>
               <div className="flex items-center gap-2 pt-2 border-t border-white/10">
-                <span className="w-8 h-8 rounded-full bg-teal-500/20 text-teal-300 font-bold flex items-center justify-center text-xs">س</span>
+                <span className="w-8 h-8 rounded-full bg-cyan-500/20 text-cyan-300 font-bold flex items-center justify-center text-xs">س</span>
                 <div>
                   <span className="text-xs font-black text-white block">سارة محمود</span>
-                  <span className="text-[10px] text-teal-400">طالبة ثانوية عامة</span>
+                  <span className="text-[10px] text-cyan-400">طالبة ثانوية عامة</span>
                 </div>
               </div>
             </div>
 
-            <div className="p-6 bg-white/5 border border-white/10 rounded-3xl space-y-3 text-right backdrop-blur-md">
-              <div className="flex items-center gap-1 text-amber-400 text-xs">★★★★★</div>
+            <div className="p-6 bg-white/5 border border-white/10 rounded-3xl space-y-3 text-right backdrop-blur-md hover:border-violet-400/30 transition-colors duration-200">
+              <div className="flex items-center gap-1 text-amber-400" aria-label="تقييم 5 من 5">
+                {[0, 1, 2, 3, 4].map((i) => <Star key={i} className="w-3.5 h-3.5 fill-amber-400 text-amber-400" />)}
+              </div>
               <p className="text-xs sm:text-sm text-slate-300 leading-relaxed font-medium">
                 "طباعة الامتحانات الورقية بنماذج الإجابة وسلّم الدرجات وفّرت عليا ساعات من كتابة وتنسيق الاختبارات في Word."
               </p>
               <div className="flex items-center gap-2 pt-2 border-t border-white/10">
-                <span className="w-8 h-8 rounded-full bg-indigo-500/20 text-indigo-300 font-bold flex items-center justify-center text-xs">أ</span>
+                <span className="w-8 h-8 rounded-full bg-violet-500/20 text-violet-300 font-bold flex items-center justify-center text-xs">أ</span>
                 <div>
                   <span className="text-xs font-black text-white block">أ. أحمد الشناوي</span>
-                  <span className="text-[10px] text-indigo-400">معلم لغة عربية وخبير تربوي</span>
+                  <span className="text-[10px] text-violet-400">معلم لغة عربية وخبير تربوي</span>
                 </div>
               </div>
             </div>
 
-            <div className="p-6 bg-white/5 border border-white/10 rounded-3xl space-y-3 text-right backdrop-blur-md">
-              <div className="flex items-center gap-1 text-amber-400 text-xs">★★★★★</div>
+            <div className="p-6 bg-white/5 border border-white/10 rounded-3xl space-y-3 text-right backdrop-blur-md hover:border-cyan-400/30 transition-colors duration-200">
+              <div className="flex items-center gap-1 text-amber-400" aria-label="تقييم 5 من 5">
+                {[0, 1, 2, 3, 4].map((i) => <Star key={i} className="w-3.5 h-3.5 fill-amber-400 text-amber-400" />)}
+              </div>
               <p className="text-xs sm:text-sm text-slate-300 leading-relaxed font-medium">
                 "نظام عرض الأسئلة تحت بعضها والتفسير الفوري للذكاء الاصطناعي وفّر عليا وقت الدروس الخصوصية والبحث الطويل في الكتب."
               </p>
               <div className="flex items-center gap-2 pt-2 border-t border-white/10">
-                <span className="w-8 h-8 rounded-full bg-purple-500/20 text-purple-300 font-bold flex items-center justify-center text-xs">ع</span>
+                <span className="w-8 h-8 rounded-full bg-indigo-500/20 text-indigo-300 font-bold flex items-center justify-center text-xs">ع</span>
                 <div>
                   <span className="text-xs font-black text-white block">عمر طارق</span>
-                  <span className="text-[10px] text-purple-400">طالب كلية حاسبات ومعلومات</span>
+                  <span className="text-[10px] text-indigo-400">طالب كلية حاسبات ومعلومات</span>
                 </div>
               </div>
             </div>
           </div>
 
           {/* FINAL HIGH-IMPACT CTA BANNER */}
-          <div className="p-8 sm:p-12 bg-gradient-to-r from-teal-600 via-indigo-600 to-purple-700 rounded-3xl shadow-2xl text-center space-y-6 relative overflow-hidden">
+          <div className="p-8 sm:p-12 bg-gradient-to-r from-violet-700 via-indigo-700 to-cyan-700 rounded-3xl shadow-2xl border border-violet-400/25 text-center space-y-6 relative overflow-hidden">
             <div className="space-y-3 max-w-2xl mx-auto">
               <h2 className="text-2xl sm:text-4xl font-black text-white tracking-tight">
                 جاهز لتغيير طريقة مذاكرتك إلى الأبد؟
               </h2>
-              <p className="text-xs sm:text-base text-teal-100 font-medium">
+              <p className="text-xs sm:text-base text-slate-100 font-medium">
                 انضم لآلاف الطلاب والمعلمين الآن، وابدأ تجربتك المجانية الأولى في ثوانٍ معدودة.
               </p>
             </div>
 
             <div className="flex flex-wrap items-center justify-center gap-4 pt-2">
               <button
+                type="button"
                 onClick={() => navigate('/marketplace')}
-                className="px-8 py-4 bg-slate-950 hover:bg-slate-900 text-white font-black text-sm sm:text-base rounded-2xl shadow-xl transition transform hover:scale-105 active:scale-95 flex items-center gap-2 cursor-pointer"
+                className="px-8 py-4 bg-slate-950 hover:bg-slate-900 text-white font-black text-sm sm:text-base rounded-2xl shadow-xl transition-all duration-200 transform hover:scale-105 active:scale-95 flex items-center gap-2.5 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300"
               >
-                <Sparkles className="w-5 h-5 text-amber-400" />
-                <span>ابدأ المذاكرة الذكية مجاناً 🚀</span>
-                <ArrowLeft className="w-4 h-4 text-teal-300" />
+                <Sparkles className="w-5 h-5 text-cyan-300" />
+                <span>ابدأ المذاكرة الذكية مجاناً</span>
+                <ArrowLeft className="w-4 h-4 text-cyan-300" />
+              </button>
+              <button
+                type="button"
+                onClick={onOpenAuth}
+                className="px-7 py-4 bg-white/15 hover:bg-white/25 text-white font-bold text-sm sm:text-base rounded-2xl border border-white/30 backdrop-blur-md transition-all duration-200 flex items-center gap-2 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+              >
+                <Briefcase className="w-4 h-4 text-white" />
+                <span>انضم كمعلم</span>
               </button>
             </div>
           </div>
@@ -1767,17 +1837,19 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
         </div>
       </section>
 
-      {/* 📱 MOBILE STICKY BOTTOM QUICK CTA */}
-      <div className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-slate-950/95 backdrop-blur-md border-t border-slate-800 p-2.5 flex items-center justify-between shadow-2xl print:hidden" dir={dir}>
+      {/* MOBILE STICKY BOTTOM QUICK CTA */}
+      <div className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-slate-950/95 backdrop-blur-md border-t border-violet-500/30 p-2.5 flex items-center justify-between shadow-2xl print:hidden" dir={dir}>
         <div className="pr-1">
           <span className="text-xs font-black text-white block leading-tight">جاهز تبدأ المذاكرة؟</span>
-          <span className="text-[10px] text-teal-400 font-bold">جرّب المقررات والامتحانات مجاناً</span>
+          <span className="text-[10px] text-cyan-400 font-bold">جرّب المقررات والامتحانات مجاناً</span>
         </div>
         <button
+          type="button"
           onClick={() => navigate('/marketplace')}
-          className="px-4 py-2 bg-gradient-to-r from-teal-500 to-indigo-600 text-white font-black text-xs rounded-xl shadow-md transition active:scale-95 cursor-pointer"
+          className="px-4 py-2 bg-gradient-to-r from-violet-600 to-cyan-600 text-white font-black text-xs rounded-xl shadow-md transition-all duration-200 active:scale-95 cursor-pointer flex items-center gap-1.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400"
         >
-          ابدأ الآن 🚀
+          <span>ابدأ الآن</span>
+          <ArrowLeft className="w-3.5 h-3.5" />
         </button>
       </div>
 
