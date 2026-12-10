@@ -2757,11 +2757,17 @@ function runAsyncExplainrooRender(
     let stdout = "";
 
     child.stdout?.on("data", (data) => {
-      stdout += data.toString();
+      const chunk = data.toString();
+      stdout += chunk;
+      const line = chunk.trim();
+      if (line) console.log(`[Osera AI Render]: ${line.slice(0, 300)}`);
     });
 
     child.stderr?.on("data", (data) => {
-      stderr += data.toString();
+      const chunk = data.toString();
+      stderr += chunk;
+      const line = chunk.trim();
+      if (line) console.warn(`[Osera AI Render Stderr]: ${line.slice(0, 300)}`);
     });
 
     child.on("error", (err) => {
@@ -6745,8 +6751,9 @@ app.post("/api/eshrahly/generate", async (req, res) => {
       status: "generating"
     });
 
-    // Run asynchronously using the exact same Explainroo core renderer
+    // Run asynchronously using the exact same Osera AI core renderer (serialized via render slot)
     (async () => {
+      await acquireInteractiveRenderSlot();
       try {
         const result = await generateLessonVideoCore({
           bookId: "eshrahly_studio",
@@ -6800,6 +6807,8 @@ app.post("/api/eshrahly/generate", async (req, res) => {
           progress: 0,
           error: bgErr?.message || "حدث خطأ غير متوقع أثناء التوليد."
         });
+      } finally {
+        releaseInteractiveRenderSlot();
       }
     })();
   } catch (err: any) {
