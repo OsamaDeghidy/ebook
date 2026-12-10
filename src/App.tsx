@@ -33,6 +33,7 @@ const BookDetailsRoute = React.lazy(() => import('./routes/BookDetailsRoute'));
 const EduReelsFeedView = React.lazy(() => import('./components/reels/EduReelsFeedView'));
 const InstructorProfileRoute = React.lazy(() => import('./routes/InstructorProfileRoute'));
 const DynamicDomainSandbox = React.lazy(() => import('./components/DynamicDomainSandbox'));
+const EshrahlyStudioPage = React.lazy(() => import('./components/EshrahlyStudioPage').then(m => ({ default: m.EshrahlyStudioPage })));
 const InteractiveLabView = React.lazy(() => import('./components/InteractiveLabView'));
 
 function AppContent() {
@@ -884,6 +885,18 @@ function AppContent() {
               <span>فيديوهات قصيرة</span>
             </Link>
           )}
+
+          <Link
+            to="/eshrahly"
+            className={`px-4 py-2 rounded-xl transition-all duration-200 flex items-center gap-1.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED] ${
+              location.pathname === '/eshrahly'
+                ? 'bg-gradient-to-r from-[#7C3AED] to-[#0891B2] text-white font-black shadow-sm shadow-violet-600/20'
+                : 'text-[#475569] hover:text-[#1E1B4B] hover:bg-white/90'
+            }`}
+          >
+            <Brain className={`w-3.5 h-3.5 ${location.pathname === '/eshrahly' ? 'text-white' : 'text-[#0891B2]'}`} />
+            <span>اشرحلي</span>
+          </Link>
         </nav>
 
         {/* LEFT ACTION CONTROLS & AUTH */}
@@ -1307,6 +1320,16 @@ function AppContent() {
                 onPurchaseBook={handlePurchaseBook}
               />
             </div>
+          } />
+          <Route path="/eshrahly" element={
+            <ErrorBoundary title="تعذر تحميل استوديو اشرحلي">
+              <Suspense fallback={<RouteLoadingFallback message="جاري تجهيز استوديو اشرحلي..." />}>
+                <EshrahlyStudioPage
+                  books={ebooks}
+                  currentUser={currentUser}
+                />
+              </Suspense>
+            </ErrorBoundary>
           } />
           <Route path="/admin" element={
             !currentUser ? (

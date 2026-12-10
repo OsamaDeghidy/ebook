@@ -3747,6 +3747,10 @@ export async function generateLessonVideoCore(params: {
   // Hint (in minutes) for how long the video should feel; drives scene count
   // and narration length so long videos stay dense, never artificially short.
   targetDurationMin?: number;
+  // Teacher-authored scenes & figures from Eshrahly Studio (bypasses AI script generation,
+  // sharing 100% of the Explainroo rendering, TTS, and GCS pipeline).
+  customScriptData?: { title?: string; scenes: any[] };
+  customFigures?: Array<{ dataUrl?: string; url?: string; caption?: string }>;
 }) {
   const {
     bookId,
@@ -3767,7 +3771,9 @@ export async function generateLessonVideoCore(params: {
     runId = `run_${Date.now()}`,
     ambientIntensity = "normal",
     ambientInterval,
-    targetDurationMin
+    targetDurationMin,
+    customScriptData,
+    customFigures
   } = params;
 
   if (!chapterId) {
@@ -3822,6 +3828,47 @@ export async function generateLessonVideoCore(params: {
 
   // 1.0 Stage authentic textbook figures right at the start so Gemini prompt knows available authentic figures
   const stagedFigures = await stageExplainrooHybridAssets({ projDir, bookId, cleanChapterId, chapter });
+
+  // 1.0a Stage teacher-uploaded / custom figures from Eshrahly Studio
+  if (Array.isArray(customFigures) && customFigures.length > 0) {
+    const assetsDir = path.join(projDir, "assets");
+    fs.mkdirSync(assetsDir, { recursive: true });
+    for (let fIdx = 0; fIdx < customFigures.length; fIdx++) {
+      const fig = customFigures[fIdx];
+      try {
+        let imgBuf: Buffer | null = null;
+        let ext = ".png";
+        if (fig?.dataUrl && fig.dataUrl.startsWith("data:image/")) {
+          const match = fig.dataUrl.match(/^data:image\/([a-zA-Z0-9+]+);base64,(.+)$/);
+          if (match) {
+            ext = match[1].includes("jpeg") || match[1].includes("jpg") ? ".jpg" : ".png";
+            imgBuf = Buffer.from(match[2], "base64");
+          }
+        } else if (fig?.url && fig.url.startsWith("http")) {
+          const resp = await fetch(fig.url);
+          if (resp.ok) {
+            const arr = await resp.arrayBuffer();
+            imgBuf = Buffer.from(arr);
+            if (fig.url.toLowerCase().includes(".jpg") || fig.url.toLowerCase().includes(".jpeg")) ext = ".jpg";
+          }
+        }
+        if (imgBuf && imgBuf.length > 100) {
+          const fileName = `eshrahly_fig_${fIdx + 1}${ext}`;
+          fs.writeFileSync(path.join(assetsDir, fileName), imgBuf);
+          stagedFigures.push({
+            assetPath: `assets/${fileName}`,
+            pageNumber: fIdx + 1,
+            label: fig.caption || `صورة توضيحية ${fIdx + 1}`,
+            heading: fig.caption || `صورة توضيحية ${fIdx + 1}`,
+            description: fig.caption || `صورة توضيحية ${fIdx + 1}`,
+            isFigure: true,
+          });
+        }
+      } catch (figSaveErr) {
+        console.warn("[Eshrahly Custom Figure Notice]:", (figSaveErr as any)?.message || figSaveErr);
+      }
+    }
+  }
 
   // 1.0b PRIORITISE real explanatory figures: ask the Vision crop engine to detect
   // diagrams/illustrations on the chapter pages and crop them tightly. Those crops
@@ -3878,18 +3925,35 @@ export async function generateLessonVideoCore(params: {
       q.chapterId === chapter.id || q.chapter_id === chapter.id || String(q.chapterTitle || '').includes(chapter.title)
     );
 
-    const prompt = buildExplainrooVideoPrompt({ book, chapter, subjectName: resolvedSubjectName, aspectRatio, isVertical, isReels, isSolutions, isShakhbata, specificTopicPrompt, chapterRawText, chapterQuestions, targetDurationMin, availableFigures: stagedFigures });
-    const geminiRes = await generateContentWithRetry(ai, {
-      contents: [prompt],
-      config: {
-        responseMimeType: "application/json",
-        maxOutputTokens: 8192,
-        temperature: 0.2,
-        thinkingConfig: { thinkingLevel: "LOW" }
-      }
-    }, REASONING_STRUCTURED_MODELS);
+    let scriptData: any = null;
+    if (customScriptData && Array.isArray(customScriptData.scenes) && customScriptData.scenes.length > 0) {
+      // Teacher-authored scenes from Eshrahly Studio: bind custom figure paths directly
+      scriptData = {
+        title: customScriptData.title || chapter.title,
+        scenes: customScriptData.scenes.map((sc: any, idx: number) => {
+          const cloned = { ...sc, id: sc.id || `scene${idx + 1}` };
+          if (typeof cloned.figureIndex === "number" && stagedFigures[cloned.figureIndex]?.assetPath) {
+            cloned.figurePath = stagedFigures[cloned.figureIndex].assetPath;
+            cloned.layoutType = cloned.layoutType || "booklet_crop_focus";
+          }
+          return cloned;
+        })
+      };
+      console.log(`[Eshrahly Studio] Using ${scriptData.scenes.length} teacher-authored scene(s) directly in Explainroo engine.`);
+    } else {
+      const prompt = buildExplainrooVideoPrompt({ book, chapter, subjectName: resolvedSubjectName, aspectRatio, isVertical, isReels, isSolutions, isShakhbata, specificTopicPrompt, chapterRawText, chapterQuestions, targetDurationMin, availableFigures: stagedFigures });
+      const geminiRes = await generateContentWithRetry(ai, {
+        contents: [prompt],
+        config: {
+          responseMimeType: "application/json",
+          maxOutputTokens: 8192,
+          temperature: 0.2,
+          thinkingConfig: { thinkingLevel: "LOW" }
+        }
+      }, REASONING_STRUCTURED_MODELS);
 
-    let scriptData: any = sanitizeGeminiJson(geminiRes?.text || "");
+      scriptData = sanitizeGeminiJson(geminiRes?.text || "");
+    }
 
     // Comprehensive Grounded Fallback: If Gemini fails, construct rich scenes directly from chapter content or question bank!
     if (!scriptData || !Array.isArray(scriptData.scenes) || scriptData.scenes.length === 0) {
@@ -6555,6 +6619,209 @@ app.get("/api/ebooks/:bookId/chapters/:chapterId/videos", async (req, res) => {
     success: true,
     videos: rawVideos.filter((v: any) => isRealRenderedVideo(v)).map(withSignedVideoUrls)
   });
+});
+
+// ============================================================================
+// 🎬 ESHRAHLY STUDIO (اشرحلي): Teacher-Directed Explainroo Video Builder & Library
+// ============================================================================
+const ESHRAHLY_DB_FILE = path.join(process.cwd(), "data", "eshrahly-videos.json");
+
+function loadEshrahlyVideos(): any[] {
+  try {
+    if (fs.existsSync(ESHRAHLY_DB_FILE)) {
+      const parsed = JSON.parse(fs.readFileSync(ESHRAHLY_DB_FILE, "utf8"));
+      return Array.isArray(parsed) ? parsed : [];
+    }
+  } catch { }
+  return [];
+}
+
+function saveEshrahlyVideos(items: any[]) {
+  try {
+    fs.mkdirSync(path.dirname(ESHRAHLY_DB_FILE), { recursive: true });
+    fs.writeFileSync(ESHRAHLY_DB_FILE, JSON.stringify(items, null, 2), "utf8");
+  } catch (err) {
+    console.warn("[Eshrahly DB Save Warning]:", err);
+  }
+}
+
+app.get("/api/eshrahly/videos", (req, res) => {
+  const teacherEmail = String(req.query.email || "").trim().toLowerCase();
+  const all = loadEshrahlyVideos();
+  const filtered = teacherEmail
+    ? all.filter((v) => !v.teacherEmail || String(v.teacherEmail).toLowerCase() === teacherEmail)
+    : all;
+  res.json({
+    success: true,
+    videos: filtered.map(withSignedVideoUrls)
+  });
+});
+
+app.post("/api/eshrahly/generate", async (req, res) => {
+  try {
+    const {
+      title,
+      subjectName = "",
+      teacherName = "",
+      teacherPhone = "",
+      teacherEmail = "",
+      aspectRatio = "16:9",
+      voice = "ar-XA-Chirp3-HD-Fenrir",
+      theme = "paper",
+      musicStyle = "warm",
+      ambientIntensity = "normal",
+      scenes = [],
+      figures = []
+    } = req.body || {};
+
+    if (!title || !Array.isArray(scenes) || scenes.length === 0) {
+      return res.status(400).json({ error: "يرجى إدخال عنوان الفيديو وإضافة مشهد واحد على الأقل." });
+    }
+
+    const chapterId = `eshrahly_${Date.now()}_${crypto.randomBytes(3).toString("hex")}`;
+    const runId = `eshrahly_run_${Date.now()}`;
+
+    explainrooProgressMap.set(chapterId, {
+      status: "generating",
+      runId,
+      step: "بدء تجهيز مشاهد اشرحلي في محرك Explainroo...",
+      progress: 10
+    });
+
+    res.json({
+      success: true,
+      chapterId,
+      runId,
+      status: "generating"
+    });
+
+    // Run asynchronously using the exact same Explainroo core renderer
+    (async () => {
+      try {
+        const result = await generateLessonVideoCore({
+          bookId: "eshrahly_studio",
+          chapterId,
+          chapterTitle: title,
+          aspectRatio,
+          voice,
+          videoType: "explainer",
+          theme,
+          musicStyle,
+          teacherName,
+          teacherPhone,
+          subjectName,
+          ambientIntensity,
+          force: true,
+          runId,
+          customScriptData: {
+            title,
+            scenes
+          },
+          customFigures: Array.isArray(figures) ? figures : []
+        });
+
+        const videos = loadEshrahlyVideos();
+        const entry = {
+          id: `esh_${Date.now()}`,
+          chapterId,
+          title,
+          subjectName,
+          teacherName,
+          teacherEmail,
+          aspectRatio,
+          theme,
+          voice,
+          musicStyle,
+          scenesCount: scenes.length,
+          sizeMb: result?.video?.sizeMb || 0,
+          duration: `${Math.round(scenes.length * 22)} ثانية`,
+          videoUrl: result?.videoUrl,
+          url: result?.videoUrl,
+          type: "explainroo",
+          createdAt: new Date().toISOString()
+        };
+        saveEshrahlyVideos([entry, ...videos]);
+      } catch (bgErr: any) {
+        console.error("[Eshrahly Generate Error]:", bgErr);
+        explainrooProgressMap.set(chapterId, {
+          status: "error",
+          runId,
+          step: "تعذر توليد الفيديو",
+          progress: 0,
+          error: bgErr?.message || "حدث خطأ غير متوقع أثناء التوليد."
+        });
+      }
+    })();
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || "خطأ في الخادم" });
+  }
+});
+
+app.post("/api/eshrahly/attach-to-chapter", async (req, res) => {
+  try {
+    const { videoId, bookId, chapterId } = req.body || {};
+    if (!videoId || !bookId || !chapterId) {
+      return res.status(400).json({ error: "يرجى تحديد الفيديو والمذكرة والدرس." });
+    }
+    const eshVideos = loadEshrahlyVideos();
+    const targetVid = eshVideos.find((v) => v.id === videoId || v.chapterId === videoId);
+    if (!targetVid) {
+      return res.status(404).json({ error: "الفيديو غير موجود في مكتبة اشرحلي." });
+    }
+
+    const allBooks = loadEbooks();
+    const targetBook = allBooks.find((b: any) => b.id === bookId);
+    if (!targetBook) {
+      return res.status(404).json({ error: "المذكرة غير موجودة." });
+    }
+    const targetChapter = targetBook.chapters?.find((c: any) => c.id === chapterId);
+    if (!targetChapter) {
+      return res.status(404).json({ error: "الدرس غير موجود داخل المذكرة." });
+    }
+
+    const rawUrl = targetVid.videoUrl || targetVid.url;
+    const attachedItem = {
+      id: targetVid.id,
+      title: targetVid.title,
+      topic: "فيديو من استوديو اشرحلي",
+      aspectRatio: targetVid.aspectRatio || "16:9",
+      videoType: "explainer",
+      type: "explainroo",
+      theme: targetVid.theme || "paper",
+      teacherName: targetVid.teacherName || "",
+      subjectName: targetVid.subjectName || "",
+      videoUrl: rawUrl,
+      url: rawUrl,
+      sizeMb: targetVid.sizeMb || 0,
+      duration: targetVid.duration || "60 ثانية",
+      createdAt: targetVid.createdAt || new Date().toISOString()
+    };
+
+    targetChapter.video_url = rawUrl;
+    targetChapter.explainroo_video_url = rawUrl;
+    if (!Array.isArray(targetChapter.videos)) targetChapter.videos = [];
+    targetChapter.videos = [
+      attachedItem,
+      ...targetChapter.videos.filter((v: any) => v.id !== attachedItem.id && v.videoUrl !== rawUrl)
+    ];
+
+    saveEbooks(allBooks);
+    try {
+      await syncBookToSupabase(targetBook);
+    } catch { }
+
+    res.json({ success: true, message: "تم ربط الفيديو بالدرس بنجاح!" });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || "خطأ أثناء ربط الفيديو بالدرس" });
+  }
+});
+
+app.delete("/api/eshrahly/videos/:id", (req, res) => {
+  const { id } = req.params;
+  const videos = loadEshrahlyVideos();
+  const next = videos.filter((v) => v.id !== id && v.chapterId !== id);
+  saveEshrahlyVideos(next);
+  res.json({ success: true });
 });
 
 /**
