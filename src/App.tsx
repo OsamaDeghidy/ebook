@@ -1493,55 +1493,80 @@ function AppContent() {
         </Routes>
       </main>
 
-      {/* 🌟 DYNAMIC SAAS PLATFORM FOOTER */}
+      {/* GLOBAL SAAS PLATFORM FOOTER (ui-ux-pro-max AI-Native Multi-Column) */}
       {!location.pathname.startsWith('/reels') && !location.pathname.includes('/reels') && (
-        <footer className="bg-slate-900 text-slate-400 text-xs py-8 border-t border-slate-800 print:hidden" dir="rtl">
-          <div className="max-w-7xl mx-auto px-4 sm:px-6 flex flex-col md:flex-row items-center justify-between gap-4">
-            <div className="flex items-center gap-3">
-              <div className="w-8 h-8 rounded-xl bg-gradient-to-tr from-teal-500 to-sky-500 flex items-center justify-center text-white font-black text-sm">
-                {platformConfig.brandName.charAt(0) || 'أ'}
+        <footer className="bg-[#0B0F19] text-slate-300 text-xs pt-12 pb-20 md:pb-10 border-t border-violet-500/20 print:hidden relative overflow-hidden" dir="rtl">
+          <div className="absolute -top-24 left-1/4 w-80 h-80 bg-[#7C3AED]/10 rounded-full blur-3xl pointer-events-none" />
+          <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 relative z-10 space-y-8">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-8">
+              {/* Brand */}
+              <div className="space-y-3 sm:col-span-2 lg:col-span-1">
+                <div className="flex items-center gap-3">
+                  <div className="w-10 h-10 rounded-2xl bg-gradient-to-tr from-[#7C3AED] to-[#0891B2] flex items-center justify-center text-white font-black text-base shadow-lg shadow-violet-600/25">
+                    {platformConfig.brandName.charAt(0) || 'أ'}
+                  </div>
+                  <div>
+                    <p className="font-black text-white text-sm">{platformConfig.brandName}</p>
+                    <p className="text-[11px] text-cyan-300 font-semibold">{platformConfig.brandSubtitle}</p>
+                  </div>
+                </div>
+                <p className="text-[11px] text-slate-400 leading-relaxed">
+                  منصة ذكية لتحويل المذكرات والكتب إلى دروس تفاعلية بالصوت والفيديو وبنوك الأسئلة.
+                </p>
               </div>
-              <div>
-                <p className="font-black text-white text-sm">{platformConfig.brandName}</p>
-                <p className="text-[11px] text-slate-500">{platformConfig.brandSubtitle}</p>
+
+              {/* Platform Links */}
+              <div className="space-y-3">
+                <h4 className="font-black text-white text-xs">روابط المنصة</h4>
+                <ul className="space-y-2 font-bold">
+                  <li><Link to="/" className="text-slate-400 hover:text-cyan-300 transition-colors">الرئيسية</Link></li>
+                  <li><Link to="/marketplace" className="text-slate-400 hover:text-cyan-300 transition-colors">المتجر والمقررات</Link></li>
+                  <li><Link to="/eshrahly" className="text-slate-400 hover:text-cyan-300 transition-colors">استوديو اشرحلي</Link></li>
+                  <li><Link to="/reels" className="text-slate-400 hover:text-cyan-300 transition-colors">الريلز التعليمية</Link></li>
+                </ul>
+              </div>
+
+              {/* Help & Info */}
+              <div className="space-y-3">
+                <h4 className="font-black text-white text-xs">المساعدة والمعلومات</h4>
+                <ul className="space-y-2 font-bold">
+                  <li><Link to="/faq" className="text-slate-400 hover:text-violet-300 transition-colors">الأسئلة الشائعة</Link></li>
+                  <li><Link to="/about" className="text-slate-400 hover:text-violet-300 transition-colors">عن المنصة</Link></li>
+                  {platformConfig.supportEmail && (
+                    <li><a href={`mailto:${platformConfig.supportEmail}`} className="text-slate-400 hover:text-violet-300 transition-colors">الدعم الفني</a></li>
+                  )}
+                </ul>
+              </div>
+
+              {/* Contact / Direct Action */}
+              <div className="space-y-3">
+                <h4 className="font-black text-white text-xs">تواصل معنا</h4>
+                <div className="flex flex-wrap gap-2">
+                  {platformConfig.whatsappNumber && (
+                    <a
+                      href={`https://wa.me/${platformConfig.whatsappNumber.replace(/[^0-9]/g, '')}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="px-4 py-2 rounded-xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 hover:bg-emerald-500/25 font-bold transition-colors inline-flex items-center gap-1.5"
+                    >
+                      <Phone className="w-3.5 h-3.5" />
+                      <span>واتساب المباشر</span>
+                    </a>
+                  )}
+                  <Link
+                    to="/eshrahly"
+                    className="px-4 py-2 rounded-xl bg-gradient-to-r from-[#7C3AED] to-[#0891B2] text-white font-black hover:opacity-95 transition-opacity inline-flex items-center gap-1.5"
+                  >
+                    <Sparkles className="w-3.5 h-3.5" />
+                    <span>جرّب اشرحلي</span>
+                  </Link>
+                </div>
               </div>
             </div>
 
-            <div className="flex items-center gap-6 text-xs font-bold">
-              <Link to="/marketplace" className="text-slate-400 hover:text-teal-400 transition">
-                المتجر والمقررات
-              </Link>
-              <Link to="/reels" className="text-slate-400 hover:text-teal-400 transition">
-                الريلز التعليمية
-              </Link>
-              <Link to="/faq" className="text-slate-400 hover:text-teal-400 transition">
-                الأسئلة الشائعة
-              </Link>
-              <Link to="/about" className="text-slate-400 hover:text-teal-400 transition">
-                عن المنصة
-              </Link>
-            </div>
-
-            <div className="text-center md:text-right text-[11px] text-slate-500 space-y-1">
+            <div className="pt-6 border-t border-white/10 flex flex-col sm:flex-row items-center justify-between gap-2 text-[11px] text-slate-500">
               <p>{platformConfig.copyrightText || `جميع الحقوق محفوظة © ${new Date().getFullYear()} لشركة ${platformConfig.companyName}`}</p>
-            </div>
-
-            <div className="flex items-center gap-4 text-xs font-bold">
-              {platformConfig.supportEmail && (
-                <a href={`mailto:${platformConfig.supportEmail}`} className="text-slate-400 hover:text-teal-400 transition">
-                  الدعم الفني
-                </a>
-              )}
-              {platformConfig.whatsappNumber && (
-                <a 
-                  href={`https://wa.me/${platformConfig.whatsappNumber.replace(/[^0-9]/g, '')}`} 
-                  target="_blank" 
-                  rel="noopener noreferrer" 
-                  className="text-slate-400 hover:text-emerald-400 transition"
-                >
-                  واتساب
-                </a>
-              )}
+              <p className="text-slate-400 font-semibold">Powered by Osera AI</p>
             </div>
           </div>
         </footer>
