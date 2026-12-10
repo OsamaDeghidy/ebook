@@ -6269,6 +6269,7 @@ app.post("/api/webhooks/video-completed", (req, res) => {
 
 // 🎬 Async video job status polling endpoint (mirrors /api/ebooks/tasks/:jobId)
 app.get("/api/video-jobs/:id", async (req, res) => {
+  res.set("Cache-Control", "no-store");
   const jobId = req.params.id;
   let job = videoJobs.get(jobId);
 
@@ -6324,12 +6325,45 @@ app.get("/api/video-jobs/:id", async (req, res) => {
     }
   }
 
+  if (!job || job.status !== "completed") {
+    const chapterId = job?.chapterId || (jobId.includes("-") ? jobId.split("-").slice(1).join("-") : "");
+    if (chapterId) {
+      try {
+        const localBooks = await loadEbooks();
+        for (const b of localBooks) {
+          const ch = (b.chapters || []).find((c: any) => c.id === chapterId);
+          const latestVid = Array.isArray(ch?.videos) && ch.videos.length > 0 ? ch.videos[0] : null;
+          const vidUrl = latestVid?.url || latestVid?.videoUrl;
+          if (vidUrl) {
+            job = {
+              id: jobId,
+              status: "completed",
+              progress: 100,
+              step: "اكتمل توليد الفيديو وحفظه في مكتبة وسائط الدرس بنجاح! 🎉",
+              chapterId,
+              runId: job?.runId || jobId,
+              videoUrl: vidUrl,
+              sizeMb: latestVid?.sizeMb || job?.sizeMb || 0,
+              createdAt: job?.createdAt || Date.now(),
+              updatedAt: Date.now()
+            };
+            videoJobs.set(jobId, job);
+            break;
+          }
+        }
+      } catch (localPollErr) {
+        console.warn("[Video Jobs Poller] loadEbooks check notice:", localPollErr);
+      }
+    }
+  }
+
   if (!job) {
     return res.status(404).json({ error: "Video job not found." });
   }
 
   // Also expose the live chapter progress map for granular step telemetry when available
   const live = explainrooProgressMap.get(job.chapterId || "");
+  const signedVideoUrl = job.videoUrl ? signGcsReadUrlIfNeeded(job.videoUrl) : null;
   return res.json({
     success: true,
     id: job.id,
@@ -6339,13 +6373,31 @@ app.get("/api/video-jobs/:id", async (req, res) => {
     step: live?.step || job.step,
     chapterId: job.chapterId,
     runId: job.runId,
-    videoUrl: job.videoUrl || null,
+    videoUrl: signedVideoUrl,
     sizeMb: job.sizeMb || 0,
     error: job.error,
     result: job.result,
     createdAt: job.createdAt,
     updatedAt: job.updatedAt
   });
+});
+
+// 🎬 Platform Explainer Promo Videos (Teacher & Student) — signed GCS redirect
+app.get("/api/promo-video/:role", (req, res) => {
+  const role = String(req.params.role || "").toLowerCase();
+  const objectMap: Record<string, string> = {
+    teacher: "promo/teacher-explainer.mp4",
+    student: "promo/student-explainer.mp4"
+  };
+  const objectPath = objectMap[role];
+  if (!objectPath) {
+    return res.status(404).json({ error: "Unknown promo role. Use 'teacher' or 'student'." });
+  }
+  const bucket = process.env.GCS_BUCKET_NAME || "ebookstoreg-osaera";
+  const rawUrl = `https://storage.googleapis.com/${bucket}/${objectPath}`;
+  const signedUrl = signGcsReadUrlIfNeeded(rawUrl);
+  res.set("Cache-Control", "no-store");
+  return res.redirect(302, signedUrl);
 });
 
 // 🎬 Background Video Manager & Priority Batch Queue Architecture

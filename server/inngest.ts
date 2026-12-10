@@ -9,6 +9,7 @@ export const inngest = new Inngest({
 });
 
 export interface VideoRenderEventData {
+  jobId?: string;
   bookId: string;
   chapterId: string;
   runId?: string;
@@ -92,19 +93,31 @@ export const videoRenderFunction = inngest.createFunction(
 
       // Synchronize in-memory job state so web server poller immediately detects completion
       const targetRunId = payload.runId;
+      const completedState = {
+        status: "completed" as const,
+        progress: 100,
+        step: "اكتمل توليد الفيديو وحفظه في مكتبة وسائط الدرس بنجاح! 🎉",
+        chapterId: payload.chapterId,
+        runId: targetRunId,
+        videoUrl: renderRes?.videoUrl,
+        sizeMb: renderRes?.video?.sizeMb || 0,
+        result: renderRes,
+        createdAt: Date.now(),
+        updatedAt: Date.now()
+      };
+      if (payload.jobId) {
+        const existing = videoJobs.get(payload.jobId);
+        videoJobs.set(payload.jobId, {
+          ...existing,
+          ...completedState,
+          id: payload.jobId,
+          createdAt: existing?.createdAt || completedState.createdAt
+        });
+      }
       if (targetRunId) {
         videoJobs.set(targetRunId, {
-          id: targetRunId,
-          status: "completed",
-          progress: 100,
-          step: "اكتمل توليد الفيديو وحفظه في مكتبة وسائط الدرس بنجاح! 🎉",
-          chapterId: payload.chapterId,
-          runId: targetRunId,
-          videoUrl: renderRes?.videoUrl,
-          sizeMb: renderRes?.video?.sizeMb || 0,
-          result: renderRes,
-          createdAt: Date.now(),
-          updatedAt: Date.now()
+          ...completedState,
+          id: targetRunId
         });
       }
 
