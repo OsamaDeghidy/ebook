@@ -242,7 +242,7 @@ export const ExplainrooStudioView: React.FC<ExplainrooStudioViewProps> = ({
 
   const fetchBatchStatus = async () => {
     try {
-      const res = await fetch(`/api/explainroo/batch-status/${book.id}`);
+      const res = await fetch(`/api/osera-ai/batch-status/${book.id}`);
       if (res.ok) {
         const data = await res.json();
         setTotalChaptersCount(data.totalChaptersInBook || (book.chapters?.length || 0));
@@ -296,7 +296,7 @@ export const ExplainrooStudioView: React.FC<ExplainrooStudioViewProps> = ({
 
   const checkLessonVideoStatus = async () => {
     try {
-      const res = await fetch(`/api/explainroo/chapter-status/${cleanChapterId}`);
+      const res = await fetch(`/api/osera-ai/chapter-status/${cleanChapterId}`);
       if (res.ok) {
         const data = await res.json();
         if (data.isReady && data.videoUrl && isRealVideoUrl(data.videoUrl)) {
@@ -391,7 +391,7 @@ export const ExplainrooStudioView: React.FC<ExplainrooStudioViewProps> = ({
 
       const computedType = videoTopicOption === 'shakhbata' ? 'shakhbata' : videoTopicOption === 'reels' ? 'reels' : videoTopicOption === 'exercises' ? 'solutions' : 'explainer';
 
-      const res = await fetch('/api/explainroo/batch-generate-book', {
+      const res = await fetch('/api/osera-ai/batch-generate-book', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -427,7 +427,7 @@ export const ExplainrooStudioView: React.FC<ExplainrooStudioViewProps> = ({
 
   const handleCancelBatchVideo = async () => {
     try {
-      const res = await fetch(`/api/explainroo/batch-cancel/${book.id}`, { method: 'POST' });
+      const res = await fetch(`/api/osera-ai/batch-cancel/${book.id}`, { method: 'POST' });
       if (res.ok) {
         fetchBatchStatus();
       }
@@ -570,7 +570,7 @@ export const ExplainrooStudioView: React.FC<ExplainrooStudioViewProps> = ({
     };
 
     try {
-      const response = await fetch('/api/explainroo/generate-lesson-video', {
+      const response = await fetch('/api/osera-ai/generate-lesson-video', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({

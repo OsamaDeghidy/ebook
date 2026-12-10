@@ -2299,8 +2299,8 @@ app.get("/api/explainroo-examples/:exampleName/video.mp4", (req, res) => {
   return res.sendFile(path.resolve(target));
 });
 
-// 🎬 Direct streaming endpoint for generated lesson projects
-app.get("/api/explainroo-projects/:chapterId/video.mp4", (req, res) => {
+// 🎬 Direct streaming endpoint for generated lesson projects (Osera AI + legacy Explainroo alias)
+app.get(["/api/osera-ai-projects/:chapterId/video.mp4", "/api/explainroo-projects/:chapterId/video.mp4"], (req, res) => {
   const { chapterId } = req.params;
   const cleanId = String(chapterId).replace(/[^a-zA-Z0-9_-]/g, "_");
   const p1 = path.join(EXPLAINROO_PROJECTS_DIR, cleanId, "out", "video.mp4");
@@ -2325,7 +2325,7 @@ function isRealRenderedVideo(v: any): boolean {
   if (v.type === "explainroo" || v.videoType === "explainer" || v.videoType === "reels" || v.videoType === "solutions" || v.videoType === "shakhbata") {
     return true;
   }
-  if (rawUrl.endsWith(".mp4") || rawUrl.includes(".mp4?") || rawUrl.includes("/api/explainroo-projects/") || rawUrl.includes("storage.googleapis.com")) {
+  if (rawUrl.endsWith(".mp4") || rawUrl.includes(".mp4?") || rawUrl.includes("/api/osera-ai-projects/") || rawUrl.includes("/api/explainroo-projects/") || rawUrl.includes("storage.googleapis.com")) {
     return true;
   }
   // Check if it's an MP4 / cloud video URL or has a valid sizeMb
@@ -2339,7 +2339,7 @@ function isRealRenderedVideo(v: any): boolean {
 const explainrooProgressMap = new Map<string, { status: string; runId?: string; step: string; progress: number; videoUrl?: string; error?: string }>();
 
 // 🎬 Chapter Status API for Explainroo
-app.get("/api/explainroo/chapter-status/:chapterId", async (req, res) => {
+app.get(["/api/osera-ai/chapter-status/:chapterId", "/api/explainroo/chapter-status/:chapterId"], async (req, res) => {
   const { chapterId } = req.params;
   const runId = typeof req.query.runId === "string" ? req.query.runId : undefined;
   const cleanId = String(chapterId).replace(/[^a-zA-Z0-9_-]/g, "_");
@@ -2456,7 +2456,7 @@ app.get("/api/explainroo/chapter-status/:chapterId", async (req, res) => {
     if (fs.existsSync(p1) || fs.existsSync(p2)) {
       isReady = true;
       hasExplainroo = true;
-      videoUrl = `/api/explainroo-projects/${cleanId}/video.mp4`;
+      videoUrl = `/api/osera-ai-projects/${cleanId}/video.mp4`;
       const target = fs.existsSync(p1) ? p1 : p2;
       try { sizeMb = Number((fs.statSync(target).size / (1024 * 1024)).toFixed(1)); } catch (e) { }
     }
@@ -2485,7 +2485,7 @@ app.get("/api/explainroo/chapter-status/:chapterId", async (req, res) => {
 });
 
 // Alias for chapter-video-status with bookId and chapterId
-app.get("/api/explainroo/chapter-video-status/:bookId/:chapterId", (req, res) => {
+app.get(["/api/osera-ai/chapter-video-status/:bookId/:chapterId", "/api/explainroo/chapter-video-status/:bookId/:chapterId"], (req, res) => {
   const { chapterId } = req.params;
   const cleanId = String(chapterId).replace(/[^a-zA-Z0-9_-]/g, "_");
   const liveProgress = explainrooProgressMap.get(cleanId);
@@ -2529,7 +2529,7 @@ app.get("/api/explainroo/chapter-video-status/:bookId/:chapterId", (req, res) =>
     if (fs.existsSync(p1) || fs.existsSync(p2)) {
       isReady = true;
       hasExplainroo = true;
-      videoUrl = `/api/explainroo-projects/${cleanId}/video.mp4`;
+      videoUrl = `/api/osera-ai-projects/${cleanId}/video.mp4`;
       const target = fs.existsSync(p1) ? p1 : p2;
       try { sizeMb = Number((fs.statSync(target).size / (1024 * 1024)).toFixed(1)); } catch (e) { }
     }
@@ -4585,7 +4585,7 @@ export async function generateLessonVideoCore(params: {
       fs.copyFileSync(targetOutMp4, path.join(canonicalDir, "out", "video.mp4"));
     }
 
-    let videoUrl = `/api/explainroo-projects/${cleanChapterId}_${videoInstanceId}/video.mp4`;
+    let videoUrl = `/api/osera-ai-projects/${cleanChapterId}_${videoInstanceId}/video.mp4`;
     let sizeMb = 0;
     try {
       if (fs.existsSync(targetOutMp4)) {
@@ -6140,7 +6140,7 @@ async function runStandaloneRenderWorker(): Promise<any> {
 // 🎬 Explainroo Arabized Lesson Video Generator (Interactive VIP Route)
 // ⚡ ASYNC JOB TRANSPORT: Returns { jobId } immediately, renders in the background.
 // This prevents Cloud Run's request timeout (300s) from producing a non-JSON 'upstream request timeout' response.
-app.post("/api/explainroo/generate-lesson-video", async (req, res) => {
+app.post(["/api/osera-ai/generate-lesson-video", "/api/explainroo/generate-lesson-video"], async (req, res) => {
   const body = req.body || {};
   const cleanChapterId = String(body.chapterId || body.chapter_id || "chapter").replace(/[^a-zA-Z0-9_-]/g, "_");
   const runId = body.runId || `run_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
@@ -6509,7 +6509,7 @@ async function runBatchVideoWorker(bookId: string, options: any = {}) {
 }
 
 // 🎬 Batch Video Generation Endpoints
-app.post("/api/explainroo/batch-generate-book", async (req, res) => {
+app.post(["/api/osera-ai/batch-generate-book", "/api/explainroo/batch-generate-book"], async (req, res) => {
   const { bookId, ...options } = req.body;
   if (!bookId) {
     return res.status(400).json({ error: "bookId مطلوب لتشغيل التوليد الجماعي للفصول." });
@@ -6530,7 +6530,7 @@ app.post("/api/explainroo/batch-generate-book", async (req, res) => {
   });
 });
 
-app.get("/api/explainroo/batch-status/:bookId", (req, res) => {
+app.get(["/api/osera-ai/batch-status/:bookId", "/api/explainroo/batch-status/:bookId"], (req, res) => {
   const { bookId } = req.params;
   const job = batchVideoJobs.get(bookId);
   const ebooks = loadEbooks();
@@ -6560,7 +6560,7 @@ app.get("/api/explainroo/batch-status/:bookId", (req, res) => {
   });
 });
 
-app.post("/api/explainroo/batch-cancel/:bookId", (req, res) => {
+app.post(["/api/osera-ai/batch-cancel/:bookId", "/api/explainroo/batch-cancel/:bookId"], (req, res) => {
   const { bookId } = req.params;
   const job = batchVideoJobs.get(bookId);
   if (job) {
@@ -6684,7 +6684,7 @@ app.post("/api/eshrahly/generate", async (req, res) => {
     explainrooProgressMap.set(chapterId, {
       status: "generating",
       runId,
-      step: "بدء تجهيز مشاهد اشرحلي في محرك Explainroo...",
+      step: "بدء تجهيز مشاهد اشرحلي في محرك Osera AI...",
       progress: 10
     });
 

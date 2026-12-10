@@ -285,6 +285,8 @@ export const EshrahlyStudioPage: React.FC<EshrahlyStudioPageProps> = ({
   const [loadingLibrary, setLoadingLibrary] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [attachState, setAttachState] = useState<Record<string, { bookId: string; chapterId: string; saving?: boolean; done?: boolean }>>({});
+  const [chaptersByBookId, setChaptersByBookId] = useState<Record<string, any[]>>({});
+  const [loadingChaptersFor, setLoadingChaptersFor] = useState<string | null>(null);
 
   const activeScene = scenes[selectedSceneIdx] || scenes[0];
 
@@ -310,7 +312,7 @@ export const EshrahlyStudioPage: React.FC<EshrahlyStudioPageProps> = ({
     if (!activeJobId || !isGenerating) return;
     const timer = setInterval(async () => {
       try {
-        const res = await fetch(`/api/explainroo/chapter-status/${activeJobId}`);
+        const res = await fetch(`/api/osera-ai/chapter-status/${activeJobId}`);
         if (!res.ok) return;
         const data = await res.json();
         setProgressPct(data.progress || 0);
@@ -391,7 +393,7 @@ export const EshrahlyStudioPage: React.FC<EshrahlyStudioPageProps> = ({
     setLatestVideoUrl(null);
     setIsGenerating(true);
     setProgressPct(5);
-    setProgressStep('إرسال المشاهد إلى محرك Explainroo...');
+    setProgressStep('إرسال المشاهد إلى محرك Osera AI...');
 
     try {
       const res = await fetch('/api/eshrahly/generate', {
@@ -428,6 +430,32 @@ export const EshrahlyStudioPage: React.FC<EshrahlyStudioPageProps> = ({
       setCopiedId(id);
       setTimeout(() => setCopiedId(null), 2000);
     } catch { }
+  };
+
+  const handleSelectBookForAttach = async (videoId: string, bookId: string) => {
+    setAttachState((p) => ({
+      ...p,
+      [videoId]: { bookId, chapterId: '' }
+    }));
+    if (!bookId) return;
+    const existing = books.find((b) => b.id === bookId);
+    if (Array.isArray(existing?.chapters) && existing.chapters.length > 0) {
+      setChaptersByBookId((prev) => ({ ...prev, [bookId]: existing.chapters! }));
+      return;
+    }
+    if (chaptersByBookId[bookId]?.length) return;
+    setLoadingChaptersFor(bookId);
+    try {
+      const res = await fetch(`/api/ebooks/${bookId}`);
+      if (res.ok) {
+        const fullBook = await res.json();
+        setChaptersByBookId((prev) => ({
+          ...prev,
+          [bookId]: Array.isArray(fullBook?.chapters) ? fullBook.chapters : []
+        }));
+      }
+    } catch { }
+    setLoadingChaptersFor(null);
   };
 
   const handleAttachToChapter = async (videoId: string) => {
@@ -467,7 +495,7 @@ export const EshrahlyStudioPage: React.FC<EshrahlyStudioPageProps> = ({
           <div className="space-y-2">
             <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#FAF5FF] border border-[#DDD6FE] text-[#7C3AED] text-xs font-black">
               <Wand2 className="w-3.5 h-3.5" />
-              <span>استوديو اشرحلي — محرك Explainroo التفاعلي بقيادة المعلم</span>
+              <span>استوديو اشرحلي — محرك Osera AI التفاعلي بقيادة المعلم</span>
             </div>
             <h1 className="text-2xl sm:text-3xl font-black text-[#1E1B4B]">
               صمّم فيديو الشرح بنفسك خطوة بخطوة
@@ -1047,7 +1075,7 @@ export const EshrahlyStudioPage: React.FC<EshrahlyStudioPageProps> = ({
             <div className="bg-white border border-[#DDD6FE] rounded-3xl p-6 shadow-sm space-y-4">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                 <div>
-                  <h3 className="text-base font-black text-[#1E1B4B]">توليد الفيديو عبر محرك Explainroo</h3>
+                  <h3 className="text-base font-black text-[#1E1B4B]">توليد الفيديو عبر محرك Osera AI</h3>
                   <p className="text-xs text-[#475569]">
                     يتم توليد الصوت البشري والرسوم الحركية وحفظ الفيديو سحابياً مع رابط مباشر للمشاركة أو الإضافة لأي درس.
                   </p>
@@ -1135,6 +1163,10 @@ export const EshrahlyStudioPage: React.FC<EshrahlyStudioPageProps> = ({
                   const vidUrl = vid.videoUrl || vid.url;
                   const sel = attachState[vid.id] || { bookId: '', chapterId: '' };
                   const selectedBook = books.find((b) => b.id === sel.bookId);
+                  const availableChapters =
+                    (selectedBook?.chapters && selectedBook.chapters.length > 0
+                      ? selectedBook.chapters
+                      : chaptersByBookId[sel.bookId]) || [];
 
                   return (
                     <div key={vid.id} className="p-4 rounded-3xl bg-[#FAF5FF]/60 border border-[#DDD6FE] space-y-3">
@@ -1185,12 +1217,7 @@ export const EshrahlyStudioPage: React.FC<EshrahlyStudioPageProps> = ({
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                           <select
                             value={sel.bookId}
-                            onChange={(e) =>
-                              setAttachState((p) => ({
-                                ...p,
-                                [vid.id]: { bookId: e.target.value, chapterId: '' }
-                              }))
-                            }
+                            onChange={(e) => handleSelectBookForAttach(vid.id, e.target.value)}
                             className="px-2.5 py-1.5 rounded-xl border border-[#DDD6FE] text-xs font-bold"
                           >
                             <option value="">اختر المذكرة...</option>
@@ -1201,7 +1228,7 @@ export const EshrahlyStudioPage: React.FC<EshrahlyStudioPageProps> = ({
 
                           <select
                             value={sel.chapterId}
-                            disabled={!selectedBook}
+                            disabled={!sel.bookId || loadingChaptersFor === sel.bookId}
                             onChange={(e) =>
                               setAttachState((p) => ({
                                 ...p,
@@ -1210,8 +1237,14 @@ export const EshrahlyStudioPage: React.FC<EshrahlyStudioPageProps> = ({
                             }
                             className="px-2.5 py-1.5 rounded-xl border border-[#DDD6FE] text-xs font-bold disabled:opacity-50"
                           >
-                            <option value="">اختر الدرس...</option>
-                            {(selectedBook?.chapters || []).map((c: any) => (
+                            <option value="">
+                              {loadingChaptersFor === sel.bookId
+                                ? 'جاري تحميل الدروس...'
+                                : availableChapters.length === 0 && sel.bookId
+                                  ? 'لا توجد دروس في هذه المذكرة'
+                                  : 'اختر الدرس...'}
+                            </option>
+                            {availableChapters.map((c: any) => (
                               <option key={c.id} value={c.id}>{c.title}</option>
                             ))}
                           </select>
