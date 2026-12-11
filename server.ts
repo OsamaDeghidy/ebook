@@ -6388,7 +6388,13 @@ app.get("/api/promo-video/:role", (req, res) => {
   const objectMap: Record<string, string> = {
     teacher: "promo/teacher-explainer.mp4",
     student: "promo/student-explainer.mp4",
-    eshrahly: "promo/eshrahly-tutorial.mp4"
+    eshrahly: "promo/eshrahly-tutorial.mp4",
+    "booklet-gen": "promo/booklet-gen-tutorial.mp4",
+    "teacher-panel": "promo/teacher-panel-tutorial.mp4",
+    monetization: "promo/monetization-tutorial.mp4",
+    exercises: "promo/exercises-tutorial.mp4",
+    exams: "promo/exams-tutorial.mp4",
+    reels: "promo/reels-tutorial.mp4"
   };
   const objectPath = objectMap[role];
   if (!objectPath) {
