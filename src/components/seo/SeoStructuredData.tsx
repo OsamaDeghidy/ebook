@@ -13,14 +13,14 @@ export const SeoStructuredData: React.FC<SeoStructuredDataProps> = ({
   type,
   book,
   chapter,
-  platformName = 'ebook osera ai',
+  platformName = 'Ebook Osera',
   url
 }) => {
   useEffect(() => {
     // 1. Update Title & Meta Tags dynamically
     const currentUrl = url || window.location.href;
     let pageTitle = platformName;
-    let pageDescription = 'منصة ebook osera ai للتعلم التفاعلي الذكي والكتب والمناهج الدراسية المدعومة بالذكاء الاصطناعي';
+    let pageDescription = 'منصة Ebook Osera للتعلم التفاعلي الذكي والكتب والمناهج الدراسية المدعومة بالذكاء الاصطناعي';
     let ogImage = 'https://www.ebook.osera-ai.com/og-cover.png';
 
     if (type === 'book' && book) {

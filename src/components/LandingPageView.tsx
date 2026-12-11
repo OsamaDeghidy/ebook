@@ -119,17 +119,17 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
           badge: 'للمعلمين وصنّاع المحتوى التعليمي',
           title: 'حوّل درسك إلى فيديو شرح تفاعلي مذهل في دقائق',
           subtitle:
-            'حدّد المشاهد والرسومات أو ارفع صورك الخاصة، ودع محرك أوسيرا AI ينتج لك فيديو شرح بصوت عربي بشري نقي وجاهز للنشر أو الإضافة لمذكراتك.',
-          videoTitle: 'شاهد كيف يضاعف المعلمون إنتاجيتهم على أوسيرا AI',
+            'حدّد المشاهد والرسومات أو ارفع صورك الخاصة، ودع محرك Ebook Osera ينتج لك فيديو شرح بصوت عربي بشري نقي وجاهز للنشر أو الإضافة لمذكراتك.',
+          videoTitle: 'شاهد كيف يضاعف المعلمون إنتاجيتهم على Ebook Osera',
           videoSrc: '/api/promo-video/teacher'
         }
       : activeRole === 'student'
       ? {
           badge: 'للطلاب الطموحين في كل المراحل',
-          title: 'افهم أصعب الدروس بمتعة وتركيز مع أوسيرا AI',
+          title: 'افهم أصعب الدروس بمتعة وتركيز مع Ebook Osera',
           subtitle:
             'فيديوهات شرح بصرية ذكية، خرائط ذهنية، وتدريبات بتصحيح فوري تختصر لك وقت المذاكرة وتثبّت المعلومة من أول مرة.',
-          videoTitle: 'شاهد كيف يذاكر الطلاب بذكاء على أوسيرا AI',
+          videoTitle: 'شاهد كيف يذاكر الطلاب بذكاء على Ebook Osera',
           videoSrc: '/api/promo-video/student'
         }
       : {
@@ -146,7 +146,7 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
       dir={dir || 'rtl'}
       className="min-h-screen bg-[#F8FAFC] text-slate-900 selection:bg-indigo-600 selection:text-white"
     >
-      <SeoStructuredData type="landing" platformName="أوسيرا AI" />
+      <SeoStructuredData type="landing" platformName="Ebook Osera" />
 
       {/* 1. HERO + AMBIENT SILENT BACKGROUND VIDEO + INTERACTIVE PROMO SHOWCASE */}
       <section className="relative isolate overflow-hidden pt-10 pb-16 sm:pt-14 sm:pb-24">
@@ -261,7 +261,7 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
               </div>
               <div className="flex items-center gap-2 text-xs font-bold text-slate-600">
                 <span className="inline-block h-2 w-2 rounded-full bg-emerald-500" />
-                <span>إنتاج استوديو أوسيرا AI • Google Chirp 3 HD</span>
+                <span>إنتاج استوديو Ebook Osera • Google Chirp 3 HD</span>
               </div>
             </div>
 
@@ -291,7 +291,7 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
               <span>مكتبة شروحات المنصة الكاملة</span>
             </div>
             <h2 className="mt-3 text-2xl font-black text-slate-900 sm:text-3xl">
-              شاهد شرح كل جزء في أوسيرا AI بالتفصيل
+              شاهد شرح كل جزء في Ebook Osera بالتفصيل
             </h2>
             <p className="mt-2 text-sm text-slate-600 sm:text-base">
               فيديوهات تطبيقية بالصور والصوت العربي الواضح تغطي توليد المذكرات، لوحة المعلم، الامتحانات، الأرباح، والريلز.
@@ -461,7 +461,7 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
                       {book.title}
                     </h3>
                     <div className="mt-3 flex items-center justify-between text-xs text-slate-500">
-                      <span>{book.author_name || 'أوسيرا AI'}</span>
+                      <span>{book.author_name || 'Ebook Osera'}</span>
                       <span className="font-bold text-slate-800">
                         {book.price && Number(book.price) > 0 ? `${book.price} ج.م` : 'مجاني'}
                       </span>
