@@ -37,7 +37,7 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
   const platformGuideVideos = [
     {
       id: 'teacher',
-      title: 'أوسيرا للمعلمين',
+      title: 'Ebook Osera AI للمعلمين',
       tag: 'مقدمة المعلم',
       duration: '1:06',
       description: 'كيف تضاعف إنتاجيتك وتقدّم دروسك بصرياً وصوتياً في دقائق.',
@@ -45,7 +45,7 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
     },
     {
       id: 'student',
-      title: 'أوسيرا للطلاب',
+      title: 'Ebook Osera AI للطلاب',
       tag: 'مقدمة الطالب',
       duration: '1:06',
       description: 'رحلة الفهم البصري والخرائط الذهنية والمراجعة الذكية.',
@@ -63,7 +63,7 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
       id: 'book-generation',
       title: 'توليد المذكرة ورفعها',
       tag: 'المذكرات الذكية',
-      duration: '2:30',
+      duration: '2:12',
       description: 'رفع ملف المذكرة وتحويله إلى فصول وخرائط ذهنية وغلاف تلقائي.',
       src: '/api/promo-video/book-generation'
     },
@@ -71,7 +71,7 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
       id: 'teacher-panel',
       title: 'لوحة تحكم المعلم',
       tag: 'إدارة المقررات',
-      duration: '2:30',
+      duration: '2:12',
       description: 'إدارة الكتب والفصول والوسائط ومتابعة تقدم الطلاب بسهولة.',
       src: '/api/promo-video/teacher-panel'
     },
@@ -79,7 +79,7 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
       id: 'payments-profit',
       title: 'الدفع والربح من المنصة',
       tag: 'المدفوعات والأرباح',
-      duration: '2:30',
+      duration: '2:12',
       description: 'تسعير المذكرات وبوابات الدفع ومتابعة المبيعات وسحب الأرباح.',
       src: '/api/promo-video/payments-profit'
     },
@@ -87,7 +87,7 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
       id: 'exercises-exams',
       title: 'التمارين والامتحانات الذكية',
       tag: 'التقويم والتصحيح',
-      duration: '2:30',
+      duration: '2:12',
       description: 'إنشاء بنوك الأسئلة والامتحانات مع التصحيح الفوري وشرح الإجابات.',
       src: '/api/promo-video/exercises-exams'
     },
@@ -95,7 +95,7 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
       id: 'reels-creation',
       title: 'صناعة فيديوهات الريلز',
       tag: 'مقاطع سريعة 9:16',
-      duration: '2:30',
+      duration: '2:12',
       description: 'تحويل أهم نقاط الدرس إلى مقاطع ريلز طولية سريعة وجذابة.',
       src: '/api/promo-video/reels-creation'
     }
