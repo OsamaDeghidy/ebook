@@ -31,7 +31,7 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
   const { dir } = useLanguage();
   const navigate = useNavigate();
   const [platformConfig, setPlatformConfig] = useState<PlatformConfig>(getPlatformConfig());
-  const [activeRole, setActiveRole] = useState<'teacher' | 'student'>('teacher');
+  const [activeRole, setActiveRole] = useState<'teacher' | 'student' | 'eshrahly'>('teacher');
 
   useEffect(() => {
     const handleConfigChange = (e: any) => {
@@ -53,13 +53,22 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
           videoTitle: 'شاهد كيف يضاعف المعلمون إنتاجيتهم على أوسيرا AI',
           videoSrc: '/api/promo-video/teacher'
         }
-      : {
+      : activeRole === 'student'
+      ? {
           badge: 'للطلاب الطموحين في كل المراحل',
           title: 'افهم أصعب الدروس بمتعة وتركيز مع أوسيرا AI',
           subtitle:
             'فيديوهات شرح بصرية ذكية، خرائط ذهنية، وتدريبات بتصحيح فوري تختصر لك وقت المذاكرة وتثبّت المعلومة من أول مرة.',
           videoTitle: 'شاهد كيف يذاكر الطلاب بذكاء على أوسيرا AI',
           videoSrc: '/api/promo-video/student'
+        }
+      : {
+          badge: 'دليل الاستخدام التفصيلي لاستوديو اشرحلي',
+          title: 'اصنع أول فيديو شرح بالخطوات من استوديو اشرحلي',
+          subtitle:
+            'شاهد الشرح المفصل لكيفية اختيار القالب والصوت البشري، رفع الصور، كتابة السكربت، وإنتاج الفيديو وحفظه أو ربطه مباشرة بدروس مذكراتك.',
+          videoTitle: 'شرح مفصل: كيف تستخدم استوديو اشرحلي وتنتج فيديوهاتك',
+          videoSrc: '/api/promo-video/eshrahly'
         };
 
   return (
@@ -69,18 +78,31 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
     >
       <SeoStructuredData type="landing" platformName="أوسيرا AI" />
 
-      {/* 1. HERO + INTERACTIVE PROMO VIDEO SHOWCASE */}
+      {/* 1. HERO + AMBIENT SILENT BACKGROUND VIDEO + INTERACTIVE PROMO SHOWCASE */}
       <section className="relative overflow-hidden pt-10 pb-16 sm:pt-14 sm:pb-24">
-        {/* Subtle Ambient Background */}
+        {/* Silent Looping Background Animation Video */}
+        <div aria-hidden="true" className="pointer-events-none absolute inset-0 -z-20 overflow-hidden">
+          <video
+            key={`bg_${heroCopy.videoSrc}`}
+            src={heroCopy.videoSrc}
+            autoPlay
+            muted
+            loop
+            playsInline
+            className="h-full w-full object-cover opacity-20 scale-105"
+          />
+          <div className="absolute inset-0 bg-gradient-to-b from-[#F8FAFC]/85 via-[#F8FAFC]/80 to-[#F8FAFC]" />
+        </div>
+        {/* Subtle Ambient Glow */}
         <div
           aria-hidden="true"
           className="pointer-events-none absolute inset-x-0 top-0 -z-10 h-[560px] bg-[radial-gradient(ellipse_at_top,_rgba(79,70,229,0.14),_rgba(14,165,233,0.06)_50%,_transparent_80%)]"
         />
 
         <div className="mx-auto max-w-6xl px-4 sm:px-6 lg:px-8">
-          {/* Role Switcher Pill */}
+          {/* Role & Tutorial Switcher Pill */}
           <div className="flex justify-center">
-            <div className="inline-flex items-center gap-1 rounded-full border border-slate-200/80 bg-white/90 p-1.5 shadow-sm backdrop-blur">
+            <div className="inline-flex flex-wrap items-center justify-center gap-1 rounded-full border border-slate-200/80 bg-white/95 p-1.5 shadow-sm backdrop-blur">
               <button
                 type="button"
                 onClick={() => setActiveRole('teacher')}
@@ -104,6 +126,18 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
               >
                 <GraduationCap className="h-4 w-4" />
                 <span>أنا طالب</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveRole('eshrahly')}
+                className={`flex items-center gap-2 rounded-full px-5 py-2 text-sm font-bold transition-all cursor-pointer ${
+                  activeRole === 'eshrahly'
+                    ? 'bg-violet-600 text-white shadow-md shadow-violet-600/25'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <Wand2 className="h-4 w-4" />
+                <span>شرح استخدام اشرحلي</span>
               </button>
             </div>
           </div>
@@ -166,6 +200,9 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
                 <video
                   key={heroCopy.videoSrc}
                   src={heroCopy.videoSrc}
+                  autoPlay
+                  muted
+                  loop
                   controls
                   playsInline
                   preload="metadata"

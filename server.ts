@@ -6387,7 +6387,8 @@ app.get("/api/promo-video/:role", (req, res) => {
   const role = String(req.params.role || "").toLowerCase();
   const objectMap: Record<string, string> = {
     teacher: "promo/teacher-explainer.mp4",
-    student: "promo/student-explainer.mp4"
+    student: "promo/student-explainer.mp4",
+    eshrahly: "promo/eshrahly-tutorial.mp4"
   };
   const objectPath = objectMap[role];
   if (!objectPath) {
