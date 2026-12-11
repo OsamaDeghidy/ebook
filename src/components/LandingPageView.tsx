@@ -12,13 +12,7 @@ import {
   Mic,
   CheckCircle2,
   Compass,
-  Wand2,
-  LayoutDashboard,
-  Wallet,
-  ClipboardCheck,
-  FileUp,
-  Clapperboard,
-  Dumbbell
+  Wand2
 } from 'lucide-react';
 import { MarketplaceBook } from '../types';
 import { getPlatformConfig, PlatformConfig } from '../services/platformConfigService';
@@ -40,91 +34,74 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
   const [activeRole, setActiveRole] = useState<'teacher' | 'student' | 'eshrahly'>('teacher');
   const [activeGuideId, setActiveGuideId] = useState<string>('teacher');
 
-  const platformGuides = [
+  const platformGuideVideos = [
     {
       id: 'teacher',
-      title: 'مقدمة المعلم الذكي',
-      subtitle: 'كيف يضاعف المعلم إنتاجيته على أوسيرا AI',
+      title: 'أوسيرا للمعلمين',
+      tag: 'مقدمة المعلم',
       duration: '1:06',
-      badge: 'للمعلمين',
-      videoSrc: '/api/promo-video/teacher',
-      icon: Users
+      description: 'كيف تضاعف إنتاجيتك وتقدّم دروسك بصرياً وصوتياً في دقائق.',
+      src: '/api/promo-video/teacher'
     },
     {
       id: 'student',
-      title: 'مقدمة الطالب المتفوق',
-      subtitle: 'رحلة المذاكرة البصرية والخرائط الذهنية',
+      title: 'أوسيرا للطلاب',
+      tag: 'مقدمة الطالب',
       duration: '1:06',
-      badge: 'للطلاب',
-      videoSrc: '/api/promo-video/student',
-      icon: GraduationCap
+      description: 'رحلة الفهم البصري والخرائط الذهنية والمراجعة الذكية.',
+      src: '/api/promo-video/student'
     },
     {
       id: 'eshrahly',
-      title: 'استوديو اشرحلي التفاعلي',
-      subtitle: 'شرح مفصل خطوة بخطوة لصناعة فيديوهات الشرح',
+      title: 'استوديو اشرحلي بالتفصيل',
+      tag: 'شرح الاستوديو',
       duration: '2:12',
-      badge: 'استوديو الفيديو',
-      videoSrc: '/api/promo-video/eshrahly',
-      icon: Wand2
+      description: 'خطوة بخطوة: اختيار الصوت والقالب ورفع الصور وإنتاج الفيديو.',
+      src: '/api/promo-video/eshrahly'
     },
     {
-      id: 'booklet-gen',
+      id: 'book-generation',
       title: 'توليد المذكرة ورفعها',
-      subtitle: 'تحويل ملفات المذكرات إلى مقررات ذكية متكاملة',
-      duration: '2:15',
-      badge: 'المذكرات الذكية',
-      videoSrc: '/api/promo-video/booklet-gen',
-      icon: FileUp
+      tag: 'المذكرات الذكية',
+      duration: '2:30',
+      description: 'رفع ملف المذكرة وتحويله إلى فصول وخرائط ذهنية وغلاف تلقائي.',
+      src: '/api/promo-video/book-generation'
     },
     {
       id: 'teacher-panel',
-      title: 'لوحة تحكم المعلم (البانل)',
-      subtitle: 'إدارة المقررات والفصول ومتابعة تقدم الطلاب',
-      duration: '2:15',
-      badge: 'إدارة المعلم',
-      videoSrc: '/api/promo-video/teacher-panel',
-      icon: LayoutDashboard
+      title: 'لوحة تحكم المعلم',
+      tag: 'إدارة المقررات',
+      duration: '2:30',
+      description: 'إدارة الكتب والفصول والوسائط ومتابعة تقدم الطلاب بسهولة.',
+      src: '/api/promo-video/teacher-panel'
     },
     {
-      id: 'monetization',
+      id: 'payments-profit',
       title: 'الدفع والربح من المنصة',
-      subtitle: 'تسعير المذكرات، المحفظة، وسحب الأرباح بسهولة',
-      duration: '2:15',
-      badge: 'الأرباح والدفع',
-      videoSrc: '/api/promo-video/monetization',
-      icon: Wallet
+      tag: 'المدفوعات والأرباح',
+      duration: '2:30',
+      description: 'تسعير المذكرات وبوابات الدفع ومتابعة المبيعات وسحب الأرباح.',
+      src: '/api/promo-video/payments-profit'
     },
     {
-      id: 'exercises',
-      title: 'التمارين والتدريبات التفاعلية',
-      subtitle: 'بنوك التمارين والبطاقات الذكية لتثبيت المعلومة',
-      duration: '2:15',
-      badge: 'التمارين',
-      videoSrc: '/api/promo-video/exercises',
-      icon: Dumbbell
+      id: 'exercises-exams',
+      title: 'التمارين والامتحانات الذكية',
+      tag: 'التقويم والتصحيح',
+      duration: '2:30',
+      description: 'إنشاء بنوك الأسئلة والامتحانات مع التصحيح الفوري وشرح الإجابات.',
+      src: '/api/promo-video/exercises-exams'
     },
     {
-      id: 'exams',
-      title: 'الامتحانات والتصحيح الفوري',
-      subtitle: 'إنشاء الاختبارات الذكية والتقييم اللحظي للطلاب',
-      duration: '2:15',
-      badge: 'الامتحانات',
-      videoSrc: '/api/promo-video/exams',
-      icon: ClipboardCheck
-    },
-    {
-      id: 'reels',
+      id: 'reels-creation',
       title: 'صناعة فيديوهات الريلز',
-      subtitle: 'إنتاج مقاطع مراجعة سريعة وجذابة بلمسة زر',
-      duration: '2:15',
-      badge: 'الريلز القصيرة',
-      videoSrc: '/api/promo-video/reels',
-      icon: Clapperboard
+      tag: 'مقاطع سريعة 9:16',
+      duration: '2:30',
+      description: 'تحويل أهم نقاط الدرس إلى مقاطع ريلز طولية سريعة وجذابة.',
+      src: '/api/promo-video/reels-creation'
     }
   ];
 
-  const activeGuide = platformGuides.find((g) => g.id === activeGuideId) || platformGuides[0];
+  const activeGuide = platformGuideVideos.find((v) => v.id === activeGuideId) || platformGuideVideos[0];
 
   useEffect(() => {
     const handleConfigChange = (e: any) => {
@@ -171,8 +148,21 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
     >
       <SeoStructuredData type="landing" platformName="أوسيرا AI" />
 
-      {/* 1. HERO + INTERACTIVE PROMO SHOWCASE */}
-      <section className="relative overflow-hidden pt-10 pb-16 sm:pt-14 sm:pb-24">
+      {/* 1. HERO + AMBIENT SILENT BACKGROUND VIDEO + INTERACTIVE PROMO SHOWCASE */}
+      <section className="relative isolate overflow-hidden pt-10 pb-16 sm:pt-14 sm:pb-24">
+        {/* Silent Looping Background Animation Video */}
+        <div aria-hidden="true" className="pointer-events-none absolute inset-0 -z-20 overflow-hidden">
+          <video
+            key={`bg_${heroCopy.videoSrc}`}
+            src={heroCopy.videoSrc}
+            autoPlay
+            muted
+            loop
+            playsInline
+            className="h-full w-full object-cover opacity-45 scale-105"
+          />
+          <div className="absolute inset-0 bg-gradient-to-b from-white/55 via-white/45 to-[#F8FAFC]" />
+        </div>
         {/* Subtle Ambient Glow */}
         <div
           aria-hidden="true"
@@ -222,8 +212,8 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
             </div>
           </div>
 
-          {/* Headline & Primary CTA */}
-          <div className="mx-auto mt-8 max-w-3xl text-center">
+          {/* Headline & Primary CTA (Transparent — no card background) */}
+          <div className="mx-auto mt-8 max-w-3xl px-2 py-4 text-center">
             <div className="inline-flex items-center gap-2 rounded-full border border-indigo-200 bg-indigo-50/80 px-4 py-1.5 text-xs font-bold text-indigo-700">
               <Sparkles className="h-3.5 w-3.5" />
               <span>{heroCopy.badge}</span>
@@ -260,121 +250,113 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
             </div>
           </div>
 
-          {/* Video Showcase Card */}
-          <div className="mx-auto mt-12 max-w-4xl">
-            <div className="overflow-hidden rounded-3xl border border-slate-200/90 bg-slate-950 p-2 sm:p-3 shadow-2xl shadow-slate-900/15">
-              <div className="flex flex-wrap items-center justify-between gap-3 px-3 pb-3 pt-1 text-white">
-                <div className="flex items-center gap-2.5">
-                  <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-indigo-500/20 text-indigo-400">
-                    <Play className="h-4 w-4 fill-current" />
-                  </span>
-                  <span className="text-sm font-bold text-slate-100">{heroCopy.videoTitle}</span>
-                </div>
-                <div className="flex items-center gap-2 text-xs font-semibold text-slate-400">
-                  <span className="inline-block h-2 w-2 rounded-full bg-emerald-400" />
-                  <span>إنتاج استوديو أوسيرا AI • Google Chirp 3 HD</span>
-                </div>
+          {/* Video Showcase (Clean borderless frame — no dark outer card background) */}
+          <div className="mx-auto mt-10 max-w-4xl">
+            <div className="flex flex-wrap items-center justify-between gap-3 pb-3">
+              <div className="flex items-center gap-2.5">
+                <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-indigo-100 text-indigo-700">
+                  <Play className="h-4 w-4 fill-current" />
+                </span>
+                <span className="text-sm font-extrabold text-slate-800">{heroCopy.videoTitle}</span>
               </div>
+              <div className="flex items-center gap-2 text-xs font-bold text-slate-600">
+                <span className="inline-block h-2 w-2 rounded-full bg-emerald-500" />
+                <span>إنتاج استوديو أوسيرا AI • Google Chirp 3 HD</span>
+              </div>
+            </div>
 
-              <div className="relative aspect-video w-full overflow-hidden rounded-2xl bg-slate-900">
-                <video
-                  key={heroCopy.videoSrc}
-                  src={heroCopy.videoSrc}
-                  controls
-                  playsInline
-                  preload="metadata"
-                  className="h-full w-full object-contain"
-                />
-              </div>
+            <div className="relative aspect-video w-full overflow-hidden rounded-3xl shadow-2xl shadow-slate-900/15">
+              <video
+                key={heroCopy.videoSrc}
+                src={heroCopy.videoSrc}
+                autoPlay
+                muted
+                loop
+                controls
+                playsInline
+                preload="metadata"
+                className="h-full w-full object-contain"
+              />
             </div>
           </div>
         </div>
       </section>
 
-      {/* 1.5. PLATFORM VIDEO ACADEMY (ALL 9 EXPLAINER & TUTORIAL VIDEOS) */}
-      <section className="border-t border-slate-200/70 bg-gradient-to-b from-slate-50 to-white py-16 sm:py-20">
+      {/* 2. PLATFORM VIDEO GUIDES GALLERY (8 VIDEOS) */}
+      <section className="border-y border-slate-200/70 bg-white py-16 sm:py-20">
         <div className="mx-auto max-w-6xl px-4 sm:px-6 lg:px-8">
           <div className="mx-auto max-w-2xl text-center">
-            <div className="inline-flex items-center gap-2 rounded-full border border-indigo-200 bg-indigo-50 px-4 py-1.5 text-xs font-bold text-indigo-700">
+            <div className="inline-flex items-center gap-2 rounded-full border border-indigo-200 bg-indigo-50 px-4 py-1 text-xs font-bold text-indigo-700">
               <Film className="h-3.5 w-3.5" />
-              <span>دليل الفيديو الشامل لأجزاء المنصة</span>
+              <span>مكتبة شروحات المنصة الكاملة</span>
             </div>
-            <h2 className="mt-4 text-2xl font-black text-slate-900 sm:text-3xl">
-              تعرّف على كل أداة في أوسيرا AI بالصوت والصورة
+            <h2 className="mt-3 text-2xl font-black text-slate-900 sm:text-3xl">
+              شاهد شرح كل جزء في أوسيرا AI بالتفصيل
             </h2>
-            <p className="mt-3 text-sm text-slate-600 sm:text-base">
-              اختر أي جزء من القائمة لمشاهدة الشرح المفصل خطوة بخطوة.
+            <p className="mt-2 text-sm text-slate-600 sm:text-base">
+              فيديوهات تطبيقية بالصور والصوت العربي الواضح تغطي توليد المذكرات، لوحة المعلم، الامتحانات، الأرباح، والريلز.
             </p>
           </div>
 
-          <div className="mt-10 grid gap-6 lg:grid-cols-12 lg:items-start">
-            {/* Active Video Theater Player */}
+          <div className="mt-10 grid gap-8 lg:grid-cols-12 lg:items-start">
+            {/* Main Active Video Player */}
             <div className="lg:col-span-7">
-              <div className="overflow-hidden rounded-3xl border border-slate-200 bg-slate-950 p-2.5 shadow-2xl shadow-slate-900/15">
-                <div className="flex flex-wrap items-center justify-between gap-2 px-3 pb-3 pt-1 text-white">
-                  <div className="flex items-center gap-2.5">
-                    <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-indigo-500/20 text-indigo-300">
-                      <Play className="h-4 w-4 fill-current" />
-                    </span>
-                    <div>
-                      <div className="text-sm font-extrabold text-white">{activeGuide.title}</div>
-                      <div className="text-xs text-slate-400">{activeGuide.subtitle}</div>
-                    </div>
-                  </div>
-                  <span className="rounded-full bg-white/10 px-3 py-1 text-[11px] font-bold text-indigo-200">
-                    {activeGuide.duration} • {activeGuide.badge}
-                  </span>
-                </div>
-                <div className="relative aspect-video w-full overflow-hidden rounded-2xl bg-slate-900">
+              <div className="overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-xl shadow-slate-900/5">
+                <div className="relative aspect-video w-full bg-slate-100">
                   <video
-                    key={activeGuide.videoSrc}
-                    src={activeGuide.videoSrc}
+                    key={activeGuide.src}
+                    src={activeGuide.src}
                     controls
                     playsInline
                     preload="metadata"
                     className="h-full w-full object-contain"
                   />
                 </div>
+                <div className="p-5 sm:p-6">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="rounded-full bg-indigo-50 px-3 py-1 text-xs font-bold text-indigo-700">
+                      {activeGuide.tag}
+                    </span>
+                    <span className="text-xs font-bold text-slate-500">المدة: {activeGuide.duration}</span>
+                  </div>
+                  <h3 className="mt-3 text-xl font-black text-slate-900">{activeGuide.title}</h3>
+                  <p className="mt-1.5 text-sm leading-relaxed text-slate-600">{activeGuide.description}</p>
+                </div>
               </div>
             </div>
 
-            {/* Interactive Playlist Grid */}
-            <div className="grid gap-2.5 sm:grid-cols-2 lg:col-span-5 lg:grid-cols-1">
-              {platformGuides.map((guide) => {
-                const Icon = guide.icon;
-                const isActive = guide.id === activeGuide.id;
+            {/* 8-Video Playlist Selector */}
+            <div className="grid gap-3 sm:grid-cols-2 lg:col-span-5 lg:grid-cols-1">
+              {platformGuideVideos.map((vid, idx) => {
+                const isSelected = vid.id === activeGuide.id;
                 return (
                   <button
-                    key={guide.id}
+                    key={vid.id}
                     type="button"
-                    onClick={() => setActiveGuideId(guide.id)}
+                    onClick={() => setActiveGuideId(vid.id)}
                     className={`flex items-center justify-between gap-3 rounded-2xl border p-3.5 text-right transition-all cursor-pointer ${
-                      isActive
-                        ? 'border-indigo-500 bg-indigo-50/90 shadow-md shadow-indigo-600/10'
-                        : 'border-slate-200/80 bg-white hover:border-indigo-200 hover:bg-slate-50'
+                      isSelected
+                        ? 'border-indigo-600 bg-indigo-50/70 shadow-md shadow-indigo-600/10'
+                        : 'border-slate-200/80 bg-slate-50/60 hover:border-indigo-300 hover:bg-white'
                     }`}
                   >
-                    <div className="flex items-center gap-3">
-                      <div
-                        className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${
-                          isActive
-                            ? 'bg-indigo-600 text-white shadow-sm'
-                            : 'bg-slate-100 text-slate-600'
+                    <div className="flex items-center gap-3 min-w-0">
+                      <span
+                        className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-xs font-black ${
+                          isSelected
+                            ? 'bg-indigo-600 text-white'
+                            : 'bg-white text-slate-700 border border-slate-200'
                         }`}
                       >
-                        <Icon className="h-5 w-5" />
-                      </div>
-                      <div>
-                        <div className="text-sm font-extrabold text-slate-900">{guide.title}</div>
-                        <div className="line-clamp-1 text-xs text-slate-500">{guide.subtitle}</div>
+                        {isSelected ? <Play className="h-4 w-4 fill-current" /> : idx + 1}
+                      </span>
+                      <div className="min-w-0">
+                        <div className="truncate text-sm font-extrabold text-slate-900">{vid.title}</div>
+                        <div className="truncate text-xs text-slate-500">{vid.tag}</div>
                       </div>
                     </div>
-                    <span
-                      className={`shrink-0 rounded-lg px-2 py-1 text-[11px] font-bold ${
-                        isActive ? 'bg-indigo-600 text-white' : 'bg-slate-100 text-slate-600'
-                      }`}
-                    >
-                      {guide.duration}
+                    <span className="shrink-0 rounded-lg bg-white px-2.5 py-1 text-[11px] font-bold text-slate-600 border border-slate-200/80">
+                      {vid.duration}
                     </span>
                   </button>
                 );
@@ -384,8 +366,8 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
         </div>
       </section>
 
-      {/* 2. CORE PLATFORM HIGHLIGHTS (3 CLEAN CARDS) */}
-      <section className="border-y border-slate-200/70 bg-white py-16 sm:py-20">
+      {/* 3. CORE PLATFORM HIGHLIGHTS (3 CLEAN CARDS) */}
+      <section className="bg-[#F8FAFC] py-16 sm:py-20">
         <div className="mx-auto max-w-6xl px-4 sm:px-6 lg:px-8">
           <div className="mx-auto max-w-2xl text-center">
             <h2 className="text-2xl font-black text-slate-900 sm:text-3xl">
