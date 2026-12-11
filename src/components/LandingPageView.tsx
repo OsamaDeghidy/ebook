@@ -79,7 +79,7 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
       <SeoStructuredData type="landing" platformName="أوسيرا AI" />
 
       {/* 1. HERO + AMBIENT SILENT BACKGROUND VIDEO + INTERACTIVE PROMO SHOWCASE */}
-      <section className="relative overflow-hidden pt-10 pb-16 sm:pt-14 sm:pb-24">
+      <section className="relative isolate overflow-hidden pt-10 pb-16 sm:pt-14 sm:pb-24">
         {/* Silent Looping Background Animation Video */}
         <div aria-hidden="true" className="pointer-events-none absolute inset-0 -z-20 overflow-hidden">
           <video
@@ -89,9 +89,9 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
             muted
             loop
             playsInline
-            className="h-full w-full object-cover opacity-20 scale-105"
+            className="h-full w-full object-cover opacity-45 scale-105"
           />
-          <div className="absolute inset-0 bg-gradient-to-b from-[#F8FAFC]/85 via-[#F8FAFC]/80 to-[#F8FAFC]" />
+          <div className="absolute inset-0 bg-gradient-to-b from-white/55 via-white/45 to-[#F8FAFC]" />
         </div>
         {/* Subtle Ambient Glow */}
         <div
@@ -143,7 +143,7 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
           </div>
 
           {/* Headline & Primary CTA */}
-          <div className="mx-auto mt-8 max-w-3xl text-center">
+          <div className="mx-auto mt-8 max-w-3xl rounded-3xl border border-white/80 bg-white/75 px-6 py-8 text-center shadow-xl shadow-slate-900/5 backdrop-blur-md sm:px-10">
             <div className="inline-flex items-center gap-2 rounded-full border border-indigo-200 bg-indigo-50/80 px-4 py-1.5 text-xs font-bold text-indigo-700">
               <Sparkles className="h-3.5 w-3.5" />
               <span>{heroCopy.badge}</span>
