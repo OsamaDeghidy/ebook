@@ -1,7 +1,7 @@
 import 'dotenv/config';
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { generateWithRouter } from '../../lib/ai-router';
+import { generateWithRouter, getApiKeysPool } from '../../lib/ai-router';
 
 describe('AI Router Verification Suite (Phase 4)', () => {
   it('Test 1: Vertex AI Enabled -> Successfully calls Vertex and logs Provider: Vertex | Fallback: false', async () => {
@@ -48,7 +48,8 @@ describe('AI Router Verification Suite (Phase 4)', () => {
     }
   });
 
-  it('Test 2: Vertex AI Failure Simulation -> Seamlessly falls back to Google API key pool and logs Provider: GoogleAPI | Fallback: true', async () => {
+  const hasLiveKeys = getApiKeysPool().length > 0;
+  it('Test 2: Vertex AI Failure Simulation -> Seamlessly falls back to Google API key pool and logs Provider: GoogleAPI | Fallback: true', { skip: hasLiveKeys ? false : 'no live Gemini credentials in this environment' }, async () => {
     // Vertex is failing (default remote returns 404/error for publisher models without enterprise quota)
     // The router must seamlessly switch to Google GenAI API key pool
     const response = await generateWithRouter({

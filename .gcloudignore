@@ -1,0 +1,38 @@
+# gcloud builds submit source exclusions (overrides .gitignore entirely)
+.git/
+node_modules/
+build/
+dist/
+coverage/
+.DS_Store
+*.log
+.env*
+!.env.example
+
+giminiapi.txt
+plan.txt
+osama.txt
+elivenlabs.txt
+
+# Local uploads cache & large binaries
+data/uploads/
+data/page-cache/
+*.tmp
+*.bak
+*.mp3
+
+# Nested engine: dependencies and generated artifacts (source is still uploaded)
+explainroo/node_modules/
+explainroo/videos/
+explainroo/projects/
+explainroo/build/
+explainroo/examples/
+explainroo/out/
+
+# Local-only material not needed to build the image
+videos/
+graphify-out/
+docs/
+.agents/
+test/
+scratch/
