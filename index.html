@@ -11,12 +11,29 @@
     <meta name="robots" content="index, follow, max-snippet:-1, max-image-preview:large, max-video-preview:-1" />
     <meta name="author" content="Ebook Osera" />
     <meta name="theme-color" content="#0d9488" />
-    <!-- 🔤 GOOGLE FONTS: ARABIC (CAIRO, READEX PRO) + MODERN LATIN (INTER, PLUS JAKARTA SANS) -->
+    <script>
+      (function () {
+        try {
+          var supported = ['ar', 'en', 'it', 'fr', 'de'];
+          var saved = localStorage.getItem('app_preferred_language');
+          var lang = supported.indexOf(saved) !== -1 ? saved : '';
+          if (!lang && navigator.language) {
+            var browserCode = navigator.language.slice(0, 2).toLowerCase();
+            if (supported.indexOf(browserCode) !== -1) lang = browserCode;
+          }
+          if (!lang) lang = 'ar';
+          var dir = lang === 'ar' ? 'rtl' : 'ltr';
+          document.documentElement.lang = lang;
+          document.documentElement.dir = dir;
+        } catch (e) {}
+      })();
+    </script>
+    <!-- 🔤 GOOGLE FONTS: ARABIC (CAIRO) + MODERN LATIN (INTER, PLUS JAKARTA SANS) -->
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;500;600;700;800;900&family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&family=Inter:wght@400;500;600;700;800&family=Noto+Sans+Arabic:wght@400;600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Readex+Pro:wght@400;500;600;700&display=swap" rel="stylesheet" />
+    <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&family=Inter:wght@400;600;700&family=Plus+Jakarta+Sans:wght@400;600;700;800&display=swap" rel="stylesheet" />
   </head>
-  <body dir="rtl" class="bg-gray-50 text-gray-900 antialiased">
+  <body class="bg-gray-50 text-gray-900 antialiased">
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

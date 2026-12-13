@@ -1,11 +1,14 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import {
   Sparkles, Plus, Trash2, ArrowUp, ArrowDown, Copy, Check, Video,
   Play, Volume2, Music, Palette, Monitor, Smartphone, Layers, Image as ImageIcon,
   HelpCircle, AlertTriangle, GitCompare, Calculator, Compass, Lightbulb,
-  BookOpen, Link2, CheckCircle2, Loader2, Film, Wand2, Hand, Shapes
+  BookOpen, Link2, CheckCircle2, Loader2, Film, Wand2, Hand, Shapes, Search, Globe
 } from 'lucide-react';
 import { MarketplaceBook } from '../types';
+import { AppLanguage, SUPPORTED_LANGUAGES, useLanguage } from '../i18n/LanguageContext';
+import { FlagIcon } from './common/FlagIcon';
+import { filterBooksByUiLanguage } from '../utils/storeFilters';
 
 interface EshrahlyStudioPageProps {
   books: MarketplaceBook[];
@@ -108,13 +111,31 @@ const THEME_OPTIONS = [
 ];
 
 const VOICE_OPTIONS = [
-  { id: 'ar-XA-Chirp3-HD-Fenrir', label: 'صوت معلم - Google Chirp3 HD (عميق وطبيعي)' },
-  { id: 'ar-XA-Chirp3-HD-Aoede', label: 'صوت معلمة - Google Chirp3 HD (دافئ وطبيعي)' },
-  { id: 'ar-XA-Chirp3-HD-Charon', label: 'صوت معلم - Google Chirp3 HD (هادئ وواضح)' },
-  { id: 'ar-XA-Chirp3-HD-Kore', label: 'صوت معلمة - Google Chirp3 HD (واضح ومتزن)' },
-  { id: 'ar-XA-Wavenet-B', label: 'صوت معلم - Wavenet' },
-  { id: 'ar-XA-Wavenet-A', label: 'صوت معلمة - Wavenet' }
+  { id: 'ar-XA-Chirp3-HD-Fenrir', lang: 'ar', label: 'Arabic Male — Chirp3 HD (Fenrir)' },
+  { id: 'ar-XA-Chirp3-HD-Aoede', lang: 'ar', label: 'Arabic Female — Chirp3 HD (Aoede)' },
+  { id: 'ar-XA-Chirp3-HD-Charon', lang: 'ar', label: 'Arabic Male — Chirp3 HD (Charon)' },
+  { id: 'ar-XA-Chirp3-HD-Kore', lang: 'ar', label: 'Arabic Female — Chirp3 HD (Kore)' },
+  { id: 'en-US-Chirp3-HD-Fenrir', lang: 'en', label: 'English Male — Chirp3 HD (Fenrir)' },
+  { id: 'en-US-Chirp3-HD-Aoede', lang: 'en', label: 'English Female — Chirp3 HD (Aoede)' },
+  { id: 'fr-FR-Chirp3-HD-Fenrir', lang: 'fr', label: 'French Male — Chirp3 HD (Fenrir)' },
+  { id: 'fr-FR-Chirp3-HD-Aoede', lang: 'fr', label: 'French Female — Chirp3 HD (Aoede)' },
+  { id: 'de-DE-Chirp3-HD-Fenrir', lang: 'de', label: 'German Male — Chirp3 HD (Fenrir)' },
+  { id: 'de-DE-Chirp3-HD-Aoede', lang: 'de', label: 'German Female — Chirp3 HD (Aoede)' },
+  { id: 'it-IT-Chirp3-HD-Fenrir', lang: 'it', label: 'Italian Male — Chirp3 HD (Fenrir)' },
+  { id: 'it-IT-Chirp3-HD-Aoede', lang: 'it', label: 'Italian Female — Chirp3 HD (Aoede)' },
 ];
+
+const ESHRAHLY_CACHE_KEY = 'eshrahly_videos_cache_v1';
+
+function resolveVideoLang(vid: any): AppLanguage {
+  const raw = String(vid?.language || '').trim().toLowerCase().split(/[-_]/)[0];
+  if (raw === 'ar' || raw === 'en' || raw === 'fr' || raw === 'de' || raw === 'it') return raw;
+  const voicePrefix = String(vid?.voice || '').trim().slice(0, 2).toLowerCase();
+  if (voicePrefix === 'ar' || voicePrefix === 'en' || voicePrefix === 'fr' || voicePrefix === 'de' || voicePrefix === 'it') {
+    return voicePrefix as AppLanguage;
+  }
+  return 'ar';
+}
 
 const MUSIC_OPTIONS = [
   { id: 'warm', label: 'دافئة تعليمية' },
@@ -131,119 +152,138 @@ const MOTION_OPTIONS = [
   { id: 'off', label: 'ثابتة بدون حركة زائدة' }
 ];
 
-function createTemplateScene(templateType: string, index: number): EshrahlyScene {
+function createTemplateScene(templateType: string, index: number, lang: AppLanguage = 'ar'): EshrahlyScene {
   const id = `scene_${Date.now()}_${index}`;
+  const isAr = lang === 'ar';
   switch (templateType) {
     case 'causal_flow':
       return {
         id,
-        heading: 'العلاقة بين السبب والنتيجة',
+        heading: isAr ? 'العلاقة بين السبب والنتيجة' : 'Cause & Effect Flow',
         layoutType: 'causal_flow',
         stickmanPose: 'pointing',
         doodleId: 'graph_up',
-        arrowLabel: 'يؤدي إلى',
-        narration: 'في هذا المشهد نوضح كيف يؤدي السبب الأول مباشرة إلى النتيجة النهائية بخطوات واضحة.',
+        arrowLabel: isAr ? 'يؤدي إلى' : 'Leads to',
+        narration: isAr
+          ? 'في هذا المشهد نوضح كيف يؤدي السبب الأول مباشرة إلى النتيجة النهائية بخطوات واضحة.'
+          : 'In this scene, we explain step by step how the initial cause leads directly to the final outcome.',
         boxes: [
-          { label: 'الخطوة الأولى / السبب', icon: 'layers', color: 'teal' },
-          { label: 'النتيجة النهائية', icon: 'check', color: 'purple' }
+          { label: isAr ? 'الخطوة الأولى / السبب' : 'Step 1 / Cause', icon: 'layers', color: 'teal' },
+          { label: isAr ? 'النتيجة النهائية' : 'Final Outcome', icon: 'check', color: 'purple' }
         ]
       };
     case 'spatial_hub':
       return {
         id,
-        heading: 'المفهوم المحوري وعناصره',
+        heading: isAr ? 'المفهوم المحوري وعناصره' : 'Central Concept & Branches',
         layoutType: 'spatial_hub',
         stickmanPose: 'explaining',
         doodleId: 'brain_gear',
-        arrowLabel: 'يتفرع إلى',
-        narration: 'يتكون هذا المفهوم الأساسي من عدة عناصر مترابطة تدور حول فكرة واحدة رئيسية.',
+        arrowLabel: isAr ? 'يتفرع إلى' : 'Branches into',
+        narration: isAr
+          ? 'يتكون هذا المفهوم الأساسي من عدة عناصر مترابطة تدور حول فكرة واحدة رئيسية.'
+          : 'This core concept consists of interconnected elements revolving around one central idea.',
         boxes: [
-          { label: 'العنصر الأول', icon: 'star', color: 'blue' },
-          { label: 'العنصر الثاني', icon: 'lightbulb', color: 'teal' },
-          { label: 'العنصر الثالث', icon: 'check', color: 'orange' }
+          { label: isAr ? 'العنصر الأول' : 'Key Element 1', icon: 'star', color: 'blue' },
+          { label: isAr ? 'العنصر الثاني' : 'Key Element 2', icon: 'lightbulb', color: 'teal' },
+          { label: isAr ? 'العنصر الثالث' : 'Key Element 3', icon: 'check', color: 'orange' }
         ]
       };
     case 'numeric_hero':
       return {
         id,
-        heading: 'النسبة أو الرقم الذهبي',
+        heading: isAr ? 'النسبة أو الرقم الذهبي' : 'Key Number & Formula',
         layoutType: 'numeric_hero',
         stickmanPose: 'eureka',
         doodleId: 'triangle_math',
-        arrowLabel: 'ينتج عنه',
+        arrowLabel: isAr ? 'ينتج عنه' : 'Results in',
         heroNumber: '95%',
-        heroUnit: 'نسبة التحصيل',
-        narration: 'ركز جيداً على هذا الرقم المهم لأنه مفتاح حل معظم المسائل في هذا الدرس.',
+        heroUnit: isAr ? 'نسبة التحصيل' : 'Success Rate',
+        narration: isAr
+          ? 'ركز جيداً على هذا الرقم المهم لأنه مفتاح حل معظم المسائل في هذا الدرس.'
+          : 'Pay close attention to this key figure—it is the foundation for solving most problems in this lesson.',
         boxes: [
-          { label: 'القاعدة الرقمية الأساسية', icon: 'star', color: 'purple' }
+          { label: isAr ? 'القاعدة الرقمية الأساسية' : 'Core Numeric Rule', icon: 'star', color: 'purple' }
         ]
       };
     case 'split_comparison':
       return {
         id,
-        heading: 'مقارنة شاملة بين المفهومين',
+        heading: isAr ? 'مقارنة شاملة بين المفهومين' : 'Side-by-Side Comparison',
         layoutType: 'split_comparison',
         stickmanPose: 'thinking',
         doodleId: 'balance_scale',
-        arrowLabel: 'بالمقارنة مع',
-        narration: 'دعنا نقارن بوضوح بين المفهوم الأول والمفهوم الثاني لنعرف الفرق الجوهري بينهما.',
+        arrowLabel: isAr ? 'بالمقارنة مع' : 'Compared to',
+        narration: isAr
+          ? 'دعنا نقارن بوضوح بين المفهوم الأول والمفهوم الثاني لنعرف الفرق الجوهري بينهما.'
+          : 'Let us compare both concepts clearly to highlight the key differences between them.',
         boxes: [
-          { label: 'النوع الأول: مميزاته وخصائصه', icon: 'check', color: 'teal' },
-          { label: 'النوع الثاني: مميزاته وخصائصه', icon: 'compass', color: 'orange' }
+          { label: isAr ? 'النوع الأول: مميزاته وخصائصه' : 'Concept A: Key Traits', icon: 'check', color: 'teal' },
+          { label: isAr ? 'النوع الثاني: مميزاته وخصائصه' : 'Concept B: Key Traits', icon: 'compass', color: 'orange' }
         ]
       };
     case 'golden_alert':
       return {
         id,
-        heading: 'احذر هذا الفخ في الامتحان',
+        heading: isAr ? 'احذر هذا الفخ في الامتحان' : 'Common Mistake Alert',
         layoutType: 'golden_alert',
         stickmanPose: 'pointing',
         doodleId: 'key_concept',
-        arrowLabel: 'احذر من',
-        narration: 'انتبه جيداً لهذا الخطأ الشائع الذي يقع فيه كثير من الطلاب، وتذكر القاعدة الصحيحة دائماً.',
+        arrowLabel: isAr ? 'احذر من' : 'Watch out for',
+        narration: isAr
+          ? 'انتبه جيداً لهذا الخطأ الشائع الذي يقع فيه كثير من الطلاب، وتذكر القاعدة الصحيحة دائماً.'
+          : 'Watch out for this common mistake students often make, and always apply the verified rule.',
         boxes: [
-          { label: 'الخطأ الشائع الذي يجب تجنبه', icon: 'alert-circle', color: 'rose' },
-          { label: 'القاعدة الصحيحة المعتمدة', icon: 'check', color: 'emerald' }
+          { label: isAr ? 'الخطأ الشائع الذي يجب تجنبه' : 'Common Pitfall to Avoid', icon: 'alert-circle', color: 'red' },
+          { label: isAr ? 'القاعدة الصحيحة المعتمدة' : 'Correct Rule to Follow', icon: 'check', color: 'green' }
         ]
       };
     case 'question_solution':
       return {
         id,
-        heading: 'تدريب عملي تفاعلي',
+        heading: isAr ? 'تدريب عملي تفاعلي' : 'Interactive Practice Question',
         layoutType: 'question_solution',
         stickmanPose: 'celebrating',
         doodleId: 'key_concept',
-        arrowLabel: 'الخطوة التالية',
-        questionText: 'اكتب نص السؤال هنا ليظهر للطلاب على السبورة؟',
-        options: ['الخيار الأول (أ)', 'الخيار الثاني (ب)', 'الخيار الثالث (ج)', 'الخيار الرابع (د)'],
+        arrowLabel: isAr ? 'الخطوة التالية' : 'Next step',
+        questionText: isAr ? 'اكتب نص السؤال هنا ليظهر للطلاب على السبورة؟' : 'Write your question here to display on the board?',
+        options: isAr
+          ? ['الخيار الأول (أ)', 'الخيار الثاني (ب)', 'الخيار الثالث (ج)', 'الخيار الرابع (د)']
+          : ['Option A', 'Option B', 'Option C', 'Option D'],
         correctOptionIndex: 0,
-        narration: 'اقرأ هذا السؤال جيداً، وبمراجعة القاعدة الأساسية نجد أن الإجابة الصحيحة هي الخيار الأول.',
-        boxes: [{ label: 'مفتاح الإجابة الصحيحة', icon: 'check', color: 'emerald' }]
+        narration: isAr
+          ? 'اقرأ هذا السؤال جيداً، وبمراجعة القاعدة الأساسية نجد أن الإجابة الصحيحة هي الخيار الأول.'
+          : 'Read this question carefully. Reviewing the core rule, the correct answer is Option A.',
+        boxes: [{ label: isAr ? 'مفتاح الإجابة الصحيحة' : 'Key Answer Insight', icon: 'check', color: 'green' }]
       };
     case 'booklet_crop_focus':
       return {
         id,
-        heading: 'شرح تفصيلي على الصورة التوضيحية',
+        heading: isAr ? 'شرح تفصيلي على الصورة التوضيحية' : 'Diagram Walkthrough',
         layoutType: 'booklet_crop_focus',
         stickmanPose: 'pointing',
         doodleId: 'microscope_lab',
-        arrowLabel: 'يشبه في الواقع',
-        narration: 'انظر معي إلى هذا الشكل التوضيحي لنحدد أجزاءه الأساسية ونفهم وظيفة كل جزء.',
-        boxes: [{ label: 'الملاحظة الأساسية على الصورة', icon: 'lightbulb', color: 'blue' }],
+        arrowLabel: isAr ? 'يشبه في الواقع' : 'Similar to',
+        narration: isAr
+          ? 'انظر معي إلى هذا الشكل التوضيحي لنحدد أجزاءه الأساسية ونفهم وظيفة كل جزء.'
+          : 'Take a look at this diagram as we break down its main parts and how each works.',
+        boxes: [{ label: isAr ? 'الملاحظة الأساسية على الصورة' : 'Key Diagram Observation', icon: 'lightbulb', color: 'blue' }],
         figureIndex: 0
       };
     default:
       return {
         id,
-        heading: 'مقدمة ومفهوم الدرس الأساسي',
+        heading: isAr ? 'مقدمة ومفهوم الدرس الأساسي' : 'Lesson Introduction & Core Concept',
         layoutType: 'doodle_story',
         stickmanPose: 'explaining',
         doodleId: 'circuit_bulb',
-        arrowLabel: 'يشبه في الواقع',
-        narration: 'أهلاً بكم أعزائي الطلاب، في هذا المشهد سنتعرف على الفكرة الأساسية للدرس بأسلوب مبسط وشيق.',
+        arrowLabel: isAr ? 'يشبه في الواقع' : 'Similar to',
+        narration: isAr
+          ? 'أهلاً بكم أعزائي الطلاب، في هذا المشهد سنتعرف على الفكرة الأساسية للدرس بأسلوب مبسط وشيق.'
+          : 'Welcome! In this scene, we will explore the core idea of this lesson in a clear and engaging way.',
         boxes: [
-          { label: 'الفكرة الرئيسية للدرس', icon: 'lightbulb', color: 'teal' },
-          { label: 'مثال واقعي يوضح الفكرة', icon: 'star', color: 'orange' }
+          { label: isAr ? 'الفكرة الرئيسية للدرس' : 'Main Lesson Idea', icon: 'lightbulb', color: 'teal' },
+          { label: isAr ? 'مثال واقعي يوضح الفكرة' : 'Real-World Example', icon: 'star', color: 'orange' }
         ]
       };
   }
@@ -254,9 +294,10 @@ export const EshrahlyStudioPage: React.FC<EshrahlyStudioPageProps> = ({
   currentUser,
   onRefreshBooks
 }) => {
+  const { t, language, dir } = useLanguage();
   const [activeTab, setActiveTab] = useState<'builder' | 'library'>('builder');
 
-  // General video settings (mostly selectable choices)
+  // General video settings (default voice adapts to active UI language)
   const [title, setTitle] = useState('');
   const [subjectName, setSubjectName] = useState('');
   const [teacherName, setTeacherName] = useState(
@@ -264,12 +305,26 @@ export const EshrahlyStudioPage: React.FC<EshrahlyStudioPageProps> = ({
   );
   const [theme, setTheme] = useState('paper');
   const [aspectRatio, setAspectRatio] = useState<'16:9' | '9:16'>('16:9');
-  const [voice, setVoice] = useState('ar-XA-Chirp3-HD-Fenrir');
+  const [voice, setVoice] = useState(() => {
+    const match = VOICE_OPTIONS.find((v) => v.lang === language);
+    return match ? match.id : 'ar-XA-Chirp3-HD-Fenrir';
+  });
   const [musicStyle, setMusicStyle] = useState('warm');
   const [ambientIntensity, setAmbientIntensity] = useState('normal');
 
-  // Scenes & figures
-  const [scenes, setScenes] = useState<EshrahlyScene[]>([createTemplateScene('doodle_story', 1)]);
+  useEffect(() => {
+    const match = VOICE_OPTIONS.find((v) => v.lang === language);
+    if (match) setVoice(match.id);
+    setScenes((prev) => {
+      if (prev.length === 1 && !title.trim() && !subjectName.trim()) {
+        return [createTemplateScene(prev[0].layoutType || 'doodle_story', 1, language)];
+      }
+      return prev;
+    });
+  }, [language]);
+
+  // Scenes & figures (localized to active UI language)
+  const [scenes, setScenes] = useState<EshrahlyScene[]>(() => [createTemplateScene('doodle_story', 1, language)]);
   const [selectedSceneIdx, setSelectedSceneIdx] = useState(0);
   const [figures, setFigures] = useState<CustomFigure[]>([]);
   const [imageUrlInput, setImageUrlInput] = useState('');
@@ -282,9 +337,23 @@ export const EshrahlyStudioPage: React.FC<EshrahlyStudioPageProps> = ({
   const [generationError, setGenerationError] = useState<string | null>(null);
   const [latestVideoUrl, setLatestVideoUrl] = useState<string | null>(null);
 
-  // Library state
-  const [libraryVideos, setLibraryVideos] = useState<any[]>([]);
+  // Library state with SWR cache + filters + lazy video activation
+  const [libraryVideos, setLibraryVideos] = useState<any[]>(() => {
+    try {
+      const cached = localStorage.getItem(ESHRAHLY_CACHE_KEY);
+      if (cached) {
+        const parsed = JSON.parse(cached);
+        if (Array.isArray(parsed)) return parsed;
+      }
+    } catch {}
+    return [];
+  });
   const [loadingLibrary, setLoadingLibrary] = useState(false);
+  const [librarySearch, setLibrarySearch] = useState('');
+  const [libraryLangFilter, setLibraryLangFilter] = useState<'all' | AppLanguage>('all');
+  const [libraryRatioFilter, setLibraryRatioFilter] = useState<'all' | '16:9' | '9:16'>('all');
+  const [libraryPage, setLibraryPage] = useState(1);
+  const [activePreviewIds, setActivePreviewIds] = useState<Record<string, boolean>>({});
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [attachState, setAttachState] = useState<Record<string, { bookId: string; chapterId: string; saving?: boolean; done?: boolean }>>({});
   const [chaptersByBookId, setChaptersByBookId] = useState<Record<string, any[]>>({});
@@ -292,14 +361,56 @@ export const EshrahlyStudioPage: React.FC<EshrahlyStudioPageProps> = ({
 
   const activeScene = scenes[selectedSceneIdx] || scenes[0];
 
+  const languageScopedBooks = useMemo(
+    () => filterBooksByUiLanguage(books, language),
+    [books, language]
+  );
+
+  useEffect(() => {
+    setLibraryLangFilter('all');
+    setLibraryPage(1);
+  }, [language]);
+
+  const filteredLibraryVideos = useMemo(() => {
+    const q = librarySearch.trim().toLowerCase();
+    return libraryVideos.filter((v) => {
+      const vLang = resolveVideoLang(v);
+      if (language !== 'ar') {
+        if (vLang !== language) return false;
+      } else if (libraryLangFilter !== 'all' && vLang !== libraryLangFilter) {
+        return false;
+      }
+      if (libraryRatioFilter !== 'all' && (v.aspectRatio || '16:9') !== libraryRatioFilter) {
+        return false;
+      }
+      if (q) {
+        const hay = `${v.title || ''} ${v.subjectName || ''}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [libraryVideos, language, libraryLangFilter, libraryRatioFilter, librarySearch]);
+
+  const VIDEOS_PER_PAGE = 8;
+  const totalLibraryPages = Math.max(1, Math.ceil(filteredLibraryVideos.length / VIDEOS_PER_PAGE));
+  const paginatedLibraryVideos = useMemo(() => {
+    const safePage = Math.min(libraryPage, totalLibraryPages);
+    const start = (safePage - 1) * VIDEOS_PER_PAGE;
+    return filteredLibraryVideos.slice(start, start + VIDEOS_PER_PAGE);
+  }, [filteredLibraryVideos, libraryPage, totalLibraryPages]);
+
   const fetchLibrary = async () => {
-    setLoadingLibrary(true);
+    if (libraryVideos.length === 0) setLoadingLibrary(true);
     try {
       const email = currentUser?.email ? `?email=${encodeURIComponent(currentUser.email)}` : '';
       const res = await fetch(`/api/eshrahly/videos${email}`);
       if (res.ok) {
         const data = await res.json();
-        setLibraryVideos(data.videos || []);
+        const list = data.videos || [];
+        setLibraryVideos(list);
+        try {
+          localStorage.setItem(ESHRAHLY_CACHE_KEY, JSON.stringify(list));
+        } catch {}
       }
     } catch { }
     setLoadingLibrary(false);
@@ -341,7 +452,7 @@ export const EshrahlyStudioPage: React.FC<EshrahlyStudioPageProps> = ({
   };
 
   const handleAddSceneFromTemplate = (tpl: string) => {
-    const next = createTemplateScene(tpl, scenes.length + 1);
+    const next = createTemplateScene(tpl, scenes.length + 1, language);
     setScenes((prev) => [...prev, next]);
     setSelectedSceneIdx(scenes.length);
   };
@@ -518,21 +629,21 @@ export const EshrahlyStudioPage: React.FC<EshrahlyStudioPageProps> = ({
   const currentLayoutMeta = LAYOUT_OPTIONS.find((l) => l.id === activeScene?.layoutType) || LAYOUT_OPTIONS[0];
 
   return (
-    <div className="min-h-screen bg-[#FAF5FF] text-[#1E1B4B] py-8 px-4 sm:px-6 lg:px-8" dir="rtl">
+    <div className="min-h-screen bg-[#FAF5FF] text-[#1E1B4B] py-6 sm:py-8 px-3 sm:px-6 lg:px-8 text-start" dir={dir}>
       <div className="max-w-7xl mx-auto space-y-6">
 
         {/* HEADER BANNER */}
-        <div className="bg-white border border-[#DDD6FE] rounded-3xl p-6 sm:p-8 shadow-sm flex flex-col lg:flex-row lg:items-center justify-between gap-6">
-          <div className="space-y-2">
+        <div className="bg-white border border-[#DDD6FE] rounded-3xl p-5 sm:p-8 shadow-sm flex flex-col lg:flex-row lg:items-center justify-between gap-5">
+          <div className="space-y-2 min-w-0">
             <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#FAF5FF] border border-[#DDD6FE] text-[#7C3AED] text-xs font-black">
-              <Wand2 className="w-3.5 h-3.5" />
-              <span>استوديو اشرحلي — محرك Osera AI التفاعلي بقيادة المعلم</span>
+              <Wand2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              <span>{t('eshrahly_page.badge')}</span>
             </div>
-            <h1 className="text-2xl sm:text-3xl font-black text-[#1E1B4B]">
-              صمّم فيديو الشرح بنفسك خطوة بخطوة
+            <h1 className="text-xl sm:text-3xl font-black text-[#1E1B4B]">
+              {t('eshrahly_page.hero_title')}
             </h1>
-            <p className="text-xs sm:text-sm text-[#475569] max-w-2xl font-medium">
-              اختر تخطيط كل مشهد، حركة اليد، الأشكال، الأسهم، الصور، والسكربت الصوتي — ويقوم نفس محرك الفيديو المعتمد في المذكرات بإنتاجه وحفظه في مكتبتك برابط جاهز للمشاركة أو الإضافة لأي درس.
+            <p className="text-xs sm:text-sm text-[#475569] max-w-2xl font-medium leading-relaxed">
+              {t('eshrahly_page.hero_desc')}
             </p>
           </div>
 
@@ -541,26 +652,26 @@ export const EshrahlyStudioPage: React.FC<EshrahlyStudioPageProps> = ({
             <button
               type="button"
               onClick={() => setActiveTab('builder')}
-              className={`px-4 py-2.5 rounded-xl text-xs font-black flex items-center gap-2 transition cursor-pointer ${
+              className={`min-h-[42px] px-4 py-2 rounded-xl text-xs font-black flex items-center gap-2 transition cursor-pointer whitespace-nowrap ${
                 activeTab === 'builder'
                   ? 'bg-gradient-to-r from-[#7C3AED] to-[#0891B2] text-white shadow-sm'
                   : 'text-[#475569] hover:text-[#1E1B4B]'
               }`}
             >
-              <Sparkles className="w-4 h-4" />
-              <span>مصمم الفيديو</span>
+              <Sparkles className="w-4 h-4 shrink-0" aria-hidden="true" />
+              <span>{t('eshrahly_page.tab_builder')}</span>
             </button>
             <button
               type="button"
               onClick={() => { setActiveTab('library'); fetchLibrary(); }}
-              className={`px-4 py-2.5 rounded-xl text-xs font-black flex items-center gap-2 transition cursor-pointer ${
+              className={`min-h-[42px] px-4 py-2 rounded-xl text-xs font-black flex items-center gap-2 transition cursor-pointer whitespace-nowrap ${
                 activeTab === 'library'
                   ? 'bg-gradient-to-r from-[#7C3AED] to-[#0891B2] text-white shadow-sm'
                   : 'text-[#475569] hover:text-[#1E1B4B]'
               }`}
             >
-              <Film className="w-4 h-4" />
-              <span>مكتبة فيديوهاتي ({libraryVideos.length})</span>
+              <Film className="w-4 h-4 shrink-0" aria-hidden="true" />
+              <span>{t('eshrahly_page.tab_library')} ({filteredLibraryVideos.length})</span>
             </button>
           </div>
         </div>
@@ -571,37 +682,37 @@ export const EshrahlyStudioPage: React.FC<EshrahlyStudioPageProps> = ({
             <div className="bg-white border border-[#DDD6FE] rounded-3xl p-5 sm:p-6 shadow-sm space-y-5">
               <div className="flex items-center gap-2 border-b border-[#DDD6FE] pb-3">
                 <span className="w-7 h-7 rounded-xl bg-[#7C3AED] text-white font-black text-xs flex items-center justify-center">1</span>
-                <h2 className="text-base font-black text-[#1E1B4B]">الإعدادات العامة للفيديو (اختر ما يناسبك)</h2>
+                <h2 className="text-base font-black text-[#1E1B4B]">{t('eshrahly_page.sec1_title')}</h2>
               </div>
 
               <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                 <div>
-                  <label className="block text-xs font-black text-[#1E1B4B] mb-1">عنوان الفيديو *</label>
+                  <label className="block text-xs font-black text-[#1E1B4B] mb-1">{t('eshrahly_page.video_title_label')}</label>
                   <input
                     type="text"
                     value={title}
                     onChange={(e) => setTitle(e.target.value)}
-                    placeholder="مثال: شرح قانون أوم للدوائر الكهربائية"
+                    placeholder={t('eshrahly_page.video_title_ph')}
                     className="w-full px-3.5 py-2.5 rounded-xl border border-[#DDD6FE] bg-[#FAF5FF]/50 text-xs font-bold focus:outline-none focus:border-[#7C3AED]"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-black text-[#1E1B4B] mb-1">اسم المادة / المقرر</label>
+                  <label className="block text-xs font-black text-[#1E1B4B] mb-1">{t('eshrahly_page.subject_label')}</label>
                   <input
                     type="text"
                     value={subjectName}
                     onChange={(e) => setSubjectName(e.target.value)}
-                    placeholder="مثال: الفيزياء - الصف الثالث الثانوي"
+                    placeholder={t('eshrahly_page.subject_ph')}
                     className="w-full px-3.5 py-2.5 rounded-xl border border-[#DDD6FE] bg-[#FAF5FF]/50 text-xs font-bold focus:outline-none focus:border-[#7C3AED]"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-black text-[#1E1B4B] mb-1">اسم المعلم (يظهر أسفل الفيديو)</label>
+                  <label className="block text-xs font-black text-[#1E1B4B] mb-1">{t('eshrahly_page.teacher_label')}</label>
                   <input
                     type="text"
                     value={teacherName}
                     onChange={(e) => setTeacherName(e.target.value)}
-                    placeholder="مثال: أ. محمد أحمد"
+                    placeholder={t('eshrahly_page.teacher_ph')}
                     className="w-full px-3.5 py-2.5 rounded-xl border border-[#DDD6FE] bg-[#FAF5FF]/50 text-xs font-bold focus:outline-none focus:border-[#7C3AED]"
                   />
                 </div>
@@ -613,7 +724,7 @@ export const EshrahlyStudioPage: React.FC<EshrahlyStudioPageProps> = ({
                 <div className="space-y-2">
                   <label className="flex items-center gap-1.5 text-xs font-black text-[#1E1B4B]">
                     <Palette className="w-4 h-4 text-[#7C3AED]" />
-                    <span>مظهر السبورة (Theme)</span>
+                    <span>{t('eshrahly_page.theme_label')}</span>
                   </label>
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                     {THEME_OPTIONS.map((opt) => (
@@ -621,12 +732,12 @@ export const EshrahlyStudioPage: React.FC<EshrahlyStudioPageProps> = ({
                         key={opt.id}
                         type="button"
                         onClick={() => setTheme(opt.id)}
-                        className={`p-2.5 rounded-2xl border-2 text-right transition cursor-pointer ${opt.swatch} ${
+                        className={`p-2.5 rounded-2xl border-2 text-start transition cursor-pointer ${opt.swatch} ${
                           theme === opt.id ? 'ring-2 ring-[#7C3AED] ring-offset-1' : 'opacity-80 hover:opacity-100'
                         }`}
                       >
-                        <div className="text-xs font-black">{opt.label}</div>
-                        <div className="text-[10px] opacity-75">{opt.desc}</div>
+                        <div className="text-xs font-black">{t(`eshrahly_page.themes.${opt.id}.label`, opt.label)}</div>
+                        <div className="text-[10px] opacity-75">{t(`eshrahly_page.themes.${opt.id}.desc`, opt.desc)}</div>
                       </button>
                     ))}
                   </div>
@@ -637,28 +748,28 @@ export const EshrahlyStudioPage: React.FC<EshrahlyStudioPageProps> = ({
                   <div>
                     <label className="flex items-center gap-1.5 text-xs font-black text-[#1E1B4B] mb-1.5">
                       <Monitor className="w-3.5 h-3.5 text-[#0891B2]" />
-                      <span>مقاس الفيديو</span>
+                      <span>{t('eshrahly_page.aspect_label')}</span>
                     </label>
                     <div className="grid grid-cols-2 gap-2">
                       <button
                         type="button"
                         onClick={() => setAspectRatio('16:9')}
-                        className={`p-2 rounded-xl border text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer ${
+                        className={`p-2 rounded-xl border text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap ${
                           aspectRatio === '16:9' ? 'bg-[#7C3AED] text-white border-[#7C3AED]' : 'bg-[#FAF5FF] border-[#DDD6FE]'
                         }`}
                       >
-                        <Monitor className="w-3.5 h-3.5" />
-                        <span>16:9 عرضي</span>
+                        <Monitor className="w-3.5 h-3.5 shrink-0" />
+                        <span>{t('eshrahly_page.aspect_16_9')}</span>
                       </button>
                       <button
                         type="button"
                         onClick={() => setAspectRatio('9:16')}
-                        className={`p-2 rounded-xl border text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer ${
+                        className={`p-2 rounded-xl border text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap ${
                           aspectRatio === '9:16' ? 'bg-[#7C3AED] text-white border-[#7C3AED]' : 'bg-[#FAF5FF] border-[#DDD6FE]'
                         }`}
                       >
-                        <Smartphone className="w-3.5 h-3.5" />
-                        <span>9:16 ريلز</span>
+                        <Smartphone className="w-3.5 h-3.5 shrink-0" />
+                        <span>{t('eshrahly_page.aspect_9_16')}</span>
                       </button>
                     </div>
                   </div>
@@ -666,12 +777,12 @@ export const EshrahlyStudioPage: React.FC<EshrahlyStudioPageProps> = ({
                   <div>
                     <label className="flex items-center gap-1.5 text-xs font-black text-[#1E1B4B] mb-1.5">
                       <Volume2 className="w-3.5 h-3.5 text-[#7C3AED]" />
-                      <span>صوت الراوي</span>
+                      <span>{t('eshrahly_page.voice_label')}</span>
                     </label>
                     <select
                       value={voice}
                       onChange={(e) => setVoice(e.target.value)}
-                      className="w-full px-3 py-2 rounded-xl border border-[#DDD6FE] bg-[#FAF5FF] text-xs font-bold focus:outline-none focus:border-[#7C3AED]"
+                      className="w-full px-3 py-2 rounded-xl border border-[#DDD6FE] bg-[#FAF5FF] text-xs font-bold focus:outline-none focus:border-[#7C3AED] cursor-pointer"
                     >
                       {VOICE_OPTIONS.map((v) => (
                         <option key={v.id} value={v.id}>{v.label}</option>
@@ -682,15 +793,15 @@ export const EshrahlyStudioPage: React.FC<EshrahlyStudioPageProps> = ({
                   <div>
                     <label className="flex items-center gap-1.5 text-xs font-black text-[#1E1B4B] mb-1.5">
                       <Music className="w-3.5 h-3.5 text-[#0891B2]" />
-                      <span>الموسيقى الخلفية</span>
+                      <span>{t('eshrahly_page.music_label')}</span>
                     </label>
                     <select
                       value={musicStyle}
                       onChange={(e) => setMusicStyle(e.target.value)}
-                      className="w-full px-3 py-2 rounded-xl border border-[#DDD6FE] bg-[#FAF5FF] text-xs font-bold focus:outline-none focus:border-[#7C3AED]"
+                      className="w-full px-3 py-2 rounded-xl border border-[#DDD6FE] bg-[#FAF5FF] text-xs font-bold focus:outline-none focus:border-[#7C3AED] cursor-pointer"
                     >
                       {MUSIC_OPTIONS.map((m) => (
-                        <option key={m.id} value={m.id}>{m.label}</option>
+                        <option key={m.id} value={m.id}>{t(`eshrahly_page.music.${m.id}`, m.label)}</option>
                       ))}
                     </select>
                   </div>
@@ -698,15 +809,15 @@ export const EshrahlyStudioPage: React.FC<EshrahlyStudioPageProps> = ({
                   <div>
                     <label className="flex items-center gap-1.5 text-xs font-black text-[#1E1B4B] mb-1.5">
                       <Hand className="w-3.5 h-3.5 text-[#7C3AED]" />
-                      <span>سرعة الحركة واليد</span>
+                      <span>{t('eshrahly_page.motion_label')}</span>
                     </label>
                     <select
                       value={ambientIntensity}
                       onChange={(e) => setAmbientIntensity(e.target.value)}
-                      className="w-full px-3 py-2 rounded-xl border border-[#DDD6FE] bg-[#FAF5FF] text-xs font-bold focus:outline-none focus:border-[#7C3AED]"
+                      className="w-full px-3 py-2 rounded-xl border border-[#DDD6FE] bg-[#FAF5FF] text-xs font-bold focus:outline-none focus:border-[#7C3AED] cursor-pointer"
                     >
                       {MOTION_OPTIONS.map((m) => (
-                        <option key={m.id} value={m.id}>{m.label}</option>
+                        <option key={m.id} value={m.id}>{t(`eshrahly_page.motion.${m.id}`, m.label)}</option>
                       ))}
                     </select>
                   </div>
@@ -722,7 +833,7 @@ export const EshrahlyStudioPage: React.FC<EshrahlyStudioPageProps> = ({
                   <div className="flex items-center justify-between">
                     <div className="flex items-center gap-2">
                       <span className="w-7 h-7 rounded-xl bg-[#0891B2] text-white font-black text-xs flex items-center justify-center">2</span>
-                      <h3 className="text-sm font-black text-[#1E1B4B]">مشاهد الفيديو ({scenes.length})</h3>
+                      <h3 className="text-sm font-black text-[#1E1B4B]">{t('eshrahly_page.sec2_title')} ({scenes.length})</h3>
                     </div>
                   </div>
 
@@ -740,21 +851,21 @@ export const EshrahlyStudioPage: React.FC<EshrahlyStudioPageProps> = ({
                       >
                         <div className="min-w-0">
                           <div className="text-xs font-black text-[#1E1B4B] truncate">
-                            {idx + 1}. {sc.heading || 'مشهد بدون عنوان'}
+                            {idx + 1}. {sc.heading || t('eshrahly_page.untitled_scene')}
                           </div>
                           <div className="text-[10px] text-[#475569] font-bold">
-                            {LAYOUT_OPTIONS.find((l) => l.id === sc.layoutType)?.label || sc.layoutType}
+                            {t(`eshrahly_page.layouts.${sc.layoutType}`, LAYOUT_OPTIONS.find((l) => l.id === sc.layoutType)?.label || sc.layoutType)}
                           </div>
                         </div>
                         <div className="flex items-center gap-1 shrink-0" onClick={(e) => e.stopPropagation()}>
-                          <button type="button" onClick={() => handleMoveScene(idx, -1)} className="p-1 hover:bg-white rounded-lg text-slate-500 cursor-pointer" title="أعلى">
+                          <button type="button" onClick={() => handleMoveScene(idx, -1)} className="p-1 hover:bg-white rounded-lg text-slate-500 cursor-pointer" title={t('eshrahly_page.move_up')}>
                             <ArrowUp className="w-3.5 h-3.5" />
                           </button>
-                          <button type="button" onClick={() => handleMoveScene(idx, 1)} className="p-1 hover:bg-white rounded-lg text-slate-500 cursor-pointer" title="أسفل">
+                          <button type="button" onClick={() => handleMoveScene(idx, 1)} className="p-1 hover:bg-white rounded-lg text-slate-500 cursor-pointer" title={t('eshrahly_page.move_down')}>
                             <ArrowDown className="w-3.5 h-3.5" />
                           </button>
                           {scenes.length > 1 && (
-                            <button type="button" onClick={() => handleDeleteScene(idx)} className="p-1 hover:bg-rose-50 rounded-lg text-rose-500 cursor-pointer" title="حذف">
+                            <button type="button" onClick={() => handleDeleteScene(idx)} className="p-1 hover:bg-rose-50 rounded-lg text-rose-500 cursor-pointer" title={t('eshrahly_page.delete_scene')}>
                               <Trash2 className="w-3.5 h-3.5" />
                             </button>
                           )}
@@ -764,21 +875,21 @@ export const EshrahlyStudioPage: React.FC<EshrahlyStudioPageProps> = ({
                   </div>
 
                   {/* 1-Click Guided Templates */}
-                  <div className="pt-3 border-t border-[#DDD6FE] space-y-2">
+                  <div className="pt-3 border-t border-[#DDD6FE] space-y-2.5">
                     <div className="text-xs font-black text-[#7C3AED] flex items-center gap-1.5">
-                      <Plus className="w-4 h-4" />
-                      <span>أضف مشهداً جديداً من القوالب الجاهزة:</span>
+                      <Plus className="w-4 h-4 shrink-0" />
+                      <span>{t('eshrahly_page.add_from_templates')}</span>
                     </div>
-                    <div className="grid grid-cols-2 gap-2">
+                    <div className="grid grid-cols-2 gap-1.5">
                       {[
-                        { id: 'doodle_story', label: 'شرح مفهوم', icon: Lightbulb },
-                        { id: 'causal_flow', label: 'خطوات ونتيجة', icon: Layers },
-                        { id: 'spatial_hub', label: 'محور وتفرعات', icon: Compass },
-                        { id: 'numeric_hero', label: 'رقم / قانون', icon: Calculator },
-                        { id: 'split_comparison', label: 'مقارنة', icon: GitCompare },
-                        { id: 'golden_alert', label: 'تنبيه خطأ شائع', icon: AlertTriangle },
-                        { id: 'question_solution', label: 'سؤال وحل', icon: HelpCircle },
-                        { id: 'booklet_crop_focus', label: 'شرح على صورة', icon: ImageIcon }
+                        { id: 'doodle_story', icon: Lightbulb },
+                        { id: 'causal_flow', icon: Layers },
+                        { id: 'spatial_hub', icon: Compass },
+                        { id: 'numeric_hero', icon: Calculator },
+                        { id: 'split_comparison', icon: GitCompare },
+                        { id: 'golden_alert', icon: AlertTriangle },
+                        { id: 'question_solution', icon: HelpCircle },
+                        { id: 'booklet_crop_focus', icon: ImageIcon }
                       ].map((tpl) => {
                         const IconComp = tpl.icon;
                         return (
@@ -786,10 +897,11 @@ export const EshrahlyStudioPage: React.FC<EshrahlyStudioPageProps> = ({
                             key={tpl.id}
                             type="button"
                             onClick={() => handleAddSceneFromTemplate(tpl.id)}
+                            title={t(`eshrahly_page.layouts.${tpl.id}`, tpl.id)}
                             className="p-2 rounded-xl bg-[#FAF5FF] hover:bg-[#ECEEF9] border border-[#DDD6FE] text-[#1E1B4B] text-[11px] font-bold flex items-center gap-1.5 transition cursor-pointer"
                           >
                             <IconComp className="w-3.5 h-3.5 text-[#7C3AED] shrink-0" />
-                            <span className="truncate">{tpl.label}</span>
+                            <span className="truncate">{t(`eshrahly_page.layouts.${tpl.id}`, tpl.id)}</span>
                           </button>
                         );
                       })}
@@ -804,36 +916,38 @@ export const EshrahlyStudioPage: React.FC<EshrahlyStudioPageProps> = ({
                   <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#DDD6FE] pb-3">
                     <div className="flex items-center gap-2">
                       <span className="w-7 h-7 rounded-xl bg-gradient-to-r from-[#7C3AED] to-[#0891B2] text-white font-black text-xs flex items-center justify-center">
-                        {selectedSceneIdx + 1}
+                        3
                       </span>
-                      <h3 className="text-base font-black text-[#1E1B4B]">تخصيص المشهد الحالي</h3>
+                      <h3 className="text-base font-black text-[#1E1B4B]">
+                        {t('eshrahly_page.scene_editor_title')} (#{selectedSceneIdx + 1})
+                      </h3>
                     </div>
                     <span className="text-[11px] font-bold text-[#0891B2] bg-[#FAF5FF] border border-[#DDD6FE] px-3 py-1 rounded-full">
-                      {currentLayoutMeta.hint}
+                      {t(`eshrahly_page.layouts.${currentLayoutMeta.id}`, currentLayoutMeta.label)}
                     </span>
                   </div>
 
                   {/* Scene Heading + Layout */}
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                     <div>
-                      <label className="block text-xs font-black text-[#1E1B4B] mb-1">عنوان المشهد (يظهر أعلى السبورة)</label>
+                      <label className="block text-xs font-black text-[#1E1B4B] mb-1">{t('eshrahly_page.scene_heading_label')}</label>
                       <input
                         type="text"
                         value={activeScene.heading}
                         onChange={(e) => updateActiveScene({ heading: e.target.value })}
-                        placeholder="اكتب عنواناً مختصراً للمشهد..."
+                        placeholder={t('eshrahly_page.scene_heading_label')}
                         className="w-full px-3.5 py-2.5 rounded-xl border border-[#DDD6FE] bg-[#FAF5FF]/50 text-xs font-bold focus:outline-none focus:border-[#7C3AED]"
                       />
                     </div>
                     <div>
-                      <label className="block text-xs font-black text-[#1E1B4B] mb-1">شكل وتخطيط المشهد (اختيار)</label>
+                      <label className="block text-xs font-black text-[#1E1B4B] mb-1">{t('eshrahly_page.scene_layout_label')}</label>
                       <select
                         value={activeScene.layoutType}
                         onChange={(e) => updateActiveScene({ layoutType: e.target.value })}
-                        className="w-full px-3.5 py-2.5 rounded-xl border border-[#DDD6FE] bg-[#FAF5FF]/50 text-xs font-bold focus:outline-none focus:border-[#7C3AED]"
+                        className="w-full px-3.5 py-2.5 rounded-xl border border-[#DDD6FE] bg-[#FAF5FF]/50 text-xs font-bold focus:outline-none focus:border-[#7C3AED] cursor-pointer"
                       >
                         {LAYOUT_OPTIONS.map((l) => (
-                          <option key={l.id} value={l.id}>{l.label}</option>
+                          <option key={l.id} value={l.id}>{t(`eshrahly_page.layouts.${l.id}`, l.label)}</option>
                         ))}
                       </select>
                     </div>
@@ -844,15 +958,15 @@ export const EshrahlyStudioPage: React.FC<EshrahlyStudioPageProps> = ({
                     <div>
                       <label className="flex items-center gap-1.5 text-xs font-black text-[#1E1B4B] mb-1">
                         <Hand className="w-3.5 h-3.5 text-[#7C3AED]" />
-                        <span>حركة اليد / الشخصية</span>
+                        <span>{t('eshrahly_page.pose_label')}</span>
                       </label>
                       <select
                         value={activeScene.stickmanPose}
                         onChange={(e) => updateActiveScene({ stickmanPose: e.target.value })}
-                        className="w-full px-3 py-2 rounded-xl border border-[#DDD6FE] bg-[#FAF5FF]/50 text-xs font-bold"
+                        className="w-full px-3 py-2 rounded-xl border border-[#DDD6FE] bg-[#FAF5FF]/50 text-xs font-bold cursor-pointer"
                       >
                         {POSE_OPTIONS.map((p) => (
-                          <option key={p.id} value={p.id}>{p.label}</option>
+                          <option key={p.id} value={p.id}>{t(`eshrahly_page.poses.${p.id}`, p.label)}</option>
                         ))}
                       </select>
                     </div>
@@ -860,33 +974,40 @@ export const EshrahlyStudioPage: React.FC<EshrahlyStudioPageProps> = ({
                     <div>
                       <label className="flex items-center gap-1.5 text-xs font-black text-[#1E1B4B] mb-1">
                         <Shapes className="w-3.5 h-3.5 text-[#0891B2]" />
-                        <span>الرسم / الشكل التوضيحي</span>
+                        <span>{t('eshrahly_page.doodle_label')}</span>
                       </label>
                       <select
                         value={activeScene.doodleId}
                         onChange={(e) => updateActiveScene({ doodleId: e.target.value })}
-                        className="w-full px-3 py-2 rounded-xl border border-[#DDD6FE] bg-[#FAF5FF]/50 text-xs font-bold"
+                        className="w-full px-3 py-2 rounded-xl border border-[#DDD6FE] bg-[#FAF5FF]/50 text-xs font-bold cursor-pointer"
                       >
                         {DOODLE_OPTIONS.map((d) => (
-                          <option key={d.id} value={d.id}>{d.label}</option>
+                          <option key={d.id} value={d.id}>{t(`eshrahly_page.doodles.${d.id}`, d.label)}</option>
                         ))}
                       </select>
                     </div>
 
                     <div>
-                      <label className="block text-xs font-black text-[#1E1B4B] mb-1">نص السهم الرابط بين المربعات</label>
+                      <label className="block text-xs font-black text-[#1E1B4B] mb-1">{t('eshrahly_page.arrow_label')}</label>
                       <div className="flex gap-1.5">
                         <select
-                          value={ARROW_PRESETS.includes(activeScene.arrowLabel) ? activeScene.arrowLabel : '__custom'}
+                          value={(() => {
+                            const localizedArrows = ARROW_PRESETS.map((a, i) => t(`eshrahly_page.arrows.${i}`, a));
+                            const allKnown = [...ARROW_PRESETS, ...localizedArrows];
+                            return allKnown.includes(activeScene.arrowLabel) ? activeScene.arrowLabel : '__custom';
+                          })()}
                           onChange={(e) => {
                             if (e.target.value !== '__custom') updateActiveScene({ arrowLabel: e.target.value });
                           }}
-                          className="w-full px-3 py-2 rounded-xl border border-[#DDD6FE] bg-[#FAF5FF]/50 text-xs font-bold"
+                          className="w-full px-3 py-2 rounded-xl border border-[#DDD6FE] bg-[#FAF5FF]/50 text-xs font-bold cursor-pointer"
                         >
-                          {ARROW_PRESETS.map((a) => (
-                            <option key={a} value={a}>{a}</option>
-                          ))}
-                          <option value="__custom">نص مخصص...</option>
+                          {ARROW_PRESETS.map((a, i) => {
+                            const label = t(`eshrahly_page.arrows.${i}`, a);
+                            return (
+                              <option key={a} value={label}>{label}</option>
+                            );
+                          })}
+                          <option value="__custom">{t('eshrahly_page.custom_arrow')}</option>
                         </select>
                       </div>
                     </div>
@@ -896,22 +1017,22 @@ export const EshrahlyStudioPage: React.FC<EshrahlyStudioPageProps> = ({
                   {activeScene.layoutType === 'numeric_hero' && (
                     <div className="grid grid-cols-2 gap-4 p-4 rounded-2xl bg-[#FAF5FF] border border-[#DDD6FE]">
                       <div>
-                        <label className="block text-xs font-black text-[#7C3AED] mb-1">الرقم أو النسبة البارزة</label>
+                        <label className="block text-xs font-black text-[#7C3AED] mb-1">{t('eshrahly_page.hero_number_label')}</label>
                         <input
                           type="text"
                           value={activeScene.heroNumber || ''}
                           onChange={(e) => updateActiveScene({ heroNumber: e.target.value })}
-                          placeholder="مثال: 95% أو 3.14"
+                          placeholder="95% / 3.14"
                           className="w-full px-3 py-2 rounded-xl border border-[#DDD6FE] bg-white text-xs font-black"
                         />
                       </div>
                       <div>
-                        <label className="block text-xs font-black text-[#7C3AED] mb-1">وصف / وحدة الرقم</label>
+                        <label className="block text-xs font-black text-[#7C3AED] mb-1">{t('eshrahly_page.hero_unit_label')}</label>
                         <input
                           type="text"
                           value={activeScene.heroUnit || ''}
                           onChange={(e) => updateActiveScene({ heroUnit: e.target.value })}
-                          placeholder="مثال: نسبة النجاح"
+                          placeholder={t('eshrahly_page.hero_unit_label')}
                           className="w-full px-3 py-2 rounded-xl border border-[#DDD6FE] bg-white text-xs font-bold"
                         />
                       </div>
@@ -922,7 +1043,7 @@ export const EshrahlyStudioPage: React.FC<EshrahlyStudioPageProps> = ({
                   {activeScene.layoutType === 'question_solution' && (
                     <div className="p-4 rounded-2xl bg-[#FAF5FF] border border-[#DDD6FE] space-y-3">
                       <div>
-                        <label className="block text-xs font-black text-[#7C3AED] mb-1">نص السؤال</label>
+                        <label className="block text-xs font-black text-[#7C3AED] mb-1">{t('eshrahly_page.question_label')}</label>
                         <input
                           type="text"
                           value={activeScene.questionText || ''}
@@ -938,7 +1059,7 @@ export const EshrahlyStudioPage: React.FC<EshrahlyStudioPageProps> = ({
                               name={`correct_${activeScene.id}`}
                               checked={(activeScene.correctOptionIndex ?? 0) === oIdx}
                               onChange={() => updateActiveScene({ correctOptionIndex: oIdx })}
-                              title="تحديد كإجابة صحيحة"
+                              title={t('eshrahly_page.mark_correct')}
                             />
                             <input
                               type="text"
@@ -948,7 +1069,7 @@ export const EshrahlyStudioPage: React.FC<EshrahlyStudioPageProps> = ({
                                 next[oIdx] = e.target.value;
                                 updateActiveScene({ options: next });
                               }}
-                              placeholder={`الخيار ${oIdx + 1}`}
+                              placeholder={t('eshrahly_page.option_ph', 'Option {num}', { num: oIdx + 1 })}
                               className="w-full px-2.5 py-1.5 rounded-xl border border-[#DDD6FE] bg-white text-xs font-bold"
                             />
                           </div>
@@ -960,79 +1081,84 @@ export const EshrahlyStudioPage: React.FC<EshrahlyStudioPageProps> = ({
                   {/* Boxes / Cards Editor */}
                   <div className="space-y-2.5">
                     <div className="flex items-center justify-between">
-                      <label className="text-xs font-black text-[#1E1B4B]">المربعات والنقاط التوضيحية داخل المشهد (حتى 4)</label>
+                      <label className="text-xs font-black text-[#1E1B4B]">{t('eshrahly_page.boxes_title')} ({activeScene.boxes.length}/4)</label>
                       {activeScene.boxes.length < 4 && (
                         <button
                           type="button"
                           onClick={() =>
                             updateActiveScene({
-                              boxes: [...activeScene.boxes, { label: 'نقطة توضيحية جديدة', icon: 'check', color: 'teal' }]
+                              boxes: [...activeScene.boxes, { label: t('eshrahly_page.new_point'), icon: 'check', color: 'teal' }]
                             })
                           }
-                          className="px-3 py-1 rounded-xl bg-[#FAF5FF] hover:bg-[#ECEEF9] border border-[#DDD6FE] text-[#7C3AED] text-[11px] font-black flex items-center gap-1 cursor-pointer"
+                          className="px-3 py-1.5 rounded-xl bg-[#FAF5FF] hover:bg-[#ECEEF9] border border-[#DDD6FE] text-[#7C3AED] text-[11px] font-black flex items-center gap-1 cursor-pointer"
                         >
                           <Plus className="w-3.5 h-3.5" />
-                          <span>إضافة مربع</span>
+                          <span>{t('eshrahly_page.add_box').replace(/^\+\s*/, '')}</span>
                         </button>
                       )}
                     </div>
 
                     <div className="space-y-2">
-                      {activeScene.boxes.map((box, bIdx) => (
-                        <div key={bIdx} className="p-3 rounded-2xl bg-[#FAF5FF]/70 border border-[#DDD6FE] grid grid-cols-1 sm:grid-cols-12 gap-2 items-center">
-                          <div className="sm:col-span-6">
-                            <input
-                              type="text"
-                              value={box.label}
-                              onChange={(e) => {
-                                const next = activeScene.boxes.map((b, i) => (i === bIdx ? { ...b, label: e.target.value } : b));
-                                updateActiveScene({ boxes: next });
-                              }}
-                              placeholder={`نص المربع ${bIdx + 1}...`}
-                              className="w-full px-3 py-2 rounded-xl border border-[#DDD6FE] bg-white text-xs font-bold"
-                            />
-                          </div>
-                          <div className="sm:col-span-3">
-                            <select
-                              value={box.color}
-                              onChange={(e) => {
-                                const next = activeScene.boxes.map((b, i) => (i === bIdx ? { ...b, color: e.target.value } : b));
-                                updateActiveScene({ boxes: next });
-                              }}
-                              className="w-full px-2.5 py-2 rounded-xl border border-[#DDD6FE] bg-white text-xs font-bold"
-                            >
-                              {BOX_COLORS.map((c) => (
-                                <option key={c.id} value={c.id}>{c.label}</option>
-                              ))}
-                            </select>
-                          </div>
-                          <div className="sm:col-span-2">
-                            <select
-                              value={box.icon}
-                              onChange={(e) => {
-                                const next = activeScene.boxes.map((b, i) => (i === bIdx ? { ...b, icon: e.target.value } : b));
-                                updateActiveScene({ boxes: next });
-                              }}
-                              className="w-full px-2.5 py-2 rounded-xl border border-[#DDD6FE] bg-white text-xs font-bold"
-                            >
-                              {BOX_ICONS.map((ic) => (
-                                <option key={ic.id} value={ic.id}>{ic.label}</option>
-                              ))}
-                            </select>
-                          </div>
-                          <div className="sm:col-span-1 flex justify-end">
-                            {activeScene.boxes.length > 1 && (
-                              <button
-                                type="button"
-                                onClick={() => updateActiveScene({ boxes: activeScene.boxes.filter((_, i) => i !== bIdx) })}
-                                className="p-1.5 text-rose-500 hover:bg-rose-50 rounded-lg cursor-pointer"
+                      {activeScene.boxes.map((box, bIdx) => {
+                        const colorCls = BOX_COLORS.find((c) => c.id === box.color)?.cls || 'bg-teal-500';
+                        return (
+                          <div key={bIdx} className="p-2.5 rounded-2xl bg-[#FAF5FF]/70 border border-[#DDD6FE] grid grid-cols-1 sm:grid-cols-12 gap-2 items-center">
+                            <div className="sm:col-span-6 flex items-center gap-2">
+                              <span className={`w-3 h-3 rounded-full shrink-0 ${colorCls}`} aria-hidden="true" />
+                              <input
+                                type="text"
+                                value={box.label}
+                                onChange={(e) => {
+                                  const next = activeScene.boxes.map((b, i) => (i === bIdx ? { ...b, label: e.target.value } : b));
+                                  updateActiveScene({ boxes: next });
+                                }}
+                                placeholder={t('eshrahly_page.box_placeholder', 'Point {num} text...', { num: bIdx + 1 })}
+                                className="w-full px-3 py-2 rounded-xl border border-[#DDD6FE] bg-white text-xs font-bold"
+                              />
+                            </div>
+                            <div className="sm:col-span-3">
+                              <select
+                                value={box.color}
+                                onChange={(e) => {
+                                  const next = activeScene.boxes.map((b, i) => (i === bIdx ? { ...b, color: e.target.value } : b));
+                                  updateActiveScene({ boxes: next });
+                                }}
+                                className="w-full px-2.5 py-2 rounded-xl border border-[#DDD6FE] bg-white text-xs font-bold cursor-pointer"
                               >
-                                <Trash2 className="w-3.5 h-3.5" />
-                              </button>
-                            )}
+                                {BOX_COLORS.map((c) => (
+                                  <option key={c.id} value={c.id}>{t(`eshrahly_page.colors.${c.id}`, c.label)}</option>
+                                ))}
+                              </select>
+                            </div>
+                            <div className="sm:col-span-2">
+                              <select
+                                value={box.icon}
+                                onChange={(e) => {
+                                  const next = activeScene.boxes.map((b, i) => (i === bIdx ? { ...b, icon: e.target.value } : b));
+                                  updateActiveScene({ boxes: next });
+                                }}
+                                className="w-full px-2.5 py-2 rounded-xl border border-[#DDD6FE] bg-white text-xs font-bold cursor-pointer"
+                              >
+                                {BOX_ICONS.map((ic) => (
+                                  <option key={ic.id} value={ic.id}>{t(`eshrahly_page.box_icons.${ic.id}`, ic.label)}</option>
+                                ))}
+                              </select>
+                            </div>
+                            <div className="sm:col-span-1 flex justify-end">
+                              {activeScene.boxes.length > 1 && (
+                                <button
+                                  type="button"
+                                  onClick={() => updateActiveScene({ boxes: activeScene.boxes.filter((_, i) => i !== bIdx) })}
+                                  className="p-1.5 text-rose-500 hover:bg-rose-50 rounded-lg cursor-pointer"
+                                  title={t('eshrahly_page.delete_scene')}
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              )}
+                            </div>
                           </div>
-                        </div>
-                      ))}
+                        );
+                      })}
                     </div>
                   </div>
 
@@ -1041,10 +1167,10 @@ export const EshrahlyStudioPage: React.FC<EshrahlyStudioPageProps> = ({
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <label className="flex items-center gap-1.5 text-xs font-black text-[#1E1B4B]">
                         <ImageIcon className="w-4 h-4 text-[#0891B2]" />
-                        <span>إرفاق صورة أو مخطط داخل المشهد (اختياري)</span>
+                        <span>{t('eshrahly_page.attach_img_label')}</span>
                       </label>
                       <label className="px-3 py-1.5 rounded-xl bg-white border border-[#DDD6FE] text-[#7C3AED] text-[11px] font-black cursor-pointer hover:bg-[#FAF5FF]">
-                        <span>رفع صورة من جهازك</span>
+                        <span>{t('eshrahly_page.upload_img_btn')}</span>
                         <input type="file" accept="image/*" onChange={handleUploadImageFile} className="hidden" />
                       </label>
                     </div>
@@ -1053,7 +1179,7 @@ export const EshrahlyStudioPage: React.FC<EshrahlyStudioPageProps> = ({
                         type="url"
                         value={imageUrlInput}
                         onChange={(e) => setImageUrlInput(e.target.value)}
-                        placeholder="أو الصق رابط صورة مباشر (https://...)"
+                        placeholder={t('eshrahly_page.img_url_ph')}
                         className="flex-1 px-3 py-2 rounded-xl border border-slate-200 bg-white text-xs"
                       />
                       <button
@@ -1061,7 +1187,7 @@ export const EshrahlyStudioPage: React.FC<EshrahlyStudioPageProps> = ({
                         onClick={handleAddImageUrl}
                         className="px-4 py-2 rounded-xl bg-[#0891B2] text-white text-xs font-black cursor-pointer"
                       >
-                        إضافة
+                        {t('eshrahly_page.add_img_btn')}
                       </button>
                     </div>
                     {figures.length > 0 && (
@@ -1084,9 +1210,9 @@ export const EshrahlyStudioPage: React.FC<EshrahlyStudioPageProps> = ({
                                 className="w-11 h-11 rounded-xl object-cover shrink-0 bg-slate-100 border border-black/10"
                               />
                               <div className="min-w-0 flex-1">
-                                <div className="text-[11px] font-black truncate">{fig.caption || `صورة ${fIdx + 1}`}</div>
+                                <div className="text-[11px] font-black truncate">{fig.caption || `#${fIdx + 1}`}</div>
                                 <div className={`text-[10px] font-bold ${isLinked ? 'text-cyan-200' : 'text-[#0891B2]'}`}>
-                                  {isLinked ? 'مربوطة بهذا المشهد ✓' : 'اضغط للربط بالمشهد'}
+                                  {isLinked ? t('eshrahly_page.img_linked') : t('eshrahly_page.img_link_tap')}
                                 </div>
                               </div>
                             </div>
@@ -1099,13 +1225,13 @@ export const EshrahlyStudioPage: React.FC<EshrahlyStudioPageProps> = ({
                   {/* Narration Script */}
                   <div>
                     <label className="block text-xs font-black text-[#1E1B4B] mb-1">
-                      السكربت الصوتي (النص الذي سينطقه الراوي بالصوت البشري أثناء هذا المشهد)
+                      {t('eshrahly_page.narration_label')}
                     </label>
                     <textarea
                       rows={3}
                       value={activeScene.narration}
                       onChange={(e) => updateActiveScene({ narration: e.target.value })}
-                      placeholder="اكتب الشرح الذي تريده أن يُقرأ بصوت واضح ومسموع في هذا المشهد..."
+                      placeholder={t('eshrahly_page.narration_ph')}
                       className="w-full px-3.5 py-2.5 rounded-xl border border-[#DDD6FE] bg-[#FAF5FF]/50 text-xs font-medium leading-relaxed focus:outline-none focus:border-[#7C3AED]"
                     />
                   </div>
@@ -1117,9 +1243,9 @@ export const EshrahlyStudioPage: React.FC<EshrahlyStudioPageProps> = ({
             <div className="bg-white border border-[#DDD6FE] rounded-3xl p-6 shadow-sm space-y-4">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                 <div>
-                  <h3 className="text-base font-black text-[#1E1B4B]">توليد الفيديو عبر محرك Osera AI</h3>
+                  <h3 className="text-base font-black text-[#1E1B4B]">{t('eshrahly_page.generate_footer_title')}</h3>
                   <p className="text-xs text-[#475569]">
-                    يتم توليد الصوت البشري والرسوم الحركية وحفظ الفيديو سحابياً مع رابط مباشر للمشاركة أو الإضافة لأي درس.
+                    {t('eshrahly_page.generate_footer_desc')}
                   </p>
                 </div>
                 <button
@@ -1129,7 +1255,7 @@ export const EshrahlyStudioPage: React.FC<EshrahlyStudioPageProps> = ({
                   className="px-7 py-3.5 rounded-2xl bg-gradient-to-r from-[#7C3AED] to-[#0891B2] hover:opacity-95 disabled:opacity-60 text-white font-black text-sm shadow-lg shadow-violet-600/25 flex items-center justify-center gap-2 cursor-pointer shrink-0"
                 >
                   {isGenerating ? <Loader2 className="w-5 h-5 animate-spin" /> : <Play className="w-5 h-5 fill-white" />}
-                  <span>{isGenerating ? 'جاري إنتاج الفيديو...' : 'إنتاج الفيديو الآن'}</span>
+                  <span>{isGenerating ? t('eshrahly_page.generating_btn') : t('eshrahly_page.generate_btn')}</span>
                 </button>
               </div>
 
@@ -1159,7 +1285,7 @@ export const EshrahlyStudioPage: React.FC<EshrahlyStudioPageProps> = ({
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="text-xs font-black text-emerald-800 flex items-center gap-1.5">
                       <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-                      <span>تم إنتاج الفيديو بنجاح وحفظه في مكتبتك!</span>
+                      <span>{t('eshrahly_page.latest_video_title')}</span>
                     </span>
                     <button
                       type="button"
@@ -1167,7 +1293,7 @@ export const EshrahlyStudioPage: React.FC<EshrahlyStudioPageProps> = ({
                       className="px-3.5 py-1.5 rounded-xl bg-white border border-emerald-300 text-emerald-800 text-xs font-black flex items-center gap-1.5 cursor-pointer"
                     >
                       {copiedId === 'latest' ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-                      <span>{copiedId === 'latest' ? 'تم نسخ الرابط' : 'نسخ رابط الفيديو'}</span>
+                      <span>{copiedId === 'latest' ? t('eshrahly_page.copied') : t('eshrahly_page.copy_link')}</span>
                     </button>
                   </div>
                   <video src={latestVideoUrl} controls className="w-full max-h-96 rounded-2xl bg-black" />
@@ -1176,134 +1302,281 @@ export const EshrahlyStudioPage: React.FC<EshrahlyStudioPageProps> = ({
             </div>
           </div>
         ) : (
-          /* TEACHER VIDEO LIBRARY TAB */
-          <div className="bg-white border border-[#DDD6FE] rounded-3xl p-6 shadow-sm space-y-5">
-            <div className="flex items-center justify-between border-b border-[#DDD6FE] pb-3">
-              <h2 className="text-lg font-black text-[#1E1B4B] flex items-center gap-2">
-                <Video className="w-5 h-5 text-[#7C3AED]" />
-                <span>مكتبة فيديوهات اشرحلي</span>
-              </h2>
+          /* TEACHER VIDEO LIBRARY TAB (With Search, Language Filter, Lazy Video & Pagination) */
+          <div className="bg-white border border-[#DDD6FE] rounded-3xl p-4 sm:p-6 shadow-sm space-y-5">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-[#DDD6FE] pb-3.5">
+              <div className="flex items-center gap-2">
+                <Video className="w-5 h-5 text-[#7C3AED] shrink-0" aria-hidden="true" />
+                <h2 className="text-lg font-black text-[#1E1B4B]">{t('eshrahly_page.library_title')}</h2>
+                <span className="px-2.5 py-0.5 rounded-full bg-[#FAF5FF] border border-[#DDD6FE] text-[11px] font-black text-[#7C3AED]">
+                  {filteredLibraryVideos.length}
+                </span>
+              </div>
               <button
                 type="button"
                 onClick={fetchLibrary}
-                className="px-3.5 py-1.5 rounded-xl bg-[#FAF5FF] border border-[#DDD6FE] text-xs font-bold text-[#7C3AED] cursor-pointer"
+                className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-[#FAF5FF] hover:bg-purple-100/70 border border-[#DDD6FE] text-xs font-bold text-[#7C3AED] cursor-pointer self-start sm:self-auto"
               >
-                تحديث القائمة
+                {t('eshrahly_page.refresh_btn')}
               </button>
             </div>
 
-            {loadingLibrary ? (
-              <div className="py-12 text-center text-xs font-bold text-[#475569]">جاري تحميل مكتبة الفيديوهات...</div>
-            ) : libraryVideos.length === 0 ? (
-              <div className="py-12 text-center space-y-3">
-                <Film className="w-10 h-10 text-[#7C3AED]/40 mx-auto" />
-                <p className="text-sm font-bold text-[#475569]">لا توجد فيديوهات في مكتبتك بعد. ابدأ بتصميم أول فيديو من تبويب "مصمم الفيديو".</p>
+            {/* Search + Language + Aspect Ratio Filter Bar */}
+            <div className="flex flex-col md:flex-row items-stretch md:items-center gap-2.5">
+              <div className="relative flex-1 min-w-0">
+                <Search className="w-4 h-4 text-[#0891B2] absolute top-1/2 -translate-y-1/2 start-3 pointer-events-none" aria-hidden="true" />
+                <input
+                  type="text"
+                  value={librarySearch}
+                  onChange={(e) => {
+                    setLibrarySearch(e.target.value);
+                    setLibraryPage(1);
+                  }}
+                  placeholder={t('eshrahly_page.search_ph')}
+                  className="w-full min-h-[40px] ps-9 pe-3 py-2 rounded-xl border border-[#DDD6FE] bg-[#FAF5FF]/50 text-xs font-bold focus:outline-none focus:border-[#7C3AED]"
+                />
               </div>
-            ) : (
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                {libraryVideos.map((vid) => {
-                  const vidUrl = vid.videoUrl || vid.url;
-                  const sel = attachState[vid.id] || { bookId: '', chapterId: '' };
-                  const selectedBook = books.find((b) => b.id === sel.bookId);
-                  const availableChapters =
-                    (selectedBook?.chapters && selectedBook.chapters.length > 0
-                      ? selectedBook.chapters
-                      : chaptersByBookId[sel.bookId]) || [];
 
+              <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+                {(['all', '16:9', '9:16'] as const).map((ratio) => (
+                  <button
+                    key={ratio}
+                    type="button"
+                    onClick={() => {
+                      setLibraryRatioFilter(ratio);
+                      setLibraryPage(1);
+                    }}
+                    className={`min-h-[38px] px-3 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer transition ${
+                      libraryRatioFilter === ratio
+                        ? 'bg-[#1E1B4B] text-white shadow-xs'
+                        : 'bg-slate-100 text-slate-700 hover:bg-slate-200/70'
+                    }`}
+                  >
+                    {ratio === 'all' ? t('eshrahly_page.all_ratios') : ratio}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {language === 'ar' && (
+              <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setLibraryLangFilter('all');
+                    setLibraryPage(1);
+                  }}
+                  className={`min-h-[36px] px-3 py-1.5 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 transition ${
+                    libraryLangFilter === 'all'
+                      ? 'bg-[#0891B2] text-white shadow-xs'
+                      : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-50'
+                  }`}
+                >
+                  <Globe className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                  <span>{t('store.drawer_all_languages', 'كل اللغات')}</span>
+                </button>
+                {SUPPORTED_LANGUAGES.map((langInfo) => {
+                  const isSelected = libraryLangFilter === langInfo.code;
                   return (
-                    <div key={vid.id} className="p-4 rounded-3xl bg-[#FAF5FF]/60 border border-[#DDD6FE] space-y-3">
-                      <div className="flex items-start justify-between gap-2">
-                        <div>
-                          <h3 className="text-sm font-black text-[#1E1B4B]">{vid.title}</h3>
-                          <p className="text-[11px] text-[#475569] font-bold">
-                            {vid.subjectName} • {vid.scenesCount || 1} مشاهد • {vid.aspectRatio || '16:9'}
-                          </p>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => handleDeleteLibraryVideo(vid.id)}
-                          className="p-1.5 text-rose-500 hover:bg-rose-50 rounded-xl cursor-pointer"
-                          title="حذف الفيديو"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
-                      </div>
-
-                      {vidUrl && (
-                        <video src={vidUrl} controls className="w-full h-52 rounded-2xl bg-black object-contain" />
-                      )}
-
-                      {/* Shareable Link */}
-                      {vidUrl && (
-                        <div className="flex items-center gap-2">
-                          <div className="flex-1 px-3 py-1.5 rounded-xl bg-white border border-[#DDD6FE] text-[11px] font-mono text-[#475569] truncate">
-                            {vidUrl}
-                          </div>
-                          <button
-                            type="button"
-                            onClick={() => handleCopyUrl(vid.id, vidUrl)}
-                            className="px-3 py-1.5 rounded-xl bg-[#7C3AED] text-white text-xs font-black flex items-center gap-1 cursor-pointer shrink-0"
-                          >
-                            {copiedId === vid.id ? <Check className="w-3.5 h-3.5" /> : <Link2 className="w-3.5 h-3.5" />}
-                            <span>{copiedId === vid.id ? 'نُسخ' : 'نسخ الرابط'}</span>
-                          </button>
-                        </div>
-                      )}
-
-                      {/* Attach Directly to a Lesson/Chapter */}
-                      <div className="p-3 rounded-2xl bg-white border border-[#DDD6FE] space-y-2">
-                        <div className="text-[11px] font-black text-[#1E1B4B] flex items-center gap-1.5">
-                          <BookOpen className="w-3.5 h-3.5 text-[#0891B2]" />
-                          <span>إضافة هذا الفيديو مباشرة لدرس في مذكرة:</span>
-                        </div>
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                          <select
-                            value={sel.bookId}
-                            onChange={(e) => handleSelectBookForAttach(vid.id, e.target.value)}
-                            className="px-2.5 py-1.5 rounded-xl border border-[#DDD6FE] text-xs font-bold"
-                          >
-                            <option value="">اختر المذكرة...</option>
-                            {books.map((b) => (
-                              <option key={b.id} value={b.id}>{b.title}</option>
-                            ))}
-                          </select>
-
-                          <select
-                            value={sel.chapterId}
-                            disabled={!sel.bookId || loadingChaptersFor === sel.bookId}
-                            onChange={(e) =>
-                              setAttachState((p) => ({
-                                ...p,
-                                [vid.id]: { ...sel, chapterId: e.target.value }
-                              }))
-                            }
-                            className="px-2.5 py-1.5 rounded-xl border border-[#DDD6FE] text-xs font-bold disabled:opacity-50"
-                          >
-                            <option value="">
-                              {loadingChaptersFor === sel.bookId
-                                ? 'جاري تحميل الدروس...'
-                                : availableChapters.length === 0 && sel.bookId
-                                  ? 'لا توجد دروس في هذه المذكرة'
-                                  : 'اختر الدرس...'}
-                            </option>
-                            {availableChapters.map((c: any) => (
-                              <option key={c.id} value={c.id}>{c.title}</option>
-                            ))}
-                          </select>
-                        </div>
-                        <button
-                          type="button"
-                          disabled={!sel.bookId || !sel.chapterId || sel.saving}
-                          onClick={() => handleAttachToChapter(vid.id)}
-                          className="w-full py-2 rounded-xl bg-[#0891B2] hover:opacity-95 disabled:opacity-50 text-white text-xs font-black cursor-pointer"
-                        >
-                          {sel.saving ? 'جاري الربط...' : sel.done ? 'تمت الإضافة للدرس بنجاح ✓' : 'إضافة الفيديو للدرس'}
-                        </button>
-                      </div>
-                    </div>
+                    <button
+                      key={langInfo.code}
+                      type="button"
+                      onClick={() => {
+                        setLibraryLangFilter(isSelected ? 'all' : langInfo.code);
+                        setLibraryPage(1);
+                      }}
+                      className={`min-h-[36px] px-2.5 py-1.5 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 transition ${
+                        isSelected
+                          ? 'bg-[#0891B2] text-white shadow-xs'
+                          : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-50'
+                      }`}
+                    >
+                      <FlagIcon code={langInfo.code} className="w-4 h-3" />
+                      <span>{langInfo.nativeName}</span>
+                    </button>
                   );
                 })}
               </div>
+            )}
+
+            {loadingLibrary && libraryVideos.length === 0 ? (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+                {Array.from({ length: 4 }).map((_, idx) => (
+                  <div key={idx} className="p-4 rounded-3xl bg-slate-100/80 border border-slate-200 space-y-3 animate-pulse">
+                    <div className="h-5 w-2/3 bg-slate-200 rounded-md" />
+                    <div className="h-48 bg-slate-200 rounded-2xl" />
+                    <div className="h-10 bg-slate-200 rounded-xl" />
+                  </div>
+                ))}
+              </div>
+            ) : filteredLibraryVideos.length === 0 ? (
+              <div className="py-12 text-center space-y-3">
+                <Film className="w-10 h-10 text-[#7C3AED]/40 mx-auto" aria-hidden="true" />
+                <p className="text-sm font-bold text-[#475569]">
+                  {libraryVideos.length === 0 ? t('eshrahly_page.empty_library') : t('eshrahly_page.empty_filtered')}
+                </p>
+              </div>
+            ) : (
+              <>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+                  {paginatedLibraryVideos.map((vid) => {
+                    const vidUrl = vid.videoUrl || vid.url;
+                    const vLang = resolveVideoLang(vid);
+                    const isPreviewActive = !!activePreviewIds[vid.id];
+                    const sel = attachState[vid.id] || { bookId: '', chapterId: '' };
+                    const selectedBook = languageScopedBooks.find((b) => b.id === sel.bookId);
+                    const availableChapters =
+                      (selectedBook?.chapters && selectedBook.chapters.length > 0
+                        ? selectedBook.chapters
+                        : chaptersByBookId[sel.bookId]) || [];
+
+                    return (
+                      <div key={vid.id} className="p-4 rounded-3xl bg-[#FAF5FF]/60 border border-[#DDD6FE] space-y-3 flex flex-col justify-between">
+                        <div className="space-y-3">
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-2">
+                                <FlagIcon code={vLang} className="w-4 h-3 shrink-0" />
+                                <h3 className="text-sm font-black text-[#1E1B4B] truncate">{vid.title}</h3>
+                              </div>
+                              <p className="text-[11px] text-[#475569] font-bold mt-0.5 truncate">
+                                {vid.subjectName ? `${vid.subjectName} • ` : ''}
+                                {t('eshrahly_page.scenes_count', '{count} scenes', { count: vid.scenesCount || 1 })} • {vid.aspectRatio || '16:9'}
+                              </p>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteLibraryVideo(vid.id)}
+                              className="p-2 text-rose-500 hover:bg-rose-50 rounded-xl cursor-pointer shrink-0"
+                              title={t('eshrahly_page.delete_video')}
+                              aria-label={t('eshrahly_page.delete_video')}
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          </div>
+
+                          {/* Lazy Click-to-Load Video Preview (prevents 27 simultaneous video downloads) */}
+                          {vidUrl && (
+                            isPreviewActive ? (
+                              <video src={vidUrl} controls autoPlay preload="metadata" className="w-full h-52 rounded-2xl bg-black object-contain" />
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => setActivePreviewIds((prev) => ({ ...prev, [vid.id]: true }))}
+                                className="w-full h-52 rounded-2xl bg-gradient-to-br from-[#1E1B4B] via-[#312E81] to-[#0F172A] text-white flex flex-col items-center justify-center gap-2.5 group cursor-pointer border border-indigo-900/40 shadow-inner"
+                              >
+                                <div className="w-14 h-14 rounded-full bg-white/15 group-hover:bg-white/25 backdrop-blur-xs border border-white/25 flex items-center justify-center transition group-hover:scale-105">
+                                  <Play className="w-6 h-6 fill-white text-white translate-x-0.5" />
+                                </div>
+                                <span className="text-xs font-extrabold text-cyan-200">{t('eshrahly_page.play_preview')}</span>
+                              </button>
+                            )
+                          )}
+                        </div>
+
+                        <div className="space-y-2.5 pt-1">
+                          {/* Clean Shareable Link Action */}
+                          {vidUrl && (
+                            <button
+                              type="button"
+                              onClick={() => handleCopyUrl(vid.id, vidUrl)}
+                              className="w-full min-h-[38px] px-3 py-2 rounded-xl bg-white hover:bg-[#FAF5FF] border border-[#DDD6FE] text-[#7C3AED] text-xs font-black flex items-center justify-center gap-1.5 cursor-pointer transition"
+                            >
+                              {copiedId === vid.id ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Link2 className="w-3.5 h-3.5" />}
+                              <span>{copiedId === vid.id ? t('eshrahly_page.copied') : t('eshrahly_page.copy_link')}</span>
+                            </button>
+                          )}
+
+                          {/* Attach Directly to a Lesson/Chapter */}
+                          <div className="p-3 rounded-2xl bg-white border border-[#DDD6FE] space-y-2">
+                            <div className="text-[11px] font-black text-[#1E1B4B] flex items-center gap-1.5">
+                              <BookOpen className="w-3.5 h-3.5 text-[#0891B2] shrink-0" />
+                              <span>{t('eshrahly_page.attach_title')}</span>
+                            </div>
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                              <select
+                                value={sel.bookId}
+                                onChange={(e) => handleSelectBookForAttach(vid.id, e.target.value)}
+                                className="min-h-[38px] px-2.5 py-1.5 rounded-xl border border-[#DDD6FE] text-xs font-bold cursor-pointer"
+                              >
+                                <option value="">{t('eshrahly_page.select_book')}</option>
+                                {languageScopedBooks.map((b) => (
+                                  <option key={b.id} value={b.id}>{b.title}</option>
+                                ))}
+                              </select>
+
+                              <select
+                                value={sel.chapterId}
+                                disabled={!sel.bookId || loadingChaptersFor === sel.bookId}
+                                onChange={(e) =>
+                                  setAttachState((p) => ({
+                                    ...p,
+                                    [vid.id]: { ...sel, chapterId: e.target.value }
+                                  }))
+                                }
+                                className="min-h-[38px] px-2.5 py-1.5 rounded-xl border border-[#DDD6FE] text-xs font-bold disabled:opacity-50 cursor-pointer"
+                              >
+                                <option value="">
+                                  {loadingChaptersFor === sel.bookId
+                                    ? t('eshrahly_page.loading_chapters')
+                                    : availableChapters.length === 0 && sel.bookId
+                                      ? t('eshrahly_page.no_chapters')
+                                      : t('eshrahly_page.select_chapter')}
+                                </option>
+                                {availableChapters.map((c: any) => (
+                                  <option key={c.id} value={c.id}>{c.title}</option>
+                                ))}
+                              </select>
+                            </div>
+                            <button
+                              type="button"
+                              disabled={!sel.bookId || !sel.chapterId || sel.saving}
+                              onClick={() => handleAttachToChapter(vid.id)}
+                              className="w-full min-h-[38px] py-2 rounded-xl bg-[#0891B2] hover:opacity-95 disabled:opacity-50 text-white text-xs font-black cursor-pointer transition"
+                            >
+                              {sel.saving
+                                ? t('eshrahly_page.attaching')
+                                : sel.done
+                                  ? t('eshrahly_page.attached_ok')
+                                  : t('eshrahly_page.attach_btn')}
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                {/* Library Pagination */}
+                {totalLibraryPages > 1 && (
+                  <div className="flex items-center justify-between pt-4 border-t border-slate-200 text-xs font-bold">
+                    <span className="text-slate-600">
+                      {t('eshrahly_page.pagination_info', 'Page {page} of {total}', {
+                        page: libraryPage,
+                        total: totalLibraryPages,
+                      })}
+                    </span>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={libraryPage <= 1}
+                        onClick={() => setLibraryPage((p) => Math.max(1, p - 1))}
+                        className="min-h-[36px] px-3.5 py-1.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 disabled:opacity-40 cursor-pointer"
+                      >
+                        {t('eshrahly_page.prev')}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={libraryPage >= totalLibraryPages}
+                        onClick={() => setLibraryPage((p) => Math.min(totalLibraryPages, p + 1))}
+                        className="min-h-[36px] px-3.5 py-1.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 disabled:opacity-40 cursor-pointer"
+                      >
+                        {t('eshrahly_page.next')}
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </>
             )}
           </div>
         )}

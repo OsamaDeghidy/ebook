@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
+import { useLanguage } from '../../../i18n/LanguageContext';
 
 export type AvatarGesture = 'idle' | 'thinking' | 'pointing' | 'presenting' | 'triumph';
 export type AvatarMood = 'curious' | 'focused' | 'energetic' | 'proud';
@@ -71,6 +72,7 @@ export const EduAvatarHost: React.FC<EduAvatarHostProps> = ({
   characterId: _characterId = 'ai_robot',
   scale = 1
 }) => {
+  const { t } = useLanguage();
   const [mouthWaveHeight, setMouthWaveHeight] = useState<number>(0);
   const [isBlinking, setIsBlinking] = useState(false);
   const [headTilt, setHeadTilt] = useState({ x: 0, y: 0, rot: 0 });
@@ -203,7 +205,7 @@ export const EduAvatarHost: React.FC<EduAvatarHostProps> = ({
       onClick={handleRobotTap}
       className={`relative flex flex-col items-center justify-center select-none cursor-pointer transition-transform duration-300 ${isSpinning ? 'animate-[spin_0.8s_ease-in-out]' : ''}`}
       style={{ transform: `scale(${scale})` }}
-      title="انقر على روبي للتفاعل معه! 🤖"
+      title={t('reels_page.robot_name', 'Robi • AI Study Companion')}
     >
       {/* 🌟 3D CYBER AMBIENT AURA */}
       {isPlaying && (
@@ -545,16 +547,13 @@ export const EduAvatarHost: React.FC<EduAvatarHostProps> = ({
         {/* 🏷️ CHARISMATIC ROBOTIC 3D BADGE (روبي • المساعد الذكي 🤖) */}
         <div className="absolute -bottom-3 px-3.5 py-0.5 rounded-full bg-slate-950/95 backdrop-blur-xl border border-cyan-400/80 shadow-[0_4px_20px_rgba(34,211,238,0.4)] flex items-center gap-1.5">
           <span className="w-2 h-2 rounded-full bg-cyan-400 animate-pulse" />
-          <span className="text-[10px] font-black text-cyan-300 tracking-wide flex items-center gap-1">
-            <span>🤖</span>
-            <span>روبي • رفيق الذكاء الاصطناعي</span>
+          <span className="text-[10px] font-black text-cyan-300 tracking-wide flex items-center gap-1 whitespace-nowrap">
+            <span>{t('reels_page.robot_name', 'Robi • AI Study Companion')}</span>
           </span>
           {isPlaying && (
-            <span className="text-[9px] text-amber-300 font-mono flex items-center gap-0.5">
+            <span className="text-[9px] text-amber-300 font-mono flex items-center gap-0.5 whitespace-nowrap">
               <span className="w-1.5 h-1.5 rounded-full bg-cyan-400 animate-ping" />
-              <span>
-                {gesture === 'thinking' ? 'يعالج الفكرة 🤔' : gesture === 'pointing' ? 'يشير للمفهوم 👆' : gesture === 'presenting' ? 'يشرح القانون 💡' : 'يحتفل بإنجازك 🎉'}
-              </span>
+              <span>{t('reels_page.robot_speaking', 'Explaining')}</span>
             </span>
           )}
         </div>

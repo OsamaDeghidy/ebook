@@ -11,6 +11,19 @@ export default defineConfig(() => {
         '@': path.resolve(__dirname, '.'),
       },
     },
+    build: {
+      rollupOptions: {
+        output: {
+          manualChunks: {
+            'react-vendor': ['react', 'react-dom', 'react-router-dom'],
+            'ui-icons': ['lucide-react'],
+            'supabase-vendor': ['@supabase/supabase-js'],
+            'mermaid-vendor': ['mermaid'],
+            'markdown-math': ['react-markdown', 'katex', 'rehype-katex', 'remark-math', 'remark-gfm'],
+          },
+        },
+      },
+    },
     server: {
       // Proxy API requests to backend Express server on port 3000
       proxy: {

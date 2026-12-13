@@ -1,23 +1,47 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { 
-  Upload, FileText, Sparkles, X, GraduationCap, BookMarked, Wand2, 
-  School, Building2, BookOpen, RefreshCw, AlertCircle, Shield, ChevronDown, 
-  ChevronUp, Check, CheckCircle2, Edit2, Globe, DollarSign, HelpCircle, ArrowRight
+import {
+  Upload,
+  FileText,
+  Sparkles,
+  X,
+  GraduationCap,
+  School,
+  BookOpen,
+  RefreshCw,
+  AlertCircle,
+  Shield,
+  ChevronDown,
+  ChevronUp,
+  CheckCircle2,
+  Edit2,
+  Globe,
+  Cloud,
+  Gift,
+  Lightbulb,
+  SlidersHorizontal,
 } from 'lucide-react';
 import { BookCategory, BookTrack } from '../types';
-import { 
-  MAIN_CATEGORIES, 
-  EDUCATION_LEVELS, 
-  ACADEMIC_SYSTEMS, 
-  ACADEMIC_SUBJECTS, 
-  GENERAL_SUBJECTS, 
-  UNIVERSITY_FACULTIES, 
-  SEMESTERS, 
-  ACADEMIC_YEARS, 
-  getGradesForSystem 
+import {
+  EDUCATION_LEVELS,
+  ACADEMIC_SUBJECTS,
+  GENERAL_SUBJECTS,
+  UNIVERSITY_FACULTIES,
+  SEMESTERS,
+  ACADEMIC_YEARS,
+  getGradesForSystem,
+  getEducationLevelLabel,
+  getSemesterLabel,
+  localizeTaxonomyValue,
 } from '../constants/taxonomy';
-import { supabase } from '../lib/supabase';
 import { useLanguage } from '../i18n/LanguageContext';
+
+const COURSE_LANGUAGES = [
+  { code: 'ar', labelKey: 'languages.ar', fallback: 'العربية' },
+  { code: 'en', labelKey: 'languages.en', fallback: 'English' },
+  { code: 'it', labelKey: 'languages.it', fallback: 'Italiano' },
+  { code: 'fr', labelKey: 'languages.fr', fallback: 'Français' },
+  { code: 'de', labelKey: 'languages.de', fallback: 'Deutsch' },
+] as const;
 
 interface ContentUploaderProps {
   currentUser?: any;
@@ -75,7 +99,7 @@ export default function ContentUploader({
   progressPercent,
   progressStep,
 }: ContentUploaderProps) {
-  const { t, dir } = useLanguage();
+  const { t, dir, language: uiLanguage } = useLanguage();
   const [promptText, setPromptText] = useState('');
   const [customTitle, setCustomTitle] = useState('');
   const [price, setPrice] = useState<number>(0);
@@ -83,10 +107,10 @@ export default function ContentUploader({
   const [cloudPdfUrl, setCloudPdfUrl] = useState<string>('');
   const [showCloudInput, setShowCloudInput] = useState(false);
   const [dragActive, setDragActive] = useState(false);
-  const [selectedFile, setSelectedFile] = useState<{ 
-    name: string; 
-    size: string; 
-    type: string; 
+  const [selectedFile, setSelectedFile] = useState<{
+    name: string;
+    size: string;
+    type: string;
     base64?: string;
     rawFile?: File;
   } | null>(null);
@@ -98,22 +122,20 @@ export default function ContentUploader({
   const debounceTimerRef = useRef<any>(null);
 
   const uploadFileWithProgress = async (file: File): Promise<string> => {
-    // 🚀 ULTRA-HIGH-CAPACITY DIRECT UPLOAD ARCHITECTURE (Supports 100MB - 500MB without size bottlenecks)
-    // Attempt 1: Direct-to-GCS Signed URL Upload (Bypasses any intermediate server body limits completely!)
+    // Direct-to-GCS Signed URL Upload (supports large files without intermediate server payload limits)
     try {
-      const signedRes = await fetch("/api/gcp/signed-upload-url", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
+      const signedRes = await fetch('/api/gcp/signed-upload-url', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           fileName: file.name,
-          fileType: file.type || "application/pdf"
-        })
+          fileType: file.type || 'application/pdf',
+        }),
       });
 
       if (signedRes.ok) {
         const signedData = await signedRes.json();
         if (signedData.signedUrl && signedData.publicUrl) {
-          console.log("[Direct Uploader] Uploading directly to Google Cloud Storage (Bucket: ebookstoreg-osaera)...");
           return await new Promise<string>((resolve, reject) => {
             const xhr = new XMLHttpRequest();
             xhr.upload.onprogress = (e) => {
@@ -124,28 +146,27 @@ export default function ContentUploader({
             };
             xhr.onload = () => {
               if (xhr.status >= 200 && xhr.status < 300) {
-                console.log("[Direct Uploader] Direct GCS upload succeeded:", signedData.publicUrl);
                 resolve(signedData.publicUrl);
               } else {
                 reject(new Error(`GCS upload returned status ${xhr.status}`));
               }
             };
-            xhr.onerror = () => reject(new Error("Direct GCS network error."));
-            xhr.open("PUT", signedData.signedUrl);
-            xhr.setRequestHeader("Content-Type", file.type || "application/pdf");
+            xhr.onerror = () => reject(new Error('Direct GCS network error.'));
+            xhr.open('PUT', signedData.signedUrl);
+            xhr.setRequestHeader('Content-Type', file.type || 'application/pdf');
             xhr.send(file);
           });
         }
       }
     } catch (directErr) {
-      console.warn("[Direct Uploader] Direct GCS upload bypassed, attempting standard server upload...", directErr);
+      console.warn('[Direct Uploader] Direct GCS upload bypassed, attempting standard server upload...', directErr);
     }
 
-    // Attempt 2: Standard multipart upload to /api/upload-to-gcp (Robust fallback)
+    // Standard multipart upload fallback to /api/upload-to-gcp
     return new Promise((resolve, reject) => {
       const xhr = new XMLHttpRequest();
       const formData = new FormData();
-      formData.append("file", file);
+      formData.append('file', file);
 
       xhr.upload.onprogress = (e) => {
         if (e.lengthComputable) {
@@ -161,18 +182,29 @@ export default function ContentUploader({
             if (data.fileUrl) {
               resolve(data.fileUrl);
             } else {
-              reject(new Error(data.error || "لم يرجع السيرفر رابطاً للملف."));
+              reject(new Error(data.error || t('modals.uploader.err_no_server_url', 'Server did not return a file URL.')));
             }
-          } catch (e) {
-            reject(new Error("استجابة غير صالحة من السيرفر أثناء الرفع."));
+          } catch {
+            reject(
+              new Error(
+                t('modals.uploader.err_invalid_server_response', 'Invalid server response during upload.')
+              )
+            );
           }
         } else {
-          reject(new Error(`فشل رفع الملف إلى السيرفر (كود ${xhr.status})`));
+          reject(
+            new Error(
+              t('modals.uploader.err_upload_status', 'File upload failed (status {status})', {
+                status: xhr.status,
+              })
+            )
+          );
         }
       };
 
-      xhr.onerror = () => reject(new Error("حدث انقطاع في الاتصال أثناء رفع الملف."));
-      xhr.open("POST", "/api/upload-to-gcp");
+      xhr.onerror = () =>
+        reject(new Error(t('modals.uploader.err_upload_network', 'Network interruption occurred while uploading.')));
+      xhr.open('POST', '/api/upload-to-gcp');
       xhr.send(formData);
     });
   };
@@ -185,12 +217,10 @@ export default function ContentUploader({
 
   // AI Quota & Pricing State
   const [quotaInfo, setQuotaInfo] = useState<AiQuotaInfo | null>(null);
-  const [isLoadingQuota, setIsLoadingQuota] = useState<boolean>(false);
 
   useEffect(() => {
     const fetchQuota = async () => {
       if (!currentUser?.id) return;
-      setIsLoadingQuota(true);
       try {
         const res = await fetch(`/api/user/ai-quota/${currentUser.id}?role=${userRole}`);
         if (res.ok) {
@@ -199,30 +229,32 @@ export default function ContentUploader({
         }
       } catch (err) {
         console.warn('Could not fetch AI quota:', err);
-      } finally {
-        setIsLoadingQuota(false);
       }
     };
     fetchQuota();
   }, [currentUser?.id, userRole]);
 
   // Main Mode: Academic Curriculum vs General Digital Library Book
-  const [isAcademicMode, setIsAcademicMode] = useState<boolean>(true);
+  const [isAcademicMode] = useState<boolean>(true);
 
-  // Cascading Academic metadata states
+  // Cascading Academic metadata states (canonical values)
   const [educationLevel, setEducationLevel] = useState<string>('pre_university');
   const [academicSystem, setAcademicSystem] = useState<string>('general_arabic');
-  const [bookLanguage, setBookLanguage] = useState<string>('ar');
+  const [bookLanguage, setBookLanguage] = useState<string>(uiLanguage || 'ar');
   const [gradeLevel, setGradeLevel] = useState<string>('الصف الأول الثانوي');
   const [subcategory, setSubcategory] = useState<string>(ACADEMIC_SUBJECTS[0]);
-  const [universityFaculty, setUniversityFaculty] = useState<string>(UNIVERSITY_FACULTIES[0]);
+  const [universityFaculty] = useState<string>(UNIVERSITY_FACULTIES[0]);
   const [semester, setSemester] = useState<string>(SEMESTERS[0]);
-  const [academicYear, setAcademicYear] = useState<string>(ACADEMIC_YEARS[0]);
+  const [academicYear] = useState<string>(ACADEMIC_YEARS[0]);
 
   // General Library metadata states
-  const [generalCategory, setGeneralCategory] = useState<BookCategory>('programming_ai');
-  const [generalSubcategory, setGeneralSubcategory] = useState<string>(GENERAL_SUBJECTS[0]);
-  const [generalAudience, setGeneralAudience] = useState<string>('عام / للقراء والمهتمين ورواد الأعمال');
+  const [generalCategory] = useState<BookCategory>('programming_ai');
+  const [generalSubcategory] = useState<string>(GENERAL_SUBJECTS[0]);
+  const [generalAudience] = useState<string>('عام / للقراء والمهتمين ورواد الأعمال');
+
+  useEffect(() => {
+    setBookLanguage(uiLanguage || 'ar');
+  }, [uiLanguage]);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -287,16 +319,18 @@ export default function ContentUploader({
       fileNameLower.endsWith('.webp');
     
     if (!validMimes.includes(file.type) && !isValidExt) {
-      setErrorMsg("صيغة الملف غير مدعومة. يرجى رفع ملف PDF، Word (DOCX)، نصي (TXT)، أو صورة.");
+      setErrorMsg(
+        t('modals.uploader.err_unsupported_format', 'Unsupported file format. Please upload PDF, Word (DOCX), TXT, or an image.')
+      );
       return;
     }
 
     if (file.size > 500 * 1024 * 1024) {
-      setErrorMsg("حجم الملف يتجاوز 500 ميجابايت. يرجى اختيار ملف بحجم أقل من 500 ميجابايت.");
+      setErrorMsg(t('modals.uploader.err_file_too_large', 'File exceeds 500 MB limit. Please choose a smaller file.'));
       return;
     }
 
-    // 🛡️ For small files (< 5MB), read base64 as immediate fallback; for larger files, keep base64 empty to avoid payload overflows
+    // For small files (< 5MB), read base64 as immediate fallback; for larger files, keep base64 empty to avoid payload overflows
     if (file.size <= 5 * 1024 * 1024) {
       const reader = new FileReader();
       reader.onload = () => {
@@ -306,11 +340,11 @@ export default function ContentUploader({
           size: formatBytes(file.size),
           type: file.type,
           base64: base64String,
-          rawFile: file
+          rawFile: file,
         });
       };
       reader.onerror = () => {
-        setErrorMsg("حدث خطأ أثناء قراءة الملف. يرجى المحاولة مرة أخرى.");
+        setErrorMsg(t('modals.uploader.err_read_file', 'Failed to read file. Please try again.'));
       };
       reader.readAsDataURL(file);
     } else {
@@ -414,7 +448,9 @@ export default function ContentUploader({
     e.preventDefault();
     const trimmedCloudUrl = cloudPdfUrl.trim();
     if (!selectedFile && !trimmedCloudUrl && !promptText.trim()) {
-      setErrorMsg("يرجى رفع ملف PDF أو Word، أو كتابة عنوان أو فكرة المذكرة للبدء.");
+      setErrorMsg(
+        t('modals.uploader.err_missing_input', 'Please upload a PDF/Word file or enter a course title/topic to begin.')
+      );
       return;
     }
 
@@ -442,28 +478,32 @@ export default function ContentUploader({
           setUploadProgress(100);
         }
       } catch (uploadErr: any) {
-        console.warn("Direct storage upload warning:", uploadErr);
+        console.warn('Direct storage upload warning:', uploadErr);
       } finally {
         setIsUploadingCloud(false);
       }
 
-      // 🛡️ CRITICAL INTEGRITY CHECK:
-      // If a file was selected but upload failed and there is no base64, NEVER GENERATE BLINDLY!
       if (!fileUrl && !selectedFile.base64) {
-        setErrorMsg("تعذر رفع ملف المذكرة إلى التخزين السحابي. يرجى التحقق من اتصال الإنترنت وإعادة المحاولة.");
+        setErrorMsg(
+          t(
+            'modals.uploader.err_upload_failed',
+            'Failed to upload booklet to cloud storage. Check your connection and retry.'
+          )
+        );
         setIsUploadingCloud(false);
         return;
       }
     }
 
-    const activeSubcategory = isAcademicMode 
+    const activeSubcategory = isAcademicMode
       ? (educationLevel === 'university' ? universityFaculty : subcategory)
       : generalSubcategory;
 
     const activeGrade = isAcademicMode ? gradeLevel : generalAudience;
 
     // Use customTitle or aiSuggestion or promptText
-    const finalPromptText = customTitle.trim() || promptText.trim() || resolvedFileName || 'مقرر دراسي تفاعلي';
+    const finalPromptText =
+      customTitle.trim() || promptText.trim() || resolvedFileName || t('store.type_interactive_course', 'Interactive Course');
 
     onConvert({
       promptText: finalPromptText,
@@ -481,58 +521,70 @@ export default function ContentUploader({
       academic_year: academicYear,
       price: Number(price) || 0,
       preview_video_url: previewVideoUrl.trim() || undefined,
-      language: bookLanguage
+      language: bookLanguage,
     });
   };
 
+  const currencyLabel = t('store.currency', 'EGP');
+
   return (
-    <div className="w-full max-w-2xl mx-auto space-y-5 text-start font-sans" dir={dir}>
-      
-      {/* 🌟 STREAMLINED HEADER */}
+    <div className="w-full max-w-2xl mx-auto space-y-5 text-start" dir={dir}>
+      {/* STREAMLINED HEADER */}
       <div className="text-center space-y-1.5 pt-1">
-        <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-indigo-50 border border-indigo-150 text-indigo-700 text-xs font-black">
-          <Sparkles className="w-3.5 h-3.5 text-indigo-600 animate-spin-slow" />
-          <span>الرفع والتوليد الذكي للمقررات</span>
+        <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-indigo-50 border border-indigo-200 text-indigo-700 text-xs font-black">
+          <Sparkles className="w-3.5 h-3.5 text-indigo-600 animate-spin-slow" aria-hidden="true" />
+          <span>{t('modals.uploader.badge', 'Smart Course Upload & AI Generation')}</span>
         </div>
         <h2 className="text-xl sm:text-2xl font-black text-slate-900 tracking-tight">
-          ارفع مذكرتك، وسيتولى الذكاء الاصطناعي الباقي ⚡
+          {t('modals.uploader.title', 'Upload your notes, and AI handles the rest')}
         </h2>
         <p className="text-xs text-slate-500 max-w-md mx-auto leading-relaxed">
-          اسحب ملف الـ PDF أو Word، وسيقوم الذكاء الاصطناعي تلقائياً بالتعرف على المادة والصف وبناء مقرر تفاعلي كامل بالصوت والأسئلة.
+          {t(
+            'modals.uploader.subtitle',
+            'Drop your PDF or Word file and AI will automatically detect the subject and grade to build an interactive audio & quiz course.'
+          )}
         </p>
       </div>
 
-      {/* 🛡️ MINIMAL ACCOUNT BADGE */}
+      {/* MINIMAL ACCOUNT BADGE */}
       {quotaInfo && (
         userRole === 'admin' ? (
-          <div className="px-3.5 py-2 bg-slate-900 text-white rounded-xl flex items-center justify-between text-xs font-bold border border-slate-800">
+          <div className="px-3.5 py-2 bg-slate-900 text-white rounded-xl flex flex-wrap items-center justify-between gap-2 text-xs font-bold border border-slate-800">
             <span className="flex items-center gap-1.5 text-amber-300">
-              <Shield className="w-3.5 h-3.5" />
-              <span>وضع المشرف (Admin): توليد غير محدود 100% 🛡️</span>
+              <Shield className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              <span>{t('modals.uploader.admin_unlimited', 'Admin Mode: 100% Unlimited Generation')}</span>
             </span>
-            <span className="text-emerald-400 font-black text-[11px]">متاح دائماً</span>
+            <span className="text-emerald-400 font-black text-[11px]">
+              {t('modals.uploader.always_available', 'Always Available')}
+            </span>
           </div>
         ) : quotaInfo.remainingFree > 0 ? (
-          <div className="px-3.5 py-2 bg-emerald-50 text-emerald-800 rounded-xl flex items-center justify-between text-xs font-bold border border-emerald-200">
+          <div className="px-3.5 py-2 bg-emerald-50 text-emerald-800 rounded-xl flex flex-wrap items-center justify-between gap-2 text-xs font-bold border border-emerald-200">
             <span className="flex items-center gap-1.5">
-              <span>🎁</span>
-              <span>رصيدك المجاني: <strong>{quotaInfo.remainingFree}</strong> من أصل {quotaInfo.freeLimit} مذكرات</span>
+              <Gift className="w-3.5 h-3.5 text-emerald-600 shrink-0" aria-hidden="true" />
+              <span>
+                {t('modals.uploader.free_quota_label', 'Free quota: {remaining} of {limit} courses remaining', {
+                  remaining: quotaInfo.remainingFree,
+                  limit: quotaInfo.freeLimit,
+                })}
+              </span>
             </span>
-            <span className="text-[11px] bg-emerald-200/70 text-emerald-900 px-2 py-0.5 rounded-full font-black">مجاني (Free)</span>
+            <span className="text-[11px] bg-emerald-200/70 text-emerald-900 px-2 py-0.5 rounded-full font-black">
+              {t('modals.uploader.free_badge', 'Free')}
+            </span>
           </div>
         ) : null
       )}
 
       <form onSubmit={handleSubmit} className="space-y-4">
-        
-        {/* 📂 DRAG AND DROP ZONE (PRIMARY INTERACTION) */}
+        {/* DRAG AND DROP ZONE (PRIMARY INTERACTION) */}
         <div
           onDragEnter={handleDrag}
           onDragLeave={handleDrag}
           onDragOver={handleDrag}
           onDrop={handleDrop}
           onClick={triggerFileSelect}
-          className={`relative border-2 border-dashed rounded-3xl p-6 sm:p-7 text-center cursor-pointer transition-all duration-200 ${
+          className={`relative border-2 border-dashed rounded-3xl p-5 sm:p-7 text-center cursor-pointer transition-all duration-200 ${
             dragActive
               ? 'border-indigo-600 bg-indigo-50/70 scale-[1.01]'
               : selectedFile
@@ -552,13 +604,19 @@ export default function ContentUploader({
           <div className="flex flex-col items-center justify-center space-y-2.5">
             {selectedFile ? (
               <>
-                <div className={`w-12 h-12 rounded-2xl flex items-center justify-center shadow-xs transition ${
-                  uploadedCloudUrl ? 'bg-emerald-100 text-emerald-700' : isUploadingCloud ? 'bg-indigo-100 text-indigo-700 animate-pulse' : 'bg-slate-100 text-slate-700'
-                }`}>
+                <div
+                  className={`w-12 h-12 rounded-2xl flex items-center justify-center shadow-xs transition ${
+                    uploadedCloudUrl
+                      ? 'bg-emerald-100 text-emerald-700'
+                      : isUploadingCloud
+                      ? 'bg-indigo-100 text-indigo-700 animate-pulse'
+                      : 'bg-slate-100 text-slate-700'
+                  }`}
+                >
                   {isUploadingCloud ? (
-                    <RefreshCw className="w-6 h-6 animate-spin text-indigo-600" />
+                    <RefreshCw className="w-6 h-6 animate-spin text-indigo-600" aria-hidden="true" />
                   ) : (
-                    <FileText className="w-6 h-6" />
+                    <FileText className="w-6 h-6" aria-hidden="true" />
                   )}
                 </div>
                 <div className="space-y-1.5 max-w-sm w-full text-center">
@@ -567,16 +625,17 @@ export default function ContentUploader({
                     <button
                       type="button"
                       onClick={clearSelectedFile}
-                      className="p-1 hover:bg-slate-200 rounded-full text-slate-400 hover:text-rose-600 transition"
-                      title="إزالة الملف واختيار غيره"
+                      aria-label={t('modals.uploader.remove_file_tooltip', 'Remove file and choose another')}
+                      title={t('modals.uploader.remove_file_tooltip', 'Remove file and choose another')}
+                      className="min-h-[36px] min-w-[36px] flex items-center justify-center hover:bg-slate-200 rounded-full text-slate-400 hover:text-rose-600 transition cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED]"
                     >
-                      <X className="w-4 h-4" />
+                      <X className="w-4 h-4" aria-hidden="true" />
                     </button>
                   </div>
                   {isUploadingCloud ? (
                     <div className="space-y-1 px-4">
                       <div className="flex items-center justify-between text-[11px] font-bold text-indigo-700">
-                        <span>جاري الحفظ السحابي التلقائي...</span>
+                        <span>{t('modals.uploader.cloud_saving', 'Auto-saving to cloud...')}</span>
                         <span className="font-mono">{uploadProgress}%</span>
                       </div>
                       <div className="w-full bg-indigo-100 h-1.5 rounded-full overflow-hidden">
@@ -588,25 +647,37 @@ export default function ContentUploader({
                     </div>
                   ) : uploadedCloudUrl ? (
                     <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-100 text-emerald-800 text-xs font-black">
-                      <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-                      <span>{selectedFile.size} • تم الحفظ السحابي بنجاح جاهزة للبناء ⚡</span>
+                      <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" aria-hidden="true" />
+                      <span>
+                        {t('modals.uploader.cloud_saved_ready', '{size} • Saved to cloud and ready to build', {
+                          size: selectedFile.size,
+                        })}
+                      </span>
                     </div>
                   ) : (
-                    <p className="text-[11px] text-slate-500 font-bold">{selectedFile.size} • تم تجهيز الملف</p>
+                    <p className="text-[11px] text-slate-500 font-bold">
+                      {t('modals.uploader.file_prepared', '{size} • File prepared', { size: selectedFile.size })}
+                    </p>
                   )}
                 </div>
               </>
             ) : (
               <>
                 <div className="w-12 h-12 bg-indigo-50 text-indigo-600 rounded-2xl flex items-center justify-center group-hover:scale-105 transition shadow-xs">
-                  <Upload className="w-6 h-6 text-indigo-600" />
+                  <Upload className="w-6 h-6 text-indigo-600" aria-hidden="true" />
                 </div>
                 <div className="space-y-1">
                   <p className="text-sm font-black text-slate-800">
-                    اسحب وأفلت المذكرة أو الكتاب هنا، أو <span className="text-indigo-600 underline">تصفح جهازك</span>
+                    {t('modals.uploader.dropzone_prompt', 'Drag and drop your booklet or PDF here, or')}{' '}
+                    <span className="text-indigo-600 underline">
+                      {t('modals.uploader.browse_device', 'browse device')}
+                    </span>
                   </p>
                   <p className="text-[11px] text-slate-500 font-medium">
-                    يدعم ملفات PDF و Word حتى 250 ميجابايت (شامل الملازم المصورة والممسوحة ضوئياً)
+                    {t(
+                      'modals.uploader.supported_formats',
+                      'Supports PDF and Word up to 250 MB (including scanned booklets)'
+                    )}
                   </p>
                 </div>
               </>
@@ -614,26 +685,31 @@ export default function ContentUploader({
           </div>
         </div>
 
-        {/* ☁️ TOGGLE CLOUD STORAGE URL */}
+        {/* TOGGLE CLOUD STORAGE URL */}
         <div className="text-center">
           {!showCloudInput ? (
             <button
               type="button"
               onClick={() => setShowCloudInput(true)}
-              className="text-xs font-bold text-slate-500 hover:text-indigo-600 inline-flex items-center gap-1.5 transition cursor-pointer"
+              className="min-h-[36px] text-xs font-bold text-slate-500 hover:text-indigo-600 inline-flex items-center gap-1.5 transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED] rounded-lg px-2"
             >
-              <span>☁️ هل الملف مرفوع بالفعل على Google Cloud Storage؟ الصق رابطه هنا</span>
+              <Cloud className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              <span>
+                {t('modals.uploader.gcs_toggle', 'Already uploaded to Google Cloud Storage? Paste its link here')}
+              </span>
             </button>
           ) : (
-            <div className="p-3 bg-slate-50 border border-slate-200 rounded-2xl space-y-2 text-right animate-fade-in">
+            <div className="p-3 bg-slate-50 border border-slate-200 rounded-2xl space-y-2 text-start animate-fade-in">
               <div className="flex items-center justify-between">
-                <label className="text-xs font-bold text-slate-700">رابط ملف الـ PDF على السحابة (GCS):</label>
+                <label className="text-xs font-bold text-slate-700">
+                  {t('modals.uploader.gcs_url_label', 'Cloud PDF URL (GCS):')}
+                </label>
                 <button
                   type="button"
                   onClick={() => setShowCloudInput(false)}
-                  className="text-[11px] text-slate-400 hover:text-slate-600"
+                  className="min-h-[32px] px-2 text-[11px] text-slate-400 hover:text-slate-600 cursor-pointer"
                 >
-                  إخفاء
+                  {t('modals.uploader.gcs_hide', 'Hide')}
                 </button>
               </div>
               <input
@@ -651,56 +727,72 @@ export default function ContentUploader({
                   }
                 }}
                 disabled={isConverting}
-                placeholder="https://storage.googleapis.com/ebookstoreg-osaera/uploads/... أو https://storage.cloud.google.com/..."
-                className="w-full p-2.5 bg-white border border-slate-200 rounded-xl text-xs font-mono focus:outline-none focus:border-indigo-500"
+                placeholder={t('modals.uploader.gcs_placeholder', 'https://storage.googleapis.com/...')}
+                className="w-full p-2.5 bg-white border border-slate-200 rounded-xl text-xs font-mono text-start focus:outline-none focus:border-indigo-500"
               />
             </div>
           )}
         </div>
 
-        {/* ⏳ AI ANALYZING PULSE */}
+        {/* AI ANALYZING PULSE */}
         {isAnalyzingAi && (
           <div className="p-4 bg-gradient-to-r from-indigo-50 via-teal-50 to-indigo-50 border border-indigo-200 rounded-2xl flex items-center justify-center gap-3 text-xs text-indigo-900 font-bold animate-pulse">
-            <RefreshCw className="w-4 h-4 animate-spin text-indigo-600" />
-            <span>جاري تحليل اسم المذكرة وتحديد المادة والصف والمرحلة بالذكاء الاصطناعي...</span>
+            <RefreshCw className="w-4 h-4 animate-spin text-indigo-600 shrink-0" aria-hidden="true" />
+            <span>
+              {t(
+                'modals.uploader.analyzing_ai',
+                'Analyzing file title and detecting subject, grade, and level with AI...'
+              )}
+            </span>
           </div>
         )}
 
-        {/* ✨ AI SMART DETECTION & CLASSIFICATION CARD */}
+        {/* AI SMART DETECTION & CLASSIFICATION CARD */}
         {(selectedFile || cloudPdfUrl.trim() || aiSuggestion) && !isAnalyzingAi && (
           <div className="p-4 sm:p-5 bg-gradient-to-br from-indigo-50/70 via-white to-teal-50/50 border-2 border-indigo-200/80 rounded-3xl shadow-sm space-y-3.5 animate-fade-in">
-            <div className="flex items-center justify-between border-b border-indigo-100 pb-2.5">
-              <div className="flex items-center gap-2">
-                <div className="w-7 h-7 rounded-xl bg-teal-500/20 text-teal-700 flex items-center justify-center font-black text-xs">
-                  ✨
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-indigo-100 pb-2.5">
+              <div className="flex items-center gap-2 min-w-0">
+                <div className="w-7 h-7 rounded-xl bg-teal-500/20 text-teal-700 flex items-center justify-center font-black text-xs shrink-0">
+                  <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
                 </div>
-                <div>
-                  <h4 className="text-xs font-black text-slate-900">المعلومات المكتشفة بالذكاء الاصطناعي</h4>
-                  <p className="text-[10px] text-teal-700 font-bold">تم التعرف على المقرر والتصنيف الأنسب تلقائياً</p>
+                <div className="min-w-0">
+                  <h4 className="text-xs font-black text-slate-900 truncate">
+                    {t('modals.uploader.ai_detected_title', 'AI-Detected Course Metadata')}
+                  </h4>
+                  <p className="text-[10px] text-teal-700 font-bold truncate">
+                    {t('modals.uploader.ai_detected_subtitle', 'Automatically matched subject and classification')}
+                  </p>
                 </div>
               </div>
 
               <button
                 type="button"
                 onClick={() => setShowManualClassification(!showManualClassification)}
-                className="text-[11px] font-bold text-indigo-700 bg-white hover:bg-indigo-50 px-2.5 py-1 rounded-xl border border-indigo-200 transition flex items-center gap-1 cursor-pointer"
+                className="min-h-[34px] text-[11px] font-bold text-indigo-700 bg-white hover:bg-indigo-50 px-2.5 py-1 rounded-xl border border-indigo-200 transition flex items-center gap-1 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED]"
               >
-                <Edit2 className="w-3 h-3 text-indigo-600" />
-                <span>{showManualClassification ? 'إخفاء التعديل' : 'تعديل التصنيف يدوياً'}</span>
+                <Edit2 className="w-3 h-3 text-indigo-600 shrink-0" aria-hidden="true" />
+                <span>
+                  {showManualClassification
+                    ? t('modals.uploader.hide_manual', 'Hide Editor')
+                    : t('modals.uploader.edit_manual', 'Edit Classification Manually')}
+                </span>
               </button>
             </div>
 
             {/* EDITABLE TITLE FIELD */}
             <div className="space-y-1">
               <label className="text-xs font-black text-slate-700 flex items-center gap-1.5">
-                <BookOpen className="w-3.5 h-3.5 text-indigo-600" />
-                <span>عنوان المقرر المقترح (يمكنك تعديله):</span>
+                <BookOpen className="w-3.5 h-3.5 text-indigo-600 shrink-0" aria-hidden="true" />
+                <span>{t('modals.uploader.suggested_title_label', 'Suggested Course Title (editable):')}</span>
               </label>
               <input
                 type="text"
                 value={customTitle}
                 onChange={(e) => setCustomTitle(e.target.value)}
-                placeholder="مثال: مذكرة الأحياء للثانوية العامة - الفصل الأول"
+                placeholder={t(
+                  'modals.uploader.suggested_title_placeholder',
+                  'e.g. High School Biology Notes — Term 1'
+                )}
                 className="w-full p-2.5 bg-white border border-indigo-200 rounded-xl text-xs font-bold text-slate-900 focus:outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/10 shadow-2xs"
               />
             </div>
@@ -708,136 +800,171 @@ export default function ContentUploader({
             {/* SMART TAXONOMY BADGES */}
             <div className="flex flex-wrap items-center gap-2 pt-0.5">
               <span className="px-3 py-1 rounded-xl bg-indigo-100/90 text-indigo-900 text-xs font-black flex items-center gap-1.5">
-                <School className="w-3.5 h-3.5 text-indigo-700" />
-                <span>{educationLevel === 'university' ? 'تعليم جامعي' : 'تعليم ما قبل الجامعي'}</span>
+                <School className="w-3.5 h-3.5 text-indigo-700 shrink-0" aria-hidden="true" />
+                <span>{getEducationLevelLabel(educationLevel, t)}</span>
               </span>
 
               <span className="px-3 py-1 rounded-xl bg-teal-100/90 text-teal-900 text-xs font-black flex items-center gap-1.5">
-                <GraduationCap className="w-3.5 h-3.5 text-teal-700" />
-                <span>{gradeLevel}</span>
+                <GraduationCap className="w-3.5 h-3.5 text-teal-700 shrink-0" aria-hidden="true" />
+                <span>{localizeTaxonomyValue(gradeLevel, t)}</span>
               </span>
 
               <span className="px-3 py-1 rounded-xl bg-amber-100/90 text-amber-900 text-xs font-black flex items-center gap-1.5">
-                <span>📚</span>
-                <span>{subcategory}</span>
+                <BookOpen className="w-3.5 h-3.5 text-amber-700 shrink-0" aria-hidden="true" />
+                <span>{localizeTaxonomyValue(subcategory, t)}</span>
               </span>
 
               <span className="px-2.5 py-1 rounded-xl bg-slate-100 text-slate-800 text-[11px] font-bold">
-                {semester}
+                {getSemesterLabel(semester, t)}
               </span>
 
-              <span className="px-2.5 py-1 rounded-xl bg-slate-100 text-slate-800 text-[11px] font-bold">
-                {bookLanguage === 'ar' ? 'العربية 🇪🇬' : bookLanguage === 'en' ? 'الإنجليزية 🇬🇧' : bookLanguage}
+              <span className="px-2.5 py-1 rounded-xl bg-slate-100 text-slate-800 text-[11px] font-bold inline-flex items-center gap-1">
+                <Globe className="w-3 h-3 text-slate-600 shrink-0" aria-hidden="true" />
+                <span>{t(`languages.${bookLanguage}`, bookLanguage)}</span>
               </span>
             </div>
 
             {aiSuggestion?.summaryNotes && (
-              <p className="text-[11px] text-slate-600 bg-white/70 p-2.5 rounded-xl border border-indigo-100/80 leading-relaxed font-medium">
-                💡 <strong>ملخص الذكاء الاصطناعي:</strong> {aiSuggestion.summaryNotes}
+              <p className="text-[11px] text-slate-600 bg-white/70 p-2.5 rounded-xl border border-indigo-100/80 leading-relaxed font-medium flex items-start gap-1.5">
+                <Lightbulb className="w-3.5 h-3.5 text-amber-500 shrink-0 mt-0.5" aria-hidden="true" />
+                <span>
+                  <strong>{t('modals.uploader.ai_summary_prefix', 'AI Summary:')}</strong> {aiSuggestion.summaryNotes}
+                </span>
               </p>
             )}
           </div>
         )}
 
-        {/* 🛠️ MANUAL CLASSIFICATION OVERRIDE (EXPANDABLE) */}
+        {/* MANUAL CLASSIFICATION OVERRIDE (EXPANDABLE) */}
         {showManualClassification && (
           <div className="p-4 bg-slate-50 border border-slate-200 rounded-3xl space-y-3.5 animate-fade-in">
-            <div className="flex items-center justify-between pb-1 border-b border-slate-200">
-              <span className="text-xs font-black text-slate-800">تخصيص التصنيفات والمرحلة الدراسية يدوياً</span>
-              <span className="text-[10px] text-slate-500 font-bold">خيارات متطابقة مع المعايير الوزارية</span>
+            <div className="flex flex-wrap items-center justify-between gap-2 pb-1 border-b border-slate-200">
+              <span className="text-xs font-black text-slate-800">
+                {t('modals.uploader.manual_section_title', 'Manual Taxonomy & Stage Customization')}
+              </span>
+              <span className="text-[10px] text-slate-500 font-bold">
+                {t('modals.uploader.manual_section_subtitle', 'Aligned with official curriculum standards')}
+              </span>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
-                <label className="text-[11px] font-bold text-slate-700 block mb-1">المرحلة التعليمية</label>
-                <div className="grid grid-cols-2 gap-1.5">
+                <label className="text-[11px] font-bold text-slate-700 block mb-1">
+                  {t('modals.uploader.edu_level_label', 'Education Level')}
+                </label>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
                   {EDUCATION_LEVELS.map((lvl) => (
                     <button
                       type="button"
                       key={lvl.id}
                       onClick={() => handleEducationLevelChange(lvl.id)}
-                      className={`p-2 rounded-xl text-xs font-black transition border ${
+                      className={`min-h-[38px] p-2 rounded-xl text-xs font-black transition border cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED] ${
                         educationLevel === lvl.id
                           ? 'bg-indigo-600 text-white border-indigo-600'
                           : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'
                       }`}
                     >
-                      {lvl.label}
+                      {getEducationLevelLabel(lvl.id, t)}
                     </button>
                   ))}
                 </div>
               </div>
 
               <div>
-                <label className="text-[11px] font-bold text-slate-700 block mb-1">الصف الدراسي</label>
-                <select
-                  value={gradeLevel}
-                  onChange={(e) => setGradeLevel(e.target.value)}
-                  className="w-full p-2 bg-white border border-slate-200 rounded-xl text-xs font-bold text-slate-900"
-                >
-                  {getGradesForSystem(educationLevel, academicSystem).map((g) => (
-                    <option key={g} value={g}>{g}</option>
-                  ))}
-                </select>
+                <label className="text-[11px] font-bold text-slate-700 block mb-1">
+                  {t('modals.uploader.grade_label', 'Grade Level')}
+                </label>
+                <div className="relative">
+                  <select
+                    value={gradeLevel}
+                    onChange={(e) => setGradeLevel(e.target.value)}
+                    className="w-full appearance-none ps-3 pe-8 py-2 bg-white border border-slate-200 rounded-xl text-xs font-bold text-slate-900 cursor-pointer"
+                  >
+                    {getGradesForSystem(educationLevel, academicSystem).map((g) => (
+                      <option key={g} value={g}>
+                        {localizeTaxonomyValue(g, t)}
+                      </option>
+                    ))}
+                  </select>
+                  <ChevronDown className="w-3.5 h-3.5 text-slate-400 pointer-events-none absolute top-1/2 -translate-y-1/2 end-2.5" aria-hidden="true" />
+                </div>
               </div>
 
               <div>
-                <label className="text-[11px] font-bold text-slate-700 block mb-1">المادة الدراسية</label>
-                <select
-                  value={subcategory}
-                  onChange={(e) => setSubcategory(e.target.value)}
-                  className="w-full p-2 bg-white border border-slate-200 rounded-xl text-xs font-bold text-slate-900"
-                >
-                  {ACADEMIC_SUBJECTS.map((s) => (
-                    <option key={s} value={s}>{s}</option>
-                  ))}
-                </select>
+                <label className="text-[11px] font-bold text-slate-700 block mb-1">
+                  {t('modals.uploader.subject_label', 'Subject')}
+                </label>
+                <div className="relative">
+                  <select
+                    value={subcategory}
+                    onChange={(e) => setSubcategory(e.target.value)}
+                    className="w-full appearance-none ps-3 pe-8 py-2 bg-white border border-slate-200 rounded-xl text-xs font-bold text-slate-900 cursor-pointer"
+                  >
+                    {ACADEMIC_SUBJECTS.map((s) => (
+                      <option key={s} value={s}>
+                        {localizeTaxonomyValue(s, t)}
+                      </option>
+                    ))}
+                  </select>
+                  <ChevronDown className="w-3.5 h-3.5 text-slate-400 pointer-events-none absolute top-1/2 -translate-y-1/2 end-2.5" aria-hidden="true" />
+                </div>
               </div>
 
               <div>
-                <label className="text-[11px] font-bold text-slate-700 block mb-1">الفصل الدراسي</label>
-                <select
-                  value={semester}
-                  onChange={(e) => setSemester(e.target.value)}
-                  className="w-full p-2 bg-white border border-slate-200 rounded-xl text-xs font-bold text-slate-900"
-                >
-                  {SEMESTERS.map((sem) => (
-                    <option key={sem} value={sem}>{sem}</option>
-                  ))}
-                </select>
+                <label className="text-[11px] font-bold text-slate-700 block mb-1">
+                  {t('modals.uploader.semester_label', 'Semester')}
+                </label>
+                <div className="relative">
+                  <select
+                    value={semester}
+                    onChange={(e) => setSemester(e.target.value)}
+                    className="w-full appearance-none ps-3 pe-8 py-2 bg-white border border-slate-200 rounded-xl text-xs font-bold text-slate-900 cursor-pointer"
+                  >
+                    {SEMESTERS.map((sem) => (
+                      <option key={sem} value={sem}>
+                        {getSemesterLabel(sem, t)}
+                      </option>
+                    ))}
+                  </select>
+                  <ChevronDown className="w-3.5 h-3.5 text-slate-400 pointer-events-none absolute top-1/2 -translate-y-1/2 end-2.5" aria-hidden="true" />
+                </div>
               </div>
             </div>
           </div>
         )}
 
-        {/* 🚀 PRIMARY CALL TO ACTION BUTTON (1-CLICK GENERATION) */}
+        {/* PRIMARY CALL TO ACTION BUTTON */}
         <button
           type="submit"
           disabled={isConverting || isUploadingCloud || (quotaInfo !== null && !quotaInfo.canGenerate)}
-          className={`w-full py-4 rounded-2xl font-black text-sm text-white transition flex items-center justify-center gap-2.5 shadow-lg active:scale-98 cursor-pointer ${
+          className={`w-full min-h-[48px] py-4 rounded-2xl font-black text-sm text-white transition flex items-center justify-center gap-2.5 shadow-lg active:scale-98 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED] ${
             isConverting || isUploadingCloud
               ? 'bg-slate-800 cursor-not-allowed'
-              : (quotaInfo !== null && !quotaInfo.canGenerate)
-                ? 'bg-slate-400 cursor-not-allowed opacity-60'
-                : 'bg-gradient-to-r from-teal-600 via-indigo-600 to-indigo-700 hover:from-teal-500 hover:to-indigo-600 shadow-indigo-500/25'
+              : quotaInfo !== null && !quotaInfo.canGenerate
+              ? 'bg-slate-400 cursor-not-allowed opacity-60'
+              : 'bg-gradient-to-r from-teal-600 via-indigo-600 to-indigo-700 hover:from-teal-500 hover:to-indigo-600 shadow-indigo-500/25'
           }`}
         >
           {isConverting || isUploadingCloud ? (
             <>
-              <RefreshCw className="w-5 h-5 animate-spin" />
+              <RefreshCw className="w-5 h-5 animate-spin shrink-0" aria-hidden="true" />
               <span>
                 {isUploadingCloud
-                  ? `جاري رفع المذكرة إلى السحابة بأمان... (${uploadProgress}%)`
-                  : 'جاري التحليل والبناء بالذكاء الاصطناعي...'}
+                  ? t('modals.uploader.uploading_progress', 'Securely uploading booklet to cloud... ({percent}%)', {
+                      percent: uploadProgress,
+                    })
+                  : t('modals.uploader.building_ai', 'Analyzing and building with AI...')}
               </span>
             </>
           ) : (
             <>
-              <Sparkles className="w-5 h-5 text-amber-300" />
+              <Sparkles className="w-5 h-5 text-amber-300 shrink-0" aria-hidden="true" />
               <span>
-                {quotaInfo?.isFree 
-                  ? '🚀 ابدأ توليد وبناء المقرر الذكي الآن (مجاناً)' 
-                  : `🚀 ابدأ توليد وبناء المقرر الذكي (${quotaInfo?.costPerBook || 50} ج.م)`}
+                {quotaInfo?.isFree
+                  ? t('modals.uploader.generate_free_btn', 'Generate Interactive Course Now (Free)')
+                  : t('modals.uploader.generate_paid_btn', 'Generate Interactive Course ({cost} EGP)', {
+                      cost: quotaInfo?.costPerBook || 50,
+                    })}
               </span>
             </>
           )}
@@ -845,12 +972,16 @@ export default function ContentUploader({
 
         {isUploadingCloud && (
           <div className="p-3.5 rounded-2xl bg-indigo-50 border border-indigo-200 space-y-2 animate-fade-in">
-            <div className="flex items-center justify-between text-xs font-bold text-indigo-950">
-              <span className="flex items-center gap-2">
-                <RefreshCw className="w-3.5 h-3.5 text-indigo-600 animate-spin" />
-                <span>جاري إرسال المستند ({selectedFile?.name})...</span>
+            <div className="flex items-center justify-between text-xs font-bold text-indigo-950 gap-2">
+              <span className="flex items-center gap-2 min-w-0">
+                <RefreshCw className="w-3.5 h-3.5 text-indigo-600 animate-spin shrink-0" aria-hidden="true" />
+                <span className="truncate">
+                  {t('modals.uploader.sending_doc', 'Uploading document ({name})...', {
+                    name: selectedFile?.name || '',
+                  })}
+                </span>
               </span>
-              <span className="font-mono text-indigo-600 font-black">{uploadProgress}%</span>
+              <span className="font-mono text-indigo-600 font-black shrink-0">{uploadProgress}%</span>
             </div>
             <div className="w-full h-2 rounded-full bg-indigo-200/60 overflow-hidden">
               <div
@@ -861,39 +992,46 @@ export default function ContentUploader({
           </div>
         )}
 
-        {/* ⚙️ COLLAPSIBLE ADVANCED SETTINGS (PRICE, PROMPT, LANGUAGE) */}
+        {/* COLLAPSIBLE ADVANCED SETTINGS (PRICE, PROMPT, LANGUAGE) */}
         <div className="border border-slate-200 rounded-2xl overflow-hidden bg-white">
           <button
             type="button"
             onClick={() => setShowAdvancedSettings(!showAdvancedSettings)}
-            className="w-full p-3.5 flex items-center justify-between text-xs font-bold text-slate-600 hover:bg-slate-50 transition cursor-pointer"
+            className="w-full min-h-[44px] p-3.5 flex items-center justify-between gap-2 text-xs font-bold text-slate-600 hover:bg-slate-50 transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED]"
           >
-            <span className="flex items-center gap-1.5">
-              <span>⚙️</span>
-              <span>خيارات إضافية وتخصيص متقدم (السعر، لغة الشرح، توجيهات الـ AI)</span>
+            <span className="flex items-center gap-1.5 text-start">
+              <SlidersHorizontal className="w-3.5 h-3.5 text-indigo-600 shrink-0" aria-hidden="true" />
+              <span>
+                {t('modals.uploader.advanced_options', 'Advanced Options (Pricing, Content Language, AI Instructions)')}
+              </span>
             </span>
-            {showAdvancedSettings ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
+            {showAdvancedSettings ? (
+              <ChevronUp className="w-4 h-4 shrink-0" aria-hidden="true" />
+            ) : (
+              <ChevronDown className="w-4 h-4 shrink-0" aria-hidden="true" />
+            )}
           </button>
 
           {showAdvancedSettings && (
-            <div className="p-4 pt-1 border-t border-slate-100 space-y-4 animate-fade-in bg-slate-50/50">
-              
+            <div className="p-4 pt-2 border-t border-slate-100 space-y-4 animate-fade-in bg-slate-50/50">
               {/* PRICE SETTINGS */}
               <div className="space-y-1.5">
-                <label className="text-xs font-bold text-slate-700 block">تسعير المقرر للطلاب:</label>
-                <div className="flex items-center gap-2">
+                <label className="text-xs font-bold text-slate-700 block">
+                  {t('modals.uploader.pricing_label', 'Course Price for Students:')}
+                </label>
+                <div className="flex flex-wrap items-center gap-2">
                   {[0, 50, 100, 150].map((preset) => (
                     <button
                       type="button"
                       key={preset}
                       onClick={() => setPrice(preset)}
-                      className={`px-3 py-1.5 rounded-xl text-xs font-black transition ${
+                      className={`min-h-[36px] px-3 py-1.5 rounded-xl text-xs font-black transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED] ${
                         price === preset
                           ? 'bg-indigo-600 text-white shadow-xs'
                           : 'bg-white text-slate-700 border border-slate-200 hover:bg-slate-100'
                       }`}
                     >
-                      {preset === 0 ? 'مجاني' : `${preset} ج.م`}
+                      {preset === 0 ? t('modals.uploader.free_badge', 'Free') : `${preset} ${currencyLabel}`}
                     </button>
                   ))}
                   <input
@@ -901,32 +1039,30 @@ export default function ContentUploader({
                     min="0"
                     value={price}
                     onChange={(e) => setPrice(Math.max(0, Number(e.target.value)))}
-                    placeholder="سعر مخصص"
-                    className="w-24 p-1.5 bg-white border border-slate-200 rounded-xl text-xs font-bold text-slate-900 text-center"
+                    placeholder={t('modals.uploader.custom_price_placeholder', 'Custom price')}
+                    className="w-24 min-h-[36px] p-1.5 bg-white border border-slate-200 rounded-xl text-xs font-bold text-slate-900 text-center"
                   />
                 </div>
               </div>
 
-              {/* LANGUAGE SELECTION */}
+              {/* LANGUAGE SELECTION (All 5 supported languages) */}
               <div className="space-y-1.5">
-                <label className="text-xs font-bold text-slate-700 block">لغة الشرح والمحتوى الأساسية:</label>
-                <div className="grid grid-cols-3 gap-2">
-                  {[
-                    { id: 'ar', label: 'العربية 🇪🇬 🇸🇦' },
-                    { id: 'en', label: 'English 🇬🇧 🇺🇸' },
-                    { id: 'fr', label: 'Français 🇫🇷' }
-                  ].map((lang) => (
+                <label className="text-xs font-bold text-slate-700 block">
+                  {t('modals.uploader.content_lang_label', 'Primary Content & Narration Language:')}
+                </label>
+                <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+                  {COURSE_LANGUAGES.map((langOption) => (
                     <button
                       type="button"
-                      key={lang.id}
-                      onClick={() => setBookLanguage(lang.id)}
-                      className={`p-2 rounded-xl text-xs font-black transition border ${
-                        bookLanguage === lang.id
+                      key={langOption.code}
+                      onClick={() => setBookLanguage(langOption.code)}
+                      className={`min-h-[38px] p-2 rounded-xl text-xs font-black transition border cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED] ${
+                        bookLanguage === langOption.code
                           ? 'bg-indigo-600 text-white border-indigo-600'
                           : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'
                       }`}
                     >
-                      {lang.label}
+                      {t(langOption.labelKey, langOption.fallback)}
                     </button>
                   ))}
                 </div>
@@ -935,10 +1071,13 @@ export default function ContentUploader({
               {/* CUSTOM AI PROMPT / INSTRUCTIONS */}
               <div className="space-y-1.5">
                 <label className="text-xs font-bold text-slate-700 block">
-                  توجيهات إضافية لمساعد الذكاء الاصطناعي (اختياري):
+                  {t('modals.uploader.extra_instructions_label', 'Additional AI Instructions (optional):')}
                 </label>
                 <textarea
-                  placeholder="مثال: ركز على أسئلة الامتحانات والقوانين، أو اجعل الأسلوب ميسراً مع أمثلة عملية..."
+                  placeholder={t(
+                    'modals.uploader.extra_instructions_placeholder',
+                    'e.g. Focus on exam questions and formulas, or use beginner-friendly examples...'
+                  )}
                   value={promptText}
                   onChange={(e) => setPromptText(e.target.value)}
                   disabled={isConverting}
@@ -950,18 +1089,18 @@ export default function ContentUploader({
               {/* PROMOTIONAL VIDEO URL */}
               <div className="space-y-1">
                 <label className="text-xs font-bold text-slate-700 block">
-                  رابط فيديو توضيحي / يوتيوب للمقرر (اختياري):
+                  {t('modals.uploader.promo_video_label', 'Introductory / YouTube Video URL (optional):')}
                 </label>
                 <input
                   type="url"
+                  dir="ltr"
                   value={previewVideoUrl}
                   onChange={(e) => setPreviewVideoUrl(e.target.value)}
                   disabled={isConverting}
                   placeholder="https://www.youtube.com/watch?v=..."
-                  className="w-full p-2 bg-white border border-slate-200 rounded-xl text-xs focus:outline-none focus:border-indigo-500"
+                  className="w-full p-2 bg-white border border-slate-200 rounded-xl text-xs text-start focus:outline-none focus:border-indigo-500"
                 />
               </div>
-
             </div>
           )}
         </div>
@@ -972,13 +1111,11 @@ export default function ContentUploader({
         {/* ERROR MESSAGES */}
         {errorMsg && (
           <div className="p-3 bg-rose-50 border border-rose-200 rounded-xl flex items-center gap-2.5 text-xs text-rose-700 font-bold animate-shake">
-            <AlertCircle className="w-4.5 h-4.5 shrink-0 text-rose-600" />
+            <AlertCircle className="w-4 h-4 shrink-0 text-rose-600" aria-hidden="true" />
             <p>{errorMsg}</p>
           </div>
         )}
-
       </form>
-
     </div>
   );
 }
@@ -990,14 +1127,30 @@ interface ProgressTrackerProps {
 }
 
 function ConversionProgressTracker({ percent, step }: ProgressTrackerProps) {
+  const { t } = useLanguage();
   const [localStep, setLocalStep] = React.useState(0);
-  
+
   const steps = [
-    { label: "قراءة وتحليل مستند الـ PDF واستخراج الفصول والمفاهيم", desc: "فحص عميق للمادة وبناء الهيكل الرقمي" },
-    { label: "تقسيم الكتاب إلى فصول تفصيلية دون اختصار", desc: "استخراج النصوص الأصلية وشرح المفاهيم الرئيسية" },
-    { label: "صياغة التلخيص والأمثلة والخرائط المفاهيمية باللغة العربية الفصحى", desc: "إعداد الدروس المعمقة والملاحظات التعليمية" },
-    { label: "إنشاء بنوك الأسئلة والاختبارات التفاعلية مع الإيضاحات", desc: "توليد أسئلة اختيار من متعدد مع التغذية الراجعة" },
-    { label: "حفظ وتثبيت الكتاب في قاعدة البيانات السحابية Supabase", desc: "ربط المصادر وحفظ بيانات الفصول" }
+    {
+      label: t('modals.uploader.step1_label', 'Scanning PDF document and extracting chapters & concepts'),
+      desc: t('modals.uploader.step1_desc', 'Deep structural scan and digital outline creation'),
+    },
+    {
+      label: t('modals.uploader.step2_label', 'Splitting textbook into detailed chapters without truncation'),
+      desc: t('modals.uploader.step2_desc', 'Extracting core text and key concept explanations'),
+    },
+    {
+      label: t('modals.uploader.step3_label', 'Generating summaries, worked examples, and mind maps'),
+      desc: t('modals.uploader.step3_desc', 'Crafting structured lessons and study notes'),
+    },
+    {
+      label: t('modals.uploader.step4_label', 'Building interactive question banks with explanations'),
+      desc: t('modals.uploader.step4_desc', 'Generating MCQs with instant answer feedback'),
+    },
+    {
+      label: t('modals.uploader.step5_label', 'Saving and indexing course in cloud database'),
+      desc: t('modals.uploader.step5_desc', 'Linking resources and persisting chapter records'),
+    },
   ];
 
   React.useEffect(() => {
@@ -1013,13 +1166,13 @@ function ConversionProgressTracker({ percent, step }: ProgressTrackerProps) {
   const displayStepText = step || steps[Math.min(localStep, steps.length - 1)].label;
 
   return (
-    <div className="p-5 border border-indigo-100 bg-indigo-50/40 rounded-3xl space-y-3.5 animate-fade-in text-right">
-      <div className="flex items-center justify-between">
-        <span className="text-xs font-black text-indigo-700 flex items-center gap-1.5 animate-pulse">
-          <Sparkles className="w-4 h-4 text-indigo-600" />
-          <span>{displayStepText}</span>
+    <div className="p-5 border border-indigo-100 bg-indigo-50/40 rounded-3xl space-y-3.5 animate-fade-in text-start">
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-xs font-black text-indigo-700 flex items-center gap-1.5 animate-pulse min-w-0">
+          <Sparkles className="w-4 h-4 text-indigo-600 shrink-0" aria-hidden="true" />
+          <span className="truncate">{displayStepText}</span>
         </span>
-        <span className="text-xs font-black text-indigo-900 bg-white px-2.5 py-0.5 rounded-full border border-indigo-150 shadow-2xs">
+        <span className="text-xs font-black text-indigo-900 bg-white px-2.5 py-0.5 rounded-full border border-indigo-200 shadow-2xs shrink-0">
           {displayPercent}%
         </span>
       </div>
@@ -1031,14 +1184,14 @@ function ConversionProgressTracker({ percent, step }: ProgressTrackerProps) {
         />
       </div>
 
-      <div className="grid grid-cols-2 gap-2 pt-1 border-t border-indigo-100/60 text-[10px] text-slate-500 font-bold">
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1 border-t border-indigo-100/60 text-[10px] text-slate-500 font-bold">
         <div className="flex items-center gap-1.5">
-          <div className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
-          <span>دقة الهيكلة الأكاديمية: 100%</span>
+          <div className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0" />
+          <span>{t('modals.uploader.accuracy_badge', 'Academic Structure Accuracy: 100%')}</span>
         </div>
-        <div className="flex items-center gap-1.5 justify-end">
-          <div className="w-1.5 h-1.5 rounded-full bg-indigo-500" />
-          <span>محرك الذكاء الاصطناعي: نشط</span>
+        <div className="flex items-center gap-1.5 sm:justify-end">
+          <div className="w-1.5 h-1.5 rounded-full bg-indigo-500 shrink-0" />
+          <span>{t('modals.uploader.engine_active', 'AI Engine: Active')}</span>
         </div>
       </div>
     </div>

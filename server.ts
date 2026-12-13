@@ -23,6 +23,7 @@ import path from "path";
 import fs from "fs";
 import os from "os";
 import crypto from "crypto";
+import zlib from "zlib";
 import { execSync, exec, spawn } from "child_process";
 import multer from "multer";
 import { S3Client, PutObjectCommand, GetObjectCommand } from "@aws-sdk/client-s3";
@@ -50,6 +51,7 @@ import { extractBookletCrops, CropMetadata, extractAndPersistChapterVisualCrops,
 import { inngest, allInngestFunctions, dispatchCloudRunJob } from "./server/inngest";
 import { serve } from "inngest/express";
 import { searchUnsplashPhotos, findBookletUnsplashCover } from "./server/services/unsplashService";
+import { deriveBookTrack } from "./src/utils/storeFilters";
 
 dotenv.config();
 
@@ -1306,8 +1308,14 @@ function loadEbooks(): any[] {
 let isSavingEbooks = false;
 let pendingSaveEbooksData: any[] | null = null;
 let pendingSaveTargetBook: any = null;
+let slimCatalogCache: { payload: string; gzipped: Buffer; etag: string; createdAt: number } | null = null;
+
+function invalidateSlimCatalogCache() {
+  slimCatalogCache = null;
+}
 
 function saveEbooks(data: any[], targetBook?: any) {
+  invalidateSlimCatalogCache();
   pendingSaveEbooksData = data;
   if (targetBook) pendingSaveTargetBook = targetBook;
 
@@ -1432,6 +1440,7 @@ async function initSupabaseSync() {
       try {
         fs.writeFileSync(EBOOKS_FILE, JSON.stringify(ebooks, null, 2), "utf-8");
       } catch (e) { }
+      invalidateSlimCatalogCache();
     }
   } catch (err) {
     console.warn("[Supabase Init] Could not fetch remote books:", err);
@@ -1685,41 +1694,83 @@ app.get("/api/ebooks", (req, res) => {
     return res.json(ebooks.map(withSignedBookMediaUrls));
   }
 
-  // Ultra-fast slim catalog (reduces payload by 99% for instantaneous marketplace rendering)
-  const slimCatalog = ebooks.map((b) => ({
-    id: b.id,
-    title: b.title,
-    description: b.description,
-    author_name: b.author_name || "خبير المادة",
-    category: b.category,
-    subcategory: b.subcategory,
-    education_level: b.education_level,
-    academic_system: b.academic_system,
-    grade_level: b.grade_level,
-    semester: b.semester,
-    academic_year: b.academic_year,
-    price: Number(b.price) || 0,
-    is_external: !!b.is_external,
-    external_url: b.external_url,
-    preview_video_url: b.preview_video_url ? signGcsReadUrlIfNeeded(b.preview_video_url) : b.preview_video_url,
-    is_published: b.is_published !== false,
-    thumbnail_url: b.thumbnail_url || 'https://images.unsplash.com/photo-1532012197267-da84d127e765?auto=format&fit=crop&w=800&q=80',
-    rating: b.rating || 5.0,
-    reviews_count: b.reviews_count || 120,
-    created_at: b.created_at || b.createdAt,
-    tags: b.tags || ['كتاب_تفاعلي'],
-    source_file_url: (b.source_file_url || (b.blueprint as any)?.source_file_url) ? signGcsReadUrlIfNeeded(b.source_file_url || (b.blueprint as any)?.source_file_url) : null,
-    blueprint: b.blueprint ? { total_lessons: b.blueprint.total_lessons, is_scanned_pdf: b.blueprint.is_scanned_pdf, total_pdf_pages: b.blueprint.total_pdf_pages, source_file_url: b.blueprint.source_file_url ? signGcsReadUrlIfNeeded(b.blueprint.source_file_url) : b.blueprint.source_file_url } : null,
-    chapters_count: (b.chapters || []).length,
-    chapters: (b.chapters || []).map((c: any) => ({
-      id: c.id,
-      title: c.title,
-      start_page: c.start_page,
-      end_page: c.end_page
-    }))
-  }));
+  const CACHE_MAX_AGE_MS = 5 * 60 * 60 * 1000; // Refresh signed URLs before 6h GCS expiry
+  if (!slimCatalogCache || (Date.now() - slimCatalogCache.createdAt) > CACHE_MAX_AGE_MS) {
+    // Ultra-fast slim catalog (omits heavy blueprint & chapter bodies; retains lightweight stubs)
+    const slimCatalog = ebooks.map((b) => {
+      const chaptersList = Array.isArray(b.chapters) ? b.chapters : [];
+      const hasVideo = Boolean(
+        b.preview_video_url ||
+        chaptersList.some((c: any) =>
+          Boolean(c?.video_url || c?.explainroo_video_url || (Array.isArray(c?.videos) && c.videos.length > 0))
+        )
+      );
+      const hasQuiz = Boolean(
+        (Array.isArray(b.question_bank) && b.question_bank.length > 0) ||
+        chaptersList.some((c: any) => Array.isArray(c?.quiz) && c.quiz.length > 0)
+      );
 
-  res.json(slimCatalog);
+      return {
+        id: b.id,
+        title: b.title,
+        description: b.description,
+        author_id: b.author_id,
+        author_name: b.author_name || "",
+        category: b.category,
+        subcategory: b.subcategory,
+        education_level: b.education_level,
+        academic_system: b.academic_system,
+        grade_level: b.grade_level,
+        semester: b.semester,
+        academic_year: b.academic_year,
+        track: b.track || deriveBookTrack(b),
+        language: b.language,
+        is_language_learning: b.is_language_learning !== undefined ? Boolean(b.is_language_learning) : undefined,
+        target_learning_language: b.target_learning_language,
+        price: Number(b.price) || 0,
+        is_external: !!b.is_external,
+        external_url: b.external_url,
+        preview_video_url: b.preview_video_url ? signGcsReadUrlIfNeeded(b.preview_video_url) : b.preview_video_url,
+        is_published: b.is_published !== false,
+        approval_status: b.approval_status,
+        thumbnail_url: b.thumbnail_url || "",
+        rating: b.rating || 5.0,
+        reviews_count: b.reviews_count || 120,
+        sales_count: b.sales_count,
+        created_at: b.created_at || b.createdAt,
+        tags: b.tags || [],
+        chapters_count: chaptersList.length,
+        has_video: hasVideo,
+        has_quiz: hasQuiz,
+        chapters: chaptersList.map((c: any) => ({
+          id: c.id,
+          title: c.title
+        }))
+      };
+    });
+
+    const payload = JSON.stringify(slimCatalog);
+    const gzipped = zlib.gzipSync(Buffer.from(payload, "utf-8"));
+    const etag = `W/"${crypto.createHash("sha1").update(payload).digest("hex")}"`;
+    slimCatalogCache = { payload, gzipped, etag, createdAt: Date.now() };
+  }
+
+  res.setHeader("Cache-Control", "public, max-age=15, stale-while-revalidate=120");
+  res.setHeader("Vary", "Accept-Encoding");
+  res.setHeader("ETag", slimCatalogCache.etag);
+
+  const ifNoneMatch = req.headers["if-none-match"];
+  if (ifNoneMatch && ifNoneMatch === slimCatalogCache.etag) {
+    return res.status(304).end();
+  }
+
+  res.setHeader("Content-Type", "application/json; charset=utf-8");
+  const acceptEncoding = String(req.headers["accept-encoding"] || "");
+  if (acceptEncoding.includes("gzip")) {
+    res.setHeader("Content-Encoding", "gzip");
+    return res.send(slimCatalogCache.gzipped);
+  }
+  return res.send(slimCatalogCache.payload);
 });
 
 // Get server configuration / capabilities
@@ -1833,6 +1884,7 @@ app.post("/api/ebooks/purge-all", async (req, res) => {
     const allIds = ebooks.map(b => String(b.id));
     recordMultipleDeletedBookIds(allIds);
     ebooks = [];
+    invalidateSlimCatalogCache();
     saveEbooks(ebooks);
     try {
       const { error: purgeErr } = await supabase.from("books").delete().neq("id", "00000000-0000-0000-0000-000000000000");
@@ -6775,16 +6827,44 @@ function saveEshrahlyVideos(items: any[]) {
   }
 }
 
+function resolveEshrahlyVideoLanguage(v: any): string {
+  if (typeof v?.language === "string" && v.language.trim()) {
+    return v.language.trim().toLowerCase().split(/[-_]/)[0];
+  }
+  if (typeof v?.voice === "string" && /^[a-z]{2}[-_]/i.test(v.voice.trim())) {
+    return v.voice.trim().slice(0, 2).toLowerCase();
+  }
+  return "ar";
+}
+
 app.get("/api/eshrahly/videos", async (req, res) => {
   const teacherEmail = String(req.query.email || "").trim().toLowerCase();
+  const langFilter = String(req.query.lang || "").trim().toLowerCase().split(/[-_]/)[0];
   const all = await hydrateEshrahlyVideosFromGcs();
-  const filtered = teacherEmail
+  let filtered = teacherEmail
     ? all.filter((v) => !v.teacherEmail || String(v.teacherEmail).toLowerCase() === teacherEmail)
     : all;
-  res.json({
-    success: true,
-    videos: filtered.map(withSignedVideoUrls)
-  });
+
+  const enriched = filtered.map((v) => ({
+    ...withSignedVideoUrls(v),
+    language: resolveEshrahlyVideoLanguage(v),
+  }));
+
+  const finalVideos = langFilter && langFilter !== "all"
+    ? enriched.filter((v) => v.language === langFilter)
+    : enriched;
+
+  const payload = JSON.stringify({ success: true, videos: finalVideos });
+  res.setHeader("Cache-Control", "public, max-age=15, stale-while-revalidate=60");
+  res.setHeader("Vary", "Accept-Encoding");
+  res.setHeader("Content-Type", "application/json; charset=utf-8");
+
+  const acceptEncoding = String(req.headers["accept-encoding"] || "");
+  if (acceptEncoding.includes("gzip")) {
+    res.setHeader("Content-Encoding", "gzip");
+    return res.send(zlib.gzipSync(Buffer.from(payload, "utf-8")));
+  }
+  return res.send(payload);
 });
 
 app.post("/api/eshrahly/generate", async (req, res) => {
@@ -7960,6 +8040,7 @@ export async function runBackgroundEbookConversion(
     preview_video_url?: string;
     education_level?: string;
     academic_system?: string;
+    track?: string;
     language?: string;
     is_language_learning?: boolean;
     target_learning_language?: string;
@@ -7968,7 +8049,7 @@ export async function runBackgroundEbookConversion(
   const {
     promptText, fileUrl, fileBase64, fileName, fileType,
     category, subcategory, grade_level, semester, academic_year,
-    price, preview_video_url, education_level, academic_system,
+    price, preview_video_url, education_level, academic_system, track,
     language, is_language_learning, target_learning_language
   } = payload;
   const job = conversionJobs[jobId];
@@ -7997,6 +8078,19 @@ export async function runBackgroundEbookConversion(
         id: fallbackId,
         title: "Interactive Ebook: " + (promptText || fileName || "Untitled Subject"),
         description: "A beautifully structured learning book converted from your uploads (AI Simulator mode).",
+        category: category || "digital_book",
+        subcategory: subcategory || "",
+        education_level: education_level || "",
+        academic_system: academic_system || "general_arabic",
+        grade_level: grade_level || "",
+        semester: semester || "",
+        academic_year: academic_year || "",
+        track: track || undefined,
+        language: language || "ar",
+        is_language_learning: Boolean(is_language_learning),
+        target_learning_language: target_learning_language || "",
+        price: Number(price) || 0,
+        preview_video_url: preview_video_url || undefined,
         sizeCategory: "short",
         createdAt: new Date().toISOString(),
         chapters: [
@@ -8711,6 +8805,7 @@ export async function runBackgroundEbookConversion(
     finalizedEbook.academic_year = academic_year || "";
     finalizedEbook.academic_system = academic_system || "general_arabic";
     finalizedEbook.education_level = education_level || "";
+    if (track) finalizedEbook.track = track;
     finalizedEbook.language = effectiveLanguage;
     finalizedEbook.is_language_learning = Boolean(is_language_learning);
     finalizedEbook.target_learning_language = target_learning_language || "";
@@ -9119,6 +9214,7 @@ app.post("/api/ebooks", async (req, res) => {
     language,
     academic_system,
     education_level,
+    track,
     is_language_learning,
     target_learning_language
   } = req.body;
@@ -9177,6 +9273,7 @@ app.post("/api/ebooks", async (req, res) => {
       language,
       academic_system,
       education_level,
+      track,
       is_language_learning,
       target_learning_language,
       userId,
@@ -9207,6 +9304,7 @@ app.post("/api/ebooks", async (req, res) => {
         language,
         academic_system,
         education_level,
+        track,
         is_language_learning,
         target_learning_language
       });
@@ -9290,6 +9388,8 @@ app.post("/api/ebooks", async (req, res) => {
             semester: finalizedEbook.semester,
             academic_year: finalizedEbook.academic_year,
             language: finalizedEbook.language || 'ar',
+            is_language_learning: Boolean(finalizedEbook.is_language_learning),
+            target_learning_language: finalizedEbook.target_learning_language || null,
             source_file_url: finalizedEbook.source_file_url || fileUrl || null,
             blueprint: finalizedEbook.blueprint || null,
             page_offset: (finalizedEbook as any).page_offset || 0
@@ -16225,41 +16325,90 @@ app.get("/api/audio/:fileName", (req, res) => {
   }
 });
 
-// 3. Get EduReels Feed (Recommendation Algorithm for FYP)
+// 3. Get EduReels Feed (Recommendation Algorithm for FYP + Language Enrichment + Gzip Cache)
+let reelsFeedCache: { reels: any[]; createdAt: number } | null = null;
+
+function resolveReelLanguage(reel: any, bookById: Map<string, any>): string {
+  if (typeof reel?.language === "string" && reel.language.trim()) {
+    return reel.language.trim().toLowerCase().split(/[-_]/)[0];
+  }
+  const parentBook = reel?.book_id ? bookById.get(reel.book_id) : null;
+  if (typeof parentBook?.language === "string" && parentBook.language.trim()) {
+    return parentBook.language.trim().toLowerCase().split(/[-_]/)[0];
+  }
+  if (typeof reel?.voice === "string" && /^[a-z]{2}[-_]/i.test(reel.voice.trim())) {
+    return reel.voice.trim().slice(0, 2).toLowerCase();
+  }
+  return "ar";
+}
+
 app.get("/api/reels/feed", async (req, res) => {
   try {
-    const { category, style, limit = 20 } = req.query;
-    let reels = loadReels();
+    const { category, style, lang, limit = 30 } = req.query;
+    const CACHE_TTL_MS = 60 * 1000;
+    let baseReels: any[];
 
-    // Try fetching from Supabase if empty locally
-    try {
-      const { data, error } = await supabase.from("reels").select("*").order("views_count", { ascending: false }).limit(Number(limit));
-      logSupabaseError("GET /api/reels/feed", error);
-      if (!error && data && data.length > 0) {
-        reels = data;
+    if (reelsFeedCache && (Date.now() - reelsFeedCache.createdAt) < CACHE_TTL_MS) {
+      baseReels = reelsFeedCache.reels;
+    } else {
+      let reels = loadReels();
+      if (reels.length === 0) {
+        try {
+          const { data, error } = await supabase
+            .from("reels")
+            .select("*")
+            .order("views_count", { ascending: false })
+            .limit(50);
+          logSupabaseError("GET /api/reels/feed", error);
+          if (!error && data && data.length > 0) {
+            reels = data;
+          }
+        } catch (e) { }
       }
-    } catch (e) { }
 
+      const bookById = new Map<string, any>(ebooks.map((b: any) => [b.id, b]));
+      // 🛡️ Filter out orphaned reels (reels belonging to deleted books) & enrich language
+      baseReels = reels
+        .filter((r: any) => !r.book_id || bookById.has(r.book_id))
+        .map((r: any) => ({
+          ...r,
+          language: resolveReelLanguage(r, bookById),
+        }))
+        .sort((a: any, b: any) => {
+          const scoreA = (a.likes_count || 0) * 2 + (a.views_count || 0) + (a.completions_count || 0) * 3;
+          const scoreB = (b.likes_count || 0) * 2 + (b.views_count || 0) + (b.completions_count || 0) * 3;
+          return scoreB - scoreA;
+        });
+
+      reelsFeedCache = { reels: baseReels, createdAt: Date.now() };
+    }
+
+    let reels = baseReels;
     if (category && category !== "all") {
       reels = reels.filter((r: any) => (r.category || "").toLowerCase() === String(category).toLowerCase());
     }
-
     if (style && style !== "all") {
       reels = reels.filter((r: any) => r.style_type === style);
     }
+    if (lang && lang !== "all") {
+      const targetLang = String(lang).trim().toLowerCase().split(/[-_]/)[0];
+      reels = reels.filter((r: any) => (r.language || "ar") === targetLang);
+    }
 
-    // 🛡️ Filter out orphaned reels (reels belonging to deleted books)
-    const existingBookIds = new Set(ebooks.map((b: any) => b.id));
-    reels = reels.filter((r: any) => !r.book_id || existingBookIds.has(r.book_id));
+    const maxItems = Math.max(1, Number(limit) || 30);
+    reels = reels.slice(0, maxItems);
 
-    // Sort by viral engagement score: (likes * 2 + views + completions * 3)
-    reels.sort((a: any, b: any) => {
-      const scoreA = (a.likes_count || 0) * 2 + (a.views_count || 0) + (a.completions_count || 0) * 3;
-      const scoreB = (b.likes_count || 0) * 2 + (b.views_count || 0) + (b.completions_count || 0) * 3;
-      return scoreB - scoreA;
-    });
+    const payload = JSON.stringify({ success: true, reels });
+    res.setHeader("Cache-Control", "public, max-age=15, stale-while-revalidate=60");
+    res.setHeader("Vary", "Accept-Encoding");
+    res.setHeader("Content-Type", "application/json; charset=utf-8");
 
-    res.json({ success: true, reels });
+    const acceptEncoding = String(req.headers["accept-encoding"] || "");
+    if (acceptEncoding.includes("gzip")) {
+      res.setHeader("Content-Encoding", "gzip");
+      return res.send(zlib.gzipSync(Buffer.from(payload, "utf-8")));
+    }
+    return res.send(payload);
   } catch (error: any) {
     res.status(500).json({ error: error.message });
   }

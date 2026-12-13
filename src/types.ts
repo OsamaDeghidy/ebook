@@ -291,6 +291,9 @@ export interface MarketplaceBook extends Ebook {
   language?: 'ar' | 'en' | 'it' | 'fr' | 'de' | string;
   is_language_learning?: boolean;
   target_learning_language?: 'ar' | 'en' | 'it' | 'fr' | 'de' | string;
+  chapters_count?: number;
+  has_video?: boolean;
+  has_quiz?: boolean;
   stage?: string;
   coverUrl?: string;
   isCurriculum?: boolean;
@@ -370,6 +373,7 @@ export interface EduReel {
   style_type: EduReelStyle;
   style?: EduReelStyle;
   voice?: string;
+  language?: string;
   duration_seconds: number;
   audio_url?: string;
   ambient_music_url?: string;

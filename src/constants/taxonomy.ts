@@ -211,3 +211,216 @@ export function getGradesForSystem(educationLevel: string, academicSystem?: stri
   }
   return GENERAL_GRADES;
 }
+
+export type TaxonomyTranslateFn = (
+  key: string,
+  fallback?: string,
+  params?: Record<string, string | number>
+) => string;
+
+const CATEGORY_KEY_ALIASES: Record<string, string> = {
+  academic_curriculum: 'academic_curriculum',
+  quiz_bank: 'quiz_bank',
+  training_packages: 'training_packages',
+  programming_ai: 'programming_ai',
+  self_help: 'self_help',
+  languages_translation: 'languages_translation',
+  literature_novels: 'literature_novels',
+  medicine_health: 'medicine_health',
+  law_political_science: 'law_political_science',
+  business_marketing: 'business_marketing',
+  // Legacy / track aliases
+  digital_book: 'digital_book',
+  training_kit: 'training_packages',
+  academic_paper: 'academic_paper',
+  business: 'business_marketing',
+  technology: 'programming_ai',
+  classics: 'literature_novels',
+  academic: 'academic_curriculum',
+  programming_tech: 'programming_ai',
+  business_finance: 'business_marketing',
+  science_math: 'science_math',
+  languages: 'languages_translation',
+  general_literature: 'literature_novels',
+  // Arabic stored labels
+  'مناهج ومقررات دراسية': 'academic_curriculum',
+  'بنوك أسئلة وامتحانات': 'quiz_bank',
+  'حقائب تدريبية تفاعلية': 'training_packages',
+  'البرمجة والذكاء الاصطناعي': 'programming_ai',
+  'تطوير الذات والمهارات الحياتية': 'self_help',
+  'اللغات والترجمة': 'languages_translation',
+  'الأدب والروايات والفكر الإنساني': 'literature_novels',
+  'الطب والعلوم الصحية والصيدلية': 'medicine_health',
+  'القانون والعلوم السياسية والإدارية': 'law_political_science',
+  'إدارة الأعمال والتسويق والقيادة': 'business_marketing',
+};
+
+const EDUCATION_LEVEL_KEY_MAP: Record<string, string> = {
+  pre_university: 'pre_university',
+  university: 'university',
+  'قبل جامعي (تعليم مدرسي ودولي)': 'pre_university',
+  'جامعي (تعليم عالي وكليات)': 'university',
+};
+
+const ACADEMIC_SYSTEM_KEY_MAP: Record<string, string> = {
+  general_arabic: 'general_arabic',
+  general_languages: 'general_languages',
+  international_american: 'international_american',
+  international_british: 'international_british',
+  international_french: 'international_french',
+  technical: 'technical',
+  university: 'university',
+  'تعليم جامعي': 'university',
+  'تعليم عام (عربي)': 'general_arabic',
+  'تعليم عام (لغات / تجريبي / رسمي)': 'general_languages',
+  'دولي - الشهادة الأمريكية (American Diploma)': 'international_american',
+  'دولي - الشهادة البريطانية (IGCSE / British)': 'international_british',
+  'دولي - الشهادة الفرنسية (French)': 'international_french',
+  'تعليم فني (صناعي / تجاري / زراعي / فندقي)': 'technical',
+};
+
+const SEMESTER_KEY_MAP: Record<string, string> = {
+  'الفصل الدراسي الأول (ترم أول)': 'first_term',
+  'الفصل الدراسي الثاني (ترم ثاني)': 'second_term',
+  'مقرر سنوي مستمر (كامل السنة)': 'full_year',
+  'مقرر صيفي (Summer Course)': 'summer_course',
+  'كتاب عام مستمر': 'general_continuous',
+};
+
+const TAXONOMY_VALUE_KEY_MAP: Record<string, string> = {
+  // General grades
+  'أولى حضانة (KG1)': 'taxonomy.grades.kg1',
+  'ثانية حضانة (KG2)': 'taxonomy.grades.kg2',
+  'الصف الأول الابتدائي': 'taxonomy.grades.primary_1',
+  'الصف الثاني الابتدائي': 'taxonomy.grades.primary_2',
+  'الصف الثالث الابتدائي': 'taxonomy.grades.primary_3',
+  'الصف الرابع الابتدائي': 'taxonomy.grades.primary_4',
+  'الصف الخامس الابتدائي': 'taxonomy.grades.primary_5',
+  'الصف السادس الابتدائي': 'taxonomy.grades.primary_6',
+  'الصف الأول الإعدادي': 'taxonomy.grades.prep_1',
+  'الصف الثاني الإعدادي': 'taxonomy.grades.prep_2',
+  'الصف الثالث الإعدادي': 'taxonomy.grades.prep_3',
+  'الصف الأول الثانوي': 'taxonomy.grades.sec_1',
+  'الصف الثاني الثانوي': 'taxonomy.grades.sec_2',
+  'الصف الثالث الثانوي': 'taxonomy.grades.sec_3',
+  // Technical grades
+  'الصف الأول الفني': 'taxonomy.grades.tech_1',
+  'الصف الثاني الفني': 'taxonomy.grades.tech_2',
+  'الصف الثالث الفني': 'taxonomy.grades.tech_3',
+  'الصف الرابع الفني (نظام 5 سنوات)': 'taxonomy.grades.tech_4',
+  'الصف الخامس الفني (نظام 5 سنوات)': 'taxonomy.grades.tech_5',
+  // University grades
+  'الفرقة الأولى (السنة الأولى)': 'taxonomy.grades.uni_1',
+  'الفرقة الثانية': 'taxonomy.grades.uni_2',
+  'الفرقة الثالثة': 'taxonomy.grades.uni_3',
+  'الفرقة الرابعة (سنة التخرج)': 'taxonomy.grades.uni_4',
+  'الفرقة الخامسة / دراسات عليا وماجستير': 'taxonomy.grades.uni_5',
+  // Faculties
+  'الحاسبات والمعلومات والذكاء الاصطناعي': 'taxonomy.faculties.cs_ai',
+  'الطب البشري والعلوم الطبية': 'taxonomy.faculties.medicine',
+  'الهندسة والعلوم التطبيقية': 'taxonomy.faculties.engineering',
+  'الصيدلة والتكنولوجيا الحيوية': 'taxonomy.faculties.pharmacy',
+  'إدارة الأعمال والتجارة والاقتصاد': 'taxonomy.faculties.business',
+  'الحقوق والقانون': 'taxonomy.faculties.law',
+  'الآداب والعلوم الإنسانية واللغات': 'taxonomy.faculties.arts_humanities',
+  'التربية والعلوم الأساسية': 'taxonomy.faculties.education_science',
+  // Academic subjects
+  'الرياضيات والإحصاء': 'taxonomy.subjects.math_stats',
+  'العلوم والفيزياء والكيمياء': 'taxonomy.subjects.science_physics_chem',
+  'اللغة العربية واللغويات': 'taxonomy.subjects.arabic_linguistics',
+  'اللغة الإنجليزية (English)': 'taxonomy.subjects.english',
+  'اللغات الأجنبية الثانية (فرنسي / ألماني / إيطالي)': 'taxonomy.subjects.second_languages',
+  'الدراسات الاجتماعية والجغرافيا والتاريخ': 'taxonomy.subjects.social_studies',
+  'الأحياء والجيولوجيا': 'taxonomy.subjects.biology_geology',
+  'الفلسفة وعلم النفس والمنطق': 'taxonomy.subjects.philosophy_psych',
+  'التربية الوطنية والدينية': 'taxonomy.subjects.religious_civic',
+  'تكنولوجيا المعلومات والحاسب الآلي': 'taxonomy.subjects.ict_cs',
+  // General subjects
+  'البرمجة وتطوير البرمجيات': 'taxonomy.subjects.software_dev',
+  'الذكاء الاصطناعي والبيانات': 'taxonomy.subjects.ai_data',
+  'ريادة الأعمال والمشاريع الناشئة': 'taxonomy.subjects.entrepreneurship',
+  'التسويق الرقمي والمبيعات': 'taxonomy.subjects.digital_marketing',
+  'الإدارة والقيادة المؤسسية': 'taxonomy.subjects.management_leadership',
+  'التنمية الذاتية وإدارة الوقت': 'taxonomy.subjects.self_dev_time',
+  'المالية والاستثمار الشخصي': 'taxonomy.subjects.finance_investing',
+  'التصميم وتجربة المستخدم (UI/UX)': 'taxonomy.subjects.ui_ux',
+  'الصحة والطب الوقائي': 'taxonomy.subjects.health_preventive',
+  'الترجمة واللغويات التطبيقية': 'taxonomy.subjects.translation_applied',
+  'الفكر الفلسفي والنقد الأدبي': 'taxonomy.subjects.philosophical_criticism',
+  'التشريع والاستشارات القانونية': 'taxonomy.subjects.legislation_legal',
+  // Academic years
+  'إصدار عام 2026 - 2027': 'taxonomy.years.y2026_2027',
+  'إصدار عام 2025 - 2026': 'taxonomy.years.y2025_2026',
+  'إصدار عام 2024 - 2025': 'taxonomy.years.y2024_2025',
+  'طبعة عامة محدثة': 'taxonomy.years.updated_edition',
+  // Audience levels
+  'عام / للقراء والمهتمين ورواد الأعمال': 'taxonomy.audiences.general',
+  'مستوى مبتدئ / تأسيسي': 'taxonomy.audiences.beginner',
+  'مستوى متوسط وتطبيقي': 'taxonomy.audiences.intermediate',
+  'مستوى متقدم وتخصصي': 'taxonomy.audiences.advanced',
+};
+
+export function getCategoryLabel(idOrRaw: string | undefined, t: TaxonomyTranslateFn): string {
+  if (!idOrRaw) return t('taxonomy.categories.default_course', 'Course');
+  const trimmed = idOrRaw.trim();
+  const key = CATEGORY_KEY_ALIASES[trimmed];
+  if (key) {
+    return t(`taxonomy.categories.${key}`, trimmed);
+  }
+  return trimmed;
+}
+
+export function getEducationLevelLabel(idOrRaw: string | undefined, t: TaxonomyTranslateFn): string {
+  if (!idOrRaw) return '';
+  const trimmed = idOrRaw.trim();
+  const key = EDUCATION_LEVEL_KEY_MAP[trimmed];
+  if (key) {
+    return t(`taxonomy.education_levels.${key}`, trimmed);
+  }
+  return trimmed;
+}
+
+export function getAcademicSystemLabel(idOrRaw: string | undefined, t: TaxonomyTranslateFn): string {
+  if (!idOrRaw) return '';
+  const trimmed = idOrRaw.trim();
+  const key = ACADEMIC_SYSTEM_KEY_MAP[trimmed];
+  if (key) {
+    return t(`taxonomy.academic_systems.${key}`, trimmed);
+  }
+  return trimmed;
+}
+
+export function getSemesterLabel(idOrRaw: string | undefined, t: TaxonomyTranslateFn): string {
+  if (!idOrRaw) return '';
+  const trimmed = idOrRaw.trim();
+  const key = SEMESTER_KEY_MAP[trimmed];
+  if (key) {
+    return t(`taxonomy.semesters.${key}`, trimmed);
+  }
+  return trimmed;
+}
+
+export function localizeTaxonomyValue(rawValue: string | undefined, t: TaxonomyTranslateFn): string {
+  if (!rawValue) return '';
+  const trimmed = rawValue.trim();
+
+  if (CATEGORY_KEY_ALIASES[trimmed]) {
+    return getCategoryLabel(trimmed, t);
+  }
+  if (EDUCATION_LEVEL_KEY_MAP[trimmed]) {
+    return getEducationLevelLabel(trimmed, t);
+  }
+  if (ACADEMIC_SYSTEM_KEY_MAP[trimmed]) {
+    return getAcademicSystemLabel(trimmed, t);
+  }
+  if (SEMESTER_KEY_MAP[trimmed]) {
+    return getSemesterLabel(trimmed, t);
+  }
+
+  const mappedKey = TAXONOMY_VALUE_KEY_MAP[trimmed];
+  if (mappedKey) {
+    return t(mappedKey, trimmed);
+  }
+
+  return trimmed;
+}

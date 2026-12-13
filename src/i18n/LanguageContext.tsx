@@ -35,7 +35,7 @@ interface LanguageContextType {
   language: AppLanguage;
   dir: 'rtl' | 'ltr';
   setLanguage: (lang: AppLanguage) => void;
-  t: (key: string, fallback?: string) => string;
+  t: (key: string, fallback?: string, params?: Record<string, string | number>) => string;
   currentLanguageInfo: LanguageInfo;
 }
 
@@ -72,17 +72,30 @@ export const LanguageProvider: React.FC<{ children: ReactNode }> = ({ children }
   };
 
   useEffect(() => {
-    // Synchronize HTML attributes for RTL/LTR & Lang
+    // Synchronize HTML & Body attributes for RTL/LTR & Lang
     document.documentElement.lang = language;
     document.documentElement.dir = dir;
-    if (dir === 'ltr') {
-      document.body.classList.add('font-sans');
+    if (document.body) {
+      document.body.lang = language;
+      document.body.dir = dir;
+      if (dir === 'ltr') {
+        document.body.classList.add('font-sans');
+      } else {
+        document.body.classList.remove('font-sans');
+      }
     }
   }, [language, dir]);
 
-  const t = (path: string, fallback?: string): string => {
+  const interpolate = (template: string, params?: Record<string, string | number>): string => {
+    if (!params) return template;
+    return template.replace(/\{([a-zA-Z0-9_]+)\}/g, (match, key) => {
+      return Object.prototype.hasOwnProperty.call(params, key) ? String(params[key]) : match;
+    });
+  };
+
+  const t = (path: string, fallback?: string, params?: Record<string, string | number>): string => {
     const keys = path.split('.');
-    
+
     // 1. Try active language dictionary
     let current = dictionaries[language];
     let found = true;
@@ -94,7 +107,7 @@ export const LanguageProvider: React.FC<{ children: ReactNode }> = ({ children }
         break;
       }
     }
-    if (found && typeof current === 'string') return current;
+    if (found && typeof current === 'string') return interpolate(current, params);
 
     // 2. Multi-tier Fallback: Try English
     let enCurrent = dictionaries.en;
@@ -107,7 +120,7 @@ export const LanguageProvider: React.FC<{ children: ReactNode }> = ({ children }
         break;
       }
     }
-    if (enFound && typeof enCurrent === 'string') return enCurrent;
+    if (enFound && typeof enCurrent === 'string') return interpolate(enCurrent, params);
 
     // 3. Multi-tier Fallback: Try Arabic
     let arCurrent = dictionaries.ar;
@@ -120,9 +133,9 @@ export const LanguageProvider: React.FC<{ children: ReactNode }> = ({ children }
         break;
       }
     }
-    if (arFound && typeof arCurrent === 'string') return arCurrent;
+    if (arFound && typeof arCurrent === 'string') return interpolate(arCurrent, params);
 
-    return fallback || path;
+    return interpolate(fallback || path, params);
   };
 
   return (

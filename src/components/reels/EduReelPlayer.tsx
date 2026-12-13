@@ -110,8 +110,8 @@ export const EduReelPlayer: React.FC<EduReelPlayerProps> = ({
       {
         id: 'scene-1',
         act: 'hook',
-        title: reel.chapter_title || 'فكرة الدرس المحورية',
-        badgeText: '🔥 مقدمة مشوقة',
+        title: reel.chapter_title || t('reels_page.default_course'),
+        badgeText: t('reels_page.act_hook_badge', 'Key Hook'),
         visualType: 'quote',
         visualData: { highlightQuote: hookQuote },
         startSec: 0,
@@ -120,8 +120,8 @@ export const EduReelPlayer: React.FC<EduReelPlayerProps> = ({
       {
         id: 'scene-2',
         act: 'concept',
-        title: 'الشرح والتفكيك الأكاديمي',
-        badgeText: '🧠 جوهر الفصل',
+        title: t('reels_page.act_concept_title', 'Core Breakdown'),
+        badgeText: t('reels_page.act_concept_badge', 'Chapter Core'),
         visualType: 'bullet_points',
         visualData: {
           bullets: bullets.slice(0, 2),
@@ -134,15 +134,15 @@ export const EduReelPlayer: React.FC<EduReelPlayerProps> = ({
       {
         id: 'scene-3',
         act: 'takeaway',
-        title: 'الخلاصة والتطبيق',
-        badgeText: '🏆 النتيجة والتطبيق',
+        title: t('reels_page.act_summary_title', 'Summary & Practice'),
+        badgeText: t('reels_page.act_summary_badge', 'Takeaway'),
         visualType: 'bullet_points',
-        visualData: { highlightQuote: 'تطبيق هذه المفاهيم يمنحك التميز الكامل في فهم الفصل.' },
+        visualData: { highlightQuote: t('reels_page.summary_fallback') },
         startSec: Math.floor(totalDuration * 0.75),
         endSec: totalDuration
       }
     ];
-  }, [reel, words, totalDuration]);
+  }, [reel, words, totalDuration, t]);
 
   // Current Active Scene
   const currentScene = useMemo(() => {
@@ -737,7 +737,7 @@ export const EduReelPlayer: React.FC<EduReelPlayerProps> = ({
               className="p-1 px-2 rounded-full bg-black/40 hover:bg-black/60 border border-white/20 text-[10px] font-bold flex items-center gap-1 cursor-pointer"
             >
               {isPlaying ? <Pause className="w-3 h-3 text-amber-400" /> : <Play className="w-3 h-3 text-emerald-400 fill-emerald-400" />}
-              <span>{isPlaying ? 'إيقاف' : 'تشغيل'}</span>
+              <span>{isPlaying ? t('reels_page.pause') : t('reels_page.play')}</span>
             </button>
           </div>
 
@@ -752,7 +752,7 @@ export const EduReelPlayer: React.FC<EduReelPlayerProps> = ({
                 className={`p-1.5 rounded-full transition cursor-pointer flex items-center gap-1 ${
                   isAmbientMusicOn ? 'bg-teal-500/30 text-teal-300 border border-teal-400/50 shadow-sm' : 'bg-black/30 text-white/40'
                 }`}
-                title="موسيقى الخلفية الهادئة للتركيز"
+                title={t('reels_page.ambient_tooltip')}
               >
                 <Music className="w-3.5 h-3.5" />
               </button>
@@ -761,13 +761,13 @@ export const EduReelPlayer: React.FC<EduReelPlayerProps> = ({
               {isAmbientSettingsOpen && (
                 <div 
                   onClick={(e) => e.stopPropagation()}
-                  className="absolute top-8 left-0 z-50 w-56 p-3 bg-slate-950/95 backdrop-blur-xl border border-white/20 rounded-2xl shadow-2xl space-y-2.5 text-right text-white animate-scale-up" 
+                  className="absolute top-8 end-0 z-50 w-56 p-3 bg-slate-950/95 backdrop-blur-xl border border-white/20 rounded-2xl shadow-2xl space-y-2.5 text-start text-white animate-scale-up" 
                   dir={dir}
                 >
                   <div className="flex items-center justify-between text-[11px] font-black border-b border-white/10 pb-1.5">
                     <span className="flex items-center gap-1 text-teal-300">
                       <Music className="w-3.5 h-3.5" />
-                      <span>موسيقى الخلفية الهادئة</span>
+                      <span>{t('reels_page.ambient_title')}</span>
                     </span>
                     <button
                       onClick={() => setIsAmbientMusicOn(!isAmbientMusicOn)}
@@ -775,14 +775,14 @@ export const EduReelPlayer: React.FC<EduReelPlayerProps> = ({
                         isAmbientMusicOn ? 'bg-teal-600 text-white' : 'bg-white/10 text-white/50'
                       }`}
                     >
-                      {isAmbientMusicOn ? 'مفعلة' : 'معطلة'}
+                      {isAmbientMusicOn ? t('reels_page.ambient_on') : t('reels_page.ambient_off')}
                     </button>
                   </div>
 
                   {/* VOLUME SLIDER */}
                   <div className="space-y-1">
                     <div className="flex justify-between text-[10px] font-bold text-white/70">
-                      <span>مستوى الصوت الخافت</span>
+                      <span>{t('reels_page.ambient_volume')}</span>
                       <span className="font-mono text-amber-300">{Math.round(ambientVolume * 100)}%</span>
                     </div>
                     <input
@@ -804,7 +804,7 @@ export const EduReelPlayer: React.FC<EduReelPlayerProps> = ({
                         selectedAmbientTrack === 'piano' ? 'bg-teal-500/30 border-teal-400 text-teal-200 font-black' : 'bg-white/5 border-white/10 text-white/60'
                       }`}
                     >
-                      🎹 بيانو هادئ
+                      {t('reels_page.track_piano')}
                     </button>
                     <button
                       onClick={() => setSelectedAmbientTrack('lofi')}
@@ -812,7 +812,7 @@ export const EduReelPlayer: React.FC<EduReelPlayerProps> = ({
                         selectedAmbientTrack === 'lofi' ? 'bg-teal-500/30 border-teal-400 text-teal-200 font-black' : 'bg-white/5 border-white/10 text-white/60'
                       }`}
                     >
-                      ☕ بيانو Lo-Fi
+                      {t('reels_page.track_lofi')}
                     </button>
                     <button
                       onClick={() => setSelectedAmbientTrack('rain')}
@@ -820,7 +820,7 @@ export const EduReelPlayer: React.FC<EduReelPlayerProps> = ({
                         selectedAmbientTrack === 'rain' ? 'bg-teal-500/30 border-teal-400 text-teal-200 font-black' : 'bg-white/5 border-white/10 text-white/60'
                       }`}
                     >
-                      🌧️ مطر للتركيز
+                      {t('reels_page.track_rain')}
                     </button>
                     <button
                       onClick={() => setSelectedAmbientTrack('space')}
@@ -828,7 +828,7 @@ export const EduReelPlayer: React.FC<EduReelPlayerProps> = ({
                         selectedAmbientTrack === 'space' ? 'bg-teal-500/30 border-teal-400 text-teal-200 font-black' : 'bg-white/5 border-white/10 text-white/60'
                       }`}
                     >
-                      🌌 فضاء عميق
+                      {t('reels_page.track_space')}
                     </button>
                   </div>
                 </div>
@@ -839,7 +839,7 @@ export const EduReelPlayer: React.FC<EduReelPlayerProps> = ({
             <button
               onClick={toggleSpeed}
               className="px-2 py-1 bg-black/40 hover:bg-black/60 rounded-full border border-white/20 text-[10px] font-black text-amber-300 transition cursor-pointer"
-              title="تغيير سرعة الإلقاء"
+              title={t('reels_page.speed_tooltip')}
             >
               {playbackSpeed}x
             </button>
@@ -863,7 +863,7 @@ export const EduReelPlayer: React.FC<EduReelPlayerProps> = ({
       {/* ======================================================== */}
       <div 
         onClick={togglePlayPause}
-        className="relative z-20 flex-1 px-4 flex flex-col justify-center items-center text-center space-y-2.5 max-h-[50vh] cursor-pointer"
+        className="relative z-20 flex-1 ps-3 pe-14 flex flex-col justify-center items-center text-center space-y-2.5 max-h-[50vh] cursor-pointer"
       >
         {/* 🤖 THE PROCEDURAL ANIMATED AI ROBOT (روبي - رفيق الذكاء الاصطناعي) */}
         <div className="w-full flex items-center justify-center py-1">
@@ -898,7 +898,7 @@ export const EduReelPlayer: React.FC<EduReelPlayerProps> = ({
                 <Brain className="w-3.5 h-3.5" />
                 <span>{currentScene.title}</span>
               </span>
-              <span className="text-[9px] text-white/50 font-mono">02 • المفهوم</span>
+              <span className="text-[9px] text-white/50 font-mono">{t('reels_page.concept_badge')}</span>
             </div>
 
             {/* Bullets List */}
@@ -927,9 +927,9 @@ export const EduReelPlayer: React.FC<EduReelPlayerProps> = ({
         {/* ACT 3: TAKEAWAY */}
         {currentScene.act === 'takeaway' && (
           <div className="w-full max-w-xs p-3 rounded-2xl bg-black/55 backdrop-blur-md border border-white/15 shadow-2xl space-y-1 animate-fade-in pointer-events-none">
-            <h3 className="text-xs sm:text-sm font-black text-white">الخلاصة والتطبيق العملي</h3>
+            <h3 className="text-xs sm:text-sm font-black text-white">{t('reels_page.summary_title')}</h3>
             <p className="text-[11px] font-bold text-slate-200 leading-relaxed">
-              {currentScene.visualData?.highlightQuote || 'أتقنت المفاهيم الأساسية لهذا الفصل بنجاح!'}
+              {currentScene.visualData?.highlightQuote || t('reels_page.summary_fallback')}
             </p>
           </div>
         )}
@@ -956,17 +956,17 @@ export const EduReelPlayer: React.FC<EduReelPlayerProps> = ({
           <div className="flex items-center justify-between border-b border-white/10 pb-1.5">
             <span className="text-xs font-black text-amber-300 flex items-center gap-1.5">
               <Brain className="w-4 h-4" />
-              <span>تحدي نهاية الريل (+20 XP)</span>
+              <span>{t('reels_page.quiz_challenge')}</span>
             </span>
             <div className="flex items-center gap-2">
-              <span className="px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 text-[10px] font-black">سؤال وحيد</span>
+              <span className="px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 text-[10px] font-black">{t('reels_page.single_question')}</span>
               <button
                 onClick={(e) => {
                   e.stopPropagation();
                   setIsQuizActive(false);
                 }}
                 className="p-1 rounded-full bg-white/10 hover:bg-white/20 text-white/70 hover:text-white transition cursor-pointer"
-                title="إغلاق التحدي"
+                title={t('reels_page.close_quiz')}
               >
                 <X className="w-3.5 h-3.5" />
               </button>
@@ -1011,7 +1011,7 @@ export const EduReelPlayer: React.FC<EduReelPlayerProps> = ({
           {isQuizAnswered && (
             <div className="space-y-2 pt-1 animate-fade-in">
               <div className="p-2 rounded-xl bg-white/10 border border-white/10 text-[10px] font-bold text-slate-200 leading-snug">
-                💡 <span className="text-amber-300 font-black">الشرح:</span> {reel.interactive_quiz.explanation}
+                💡 <span className="text-amber-300 font-black">{t('reels_page.explanation_label')}</span> {reel.interactive_quiz.explanation}
               </div>
 
               {onNextReel && (
@@ -1023,8 +1023,8 @@ export const EduReelPlayer: React.FC<EduReelPlayerProps> = ({
                   }}
                   className="w-full py-2 bg-gradient-to-r from-teal-500 to-emerald-500 hover:from-teal-400 hover:to-emerald-400 text-slate-950 font-black text-xs rounded-xl shadow-lg transition flex items-center justify-center gap-1.5 cursor-pointer"
                 >
-                  <span>الانتقال إلى الريل التالي</span>
-                  <ArrowRight className="w-3.5 h-3.5 rotate-180" />
+                  <span>{t('reels_page.go_next_reel')}</span>
+                  <ArrowRight className={`w-3.5 h-3.5 ${dir === 'rtl' ? 'rotate-180' : ''}`} />
                 </button>
               )}
             </div>
@@ -1045,7 +1045,7 @@ export const EduReelPlayer: React.FC<EduReelPlayerProps> = ({
           {/* Word Hover Tooltip Callout */}
           {hoveredWord && (
             <div className="absolute -top-7 px-2.5 py-0.5 rounded-full bg-amber-400 text-slate-950 font-black text-[9px] shadow-lg animate-fade-in pointer-events-none">
-              🔍 استكشاف: "{hoveredWord}"
+              🔍 {t('reels_page.explore_word')} "{hoveredWord}"
             </div>
           )}
 
@@ -1086,8 +1086,8 @@ export const EduReelPlayer: React.FC<EduReelPlayerProps> = ({
           <div className="flex items-center gap-2 max-w-[70%]">
             <BookOpen className="w-3.5 h-3.5 text-teal-400 shrink-0" />
             <div className="truncate">
-              <h4 className="text-xs font-black truncate">{reel.book_title || 'مقرر دراسي'}</h4>
-              <p className="text-[10px] text-white/60 truncate">{reel.author_name || 'خبير المادة'}</p>
+              <h4 className="text-xs font-black truncate">{reel.book_title || t('reels_page.default_course')}</h4>
+              <p className="text-[10px] text-white/60 truncate">{reel.author_name || t('reels_page.default_author')}</p>
             </div>
           </div>
 
@@ -1097,9 +1097,9 @@ export const EduReelPlayer: React.FC<EduReelPlayerProps> = ({
                 e.stopPropagation();
                 onOpenBook(reel.book_id, reel.chapter_id);
               }}
-              className="px-2.5 py-1 bg-white/15 hover:bg-white/25 rounded-xl border border-white/20 text-[10px] font-black text-white transition flex items-center gap-1 cursor-pointer shadow-sm active:scale-95"
+              className="px-2.5 py-1 bg-white/15 hover:bg-white/25 rounded-xl border border-white/20 text-[10px] font-black text-white transition flex items-center gap-1 cursor-pointer shadow-sm active:scale-95 shrink-0 whitespace-nowrap"
             >
-              <span>اقرأ الفصل</span>
+              <span>{t('reels_page.read_chapter')}</span>
               <ExternalLink className="w-3 h-3" />
             </button>
           )}
@@ -1107,9 +1107,9 @@ export const EduReelPlayer: React.FC<EduReelPlayerProps> = ({
       </div>
 
       {/* ======================================================== */}
-      {/* 🚀 5. FLOATING TIKTOK ENGAGEMENT RAIL (Left Side) */}
+      {/* 🚀 5. FLOATING TIKTOK ENGAGEMENT RAIL (Safely above subtitles) */}
       {/* ======================================================== */}
-      <div className="absolute top-1/3 left-3 z-40 flex flex-col items-center gap-3 text-white select-none">
+      <div className="absolute bottom-40 end-2.5 z-40 flex flex-col items-center gap-2.5 text-white select-none">
         {/* LIKE BUTTON */}
         <button
           onClick={handleLike}
@@ -1131,7 +1131,7 @@ export const EduReelPlayer: React.FC<EduReelPlayerProps> = ({
               setIsQuizActive(!isQuizActive);
             }}
             className="flex flex-col items-center gap-1 group cursor-pointer"
-            title="تحدي الفهم السريع"
+            title={t('reels_page.quiz_tooltip')}
           >
             <div className={`p-2 rounded-full border transition active:scale-75 ${
               isQuizActive 
@@ -1140,7 +1140,7 @@ export const EduReelPlayer: React.FC<EduReelPlayerProps> = ({
             }`}>
               <Brain className="w-4 h-4" />
             </div>
-            <span className="text-[10px] font-black text-amber-300">اختبرني</span>
+            <span className="text-[10px] font-black text-amber-300">{t('reels_page.quiz_btn')}</span>
           </button>
         )}
 
@@ -1148,26 +1148,26 @@ export const EduReelPlayer: React.FC<EduReelPlayerProps> = ({
         <button
           onClick={handleBookmark}
           className="flex flex-col items-center gap-1 group cursor-pointer"
-          title="حفظ الملاحظة"
+          title={t('reels_page.save_tooltip')}
         >
           <div className={`p-2 rounded-full backdrop-blur-md border transition active:scale-75 ${
             isBookmarked ? 'bg-teal-500 border-teal-400 text-white shadow-lg shadow-teal-500/40' : 'bg-black/40 border-white/20 hover:bg-black/60 text-white'
           }`}>
             <Bookmark className={`w-4 h-4 ${isBookmarked ? 'fill-current' : ''}`} />
           </div>
-          <span className="text-[10px] font-black">حفظ</span>
+          <span className="text-[10px] font-black">{t('reels_page.save_btn')}</span>
         </button>
 
         {/* LIVE STYLE SWITCHER */}
         <button
           onClick={cycleStyle}
           className="flex flex-col items-center gap-1 group cursor-pointer"
-          title="تغيير ستايل العرض"
+          title={t('reels_page.style_tooltip')}
         >
           <div className="p-2 rounded-full bg-black/40 border border-white/20 hover:bg-black/60 text-white backdrop-blur-md transition active:scale-75">
             <Sliders className="w-4 h-4 text-cyan-300" />
           </div>
-          <span className="text-[10px] font-black text-cyan-300">ستايل</span>
+          <span className="text-[10px] font-black text-cyan-300">{t('reels_page.style_btn')}</span>
         </button>
 
         {/* DOWNLOAD VIDEO BUTTON (Only visible to Admin & Instructor/Teacher) */}
@@ -1179,7 +1179,7 @@ export const EduReelPlayer: React.FC<EduReelPlayerProps> = ({
             }}
             disabled={isLiveRecording}
             className="flex flex-col items-center gap-1 group cursor-pointer"
-            title="تحميل فيديو الريل كاملاً بجودة استوديو 60FPS"
+            title={t('reels_page.download_tooltip')}
           >
             <div className={`p-2 rounded-full border transition active:scale-75 ${
               isLiveRecording
@@ -1189,7 +1189,7 @@ export const EduReelPlayer: React.FC<EduReelPlayerProps> = ({
               {isLiveRecording ? <RefreshCw className="w-4 h-4 animate-spin text-white" /> : <Download className="w-4 h-4" />}
             </div>
             <span className={`text-[10px] font-black ${isLiveRecording ? 'text-rose-400' : 'text-purple-300'}`}>
-              {isLiveRecording ? 'يسجل...' : 'تحميل'}
+              {isLiveRecording ? t('reels_page.recording_btn') : t('reels_page.download_btn')}
             </span>
           </button>
         )}
@@ -1198,12 +1198,12 @@ export const EduReelPlayer: React.FC<EduReelPlayerProps> = ({
         <button
           onClick={handleShare}
           className="flex flex-col items-center gap-1 group cursor-pointer"
-          title="مشاركة الريل"
+          title={t('reels_page.share_tooltip')}
         >
           <div className="p-2 rounded-full bg-black/40 border border-white/20 hover:bg-black/60 text-white backdrop-blur-md transition active:scale-75">
             {copiedLink ? <Check className="w-4 h-4 text-emerald-400" /> : <Share2 className="w-4 h-4" />}
           </div>
-          <span className="text-[10px] font-black">{copiedLink ? 'تم!' : 'مشاركة'}</span>
+          <span className="text-[10px] font-black">{copiedLink ? t('reels_page.copied_btn') : t('reels_page.share_btn')}</span>
         </button>
       </div>
 

@@ -1,12 +1,16 @@
 import React, { useState } from 'react';
-import { 
-  ShoppingCart, CheckCircle2, ShieldCheck, Sparkles, X, BookOpen, Radio, 
-  HelpCircle, Zap, CreditCard, Lock, Ticket, Smartphone, ArrowRight, 
-  AlertCircle, Copy, Check, User, Wallet, Globe
+import {
+  CheckCircle2,
+  X,
+  Lock,
+  Ticket,
+  Smartphone,
+  AlertCircle,
+  Wallet,
 } from 'lucide-react';
 import { MarketplaceBook } from '../types';
-import { validateVoucherCode } from '../utils/voucherSystem';
 import { useLanguage } from '../i18n/LanguageContext';
+import { TextBookCover } from './store/TextBookCover';
 
 interface PurchaseModalProps {
   book: MarketplaceBook;
@@ -25,7 +29,7 @@ export const PurchaseModal: React.FC<PurchaseModalProps> = ({
   currentUser,
   onClose,
   onOpenAuth,
-  onConfirmPurchase
+  onConfirmPurchase,
 }) => {
   const { t, dir } = useLanguage();
   const [activeTab, setActiveTab] = useState<PaymentTab>('paymob_wallet');
@@ -52,8 +56,12 @@ export const PurchaseModal: React.FC<PurchaseModalProps> = ({
 
   if (!isOpen) return null;
 
+  const numericPrice = Number(book.price) || 150;
+  const currencyLabel = t('store.currency', 'EGP');
+  const formattedPrice = `${numericPrice} ${currencyLabel}`;
+
   // Paymob Mobile Wallet Payment Handler
-  const handlePaymobPayment = async (method: 'wallet' = 'wallet') => {
+  const handlePaymobPayment = async (_method: 'wallet' = 'wallet') => {
     if (!currentUser && onOpenAuth) {
       onOpenAuth();
       onClose();
@@ -61,26 +69,33 @@ export const PurchaseModal: React.FC<PurchaseModalProps> = ({
     }
 
     if (!walletPhone.trim() || !/^01[0125][0-9]{8}$/.test(walletPhone.trim())) {
-      setStatusNotice('يرجى إدخال رقم محفظة إلكترونية مصري صحيح مكون من 11 رقماً (فودافون/أورنج/اتصالات/وي كاش).');
+      setStatusNotice(
+        t('modals.purchase.invalid_phone', 'Please enter a valid 11-digit Egyptian mobile wallet number.')
+      );
       return;
     }
 
     setIsProcessing(true);
-    setStatusNotice('جاري إنشاء طلب الدفع وتوجيهك لتأكيد العملية على هاتفك المحمول... 📱');
+    setStatusNotice(
+      t('modals.purchase.sending_request', 'Creating payment request and sending confirmation to your phone...')
+    );
 
     try {
       const res = await fetch('/api/payment/paymob/initiate', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          amount: Number(book.price) || 150,
+          amount: numericPrice,
           bookId: book.id,
           method: 'wallet',
           walletMobileNumber: walletPhone.trim(),
           userId: currentUser?.id,
           userEmail: currentUser?.email,
-          userName: currentUser?.user_metadata?.full_name || currentUser?.email?.split('@')[0] || 'طالب المنصة'
-        })
+          userName:
+            currentUser?.user_metadata?.full_name ||
+            currentUser?.email?.split('@')[0] ||
+            t('modals.purchase.default_student_name', 'Platform Student'),
+        }),
       });
 
       const data = await res.json();
@@ -91,16 +106,27 @@ export const PurchaseModal: React.FC<PurchaseModalProps> = ({
           return;
         }
 
-        setStatusNotice(data.message || 'تم إرسال طلب الدفع للمحفظة بنجاح، يرجى تأكيد الدفع عبر هاتفك.');
+        setStatusNotice(
+          data.message ||
+            t('modals.purchase.request_sent', 'Payment request sent. Please confirm the transaction on your phone.')
+        );
         setIsProcessing(false);
       } else {
         setIsProcessing(false);
-        setStatusNotice(data.error || data.message || 'تعذر بدء عملية الدفع عبر المحفظة. يرجى التحقق من الرقم والمحاولة مرة أخرى.');
+        setStatusNotice(
+          data.error ||
+            data.message ||
+            t('modals.purchase.request_failed', 'Could not initiate wallet payment. Check your number and try again.')
+        );
       }
     } catch (err: any) {
       console.error('Payment error:', err);
       setIsProcessing(false);
-      setStatusNotice('حدث خطأ في الاتصال بخادم الدفع: ' + (err.message || 'يرجى المحاولة لاحقاً'));
+      setStatusNotice(
+        t('modals.purchase.connection_error', 'Payment server connection error: {message}', {
+          message: err?.message || t('toasts.try_again', 'Please try again.'),
+        })
+      );
     }
   };
 
@@ -112,9 +138,17 @@ export const PurchaseModal: React.FC<PurchaseModalProps> = ({
       return;
     }
 
-    const price = Number(book.price) || 150;
-    if (studentBalance !== null && studentBalance < price) {
-      setStatusNotice(`رصيد محفظتك (${studentBalance} ج.م) غير كافٍ لشراء هذا المقرر (${price} ج.م). يرجى الدفع عبر فودافون كاش أو كروت الشحن.`);
+    if (studentBalance !== null && studentBalance < numericPrice) {
+      setStatusNotice(
+        t(
+          'modals.purchase.balance_insufficient',
+          'Your wallet balance ({balance}) is insufficient for this course ({price}). Please pay via Mobile Wallet or Access Card.',
+          {
+            balance: `${studentBalance} ${currencyLabel}`,
+            price: formattedPrice,
+          }
+        )
+      );
       return;
     }
 
@@ -129,8 +163,8 @@ export const PurchaseModal: React.FC<PurchaseModalProps> = ({
           userId: currentUser?.id,
           userEmail: currentUser?.email,
           bookId: book.id,
-          amount: price
-        })
+          amount: numericPrice,
+        }),
       });
 
       const data = await res.json();
@@ -144,11 +178,19 @@ export const PurchaseModal: React.FC<PurchaseModalProps> = ({
         }, 1500);
       } else {
         setIsProcessing(false);
-        setStatusNotice(data.error || data.message || 'فشلت عملية الخصم من المحفظة. يرجى التحقق من الرصيد.');
+        setStatusNotice(
+          data.error ||
+            data.message ||
+            t('modals.purchase.request_failed', 'Could not initiate wallet payment. Check your number and try again.')
+        );
       }
     } catch (err: any) {
       setIsProcessing(false);
-      setStatusNotice('حدث خطأ أثناء الاتصال بالخادم: ' + (err.message || 'يرجى المحاولة لاحقاً'));
+      setStatusNotice(
+        t('modals.purchase.connection_error', 'Payment server connection error: {message}', {
+          message: err?.message || t('toasts.try_again', 'Please try again.'),
+        })
+      );
     }
   };
 
@@ -172,14 +214,16 @@ export const PurchaseModal: React.FC<PurchaseModalProps> = ({
           code: voucherCode,
           bookId: book.id,
           userId: currentUser?.id,
-          userEmail: currentUser?.email
-        })
+          userEmail: currentUser?.email,
+        }),
       });
 
       const data = await res.json();
       if (!res.ok || !data.success) {
         setIsProcessing(false);
-        setVoucherError(data.message || 'كود الكارت غير صحيح أو تم استخدامه مسبقاً');
+        setVoucherError(
+          data.message || t('modals.purchase.voucher_invalid', 'Invalid or already redeemed access code')
+        );
         return;
       }
 
@@ -192,120 +236,138 @@ export const PurchaseModal: React.FC<PurchaseModalProps> = ({
       }, 1500);
     } catch (err: any) {
       setIsProcessing(false);
-      setVoucherError('حدث خطأ أثناء التحقق من الكارت: ' + (err.message || 'يرجى المحاولة لاحقاً'));
+      setVoucherError(
+        t('modals.purchase.voucher_error', 'Error verifying access code: {message}', {
+          message: err?.message || t('toasts.try_again', 'Please try again.'),
+        })
+      );
     }
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 backdrop-blur-sm p-4 animate-fade-in" dir={dir}>
-      <div className="bg-white border border-slate-200 rounded-3xl p-6 sm:p-8 max-w-md w-full shadow-2xl space-y-5 relative">
-        
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 backdrop-blur-sm p-3 sm:p-4 overflow-y-auto animate-fade-in text-start" dir={dir}>
+      <div className="bg-white border border-slate-200 rounded-3xl p-5 sm:p-8 max-w-md w-full shadow-2xl space-y-5 relative my-auto max-h-[92vh] overflow-y-auto">
         {/* CLOSE BUTTON */}
         <button
+          type="button"
           onClick={onClose}
           disabled={isProcessing}
-          className="absolute top-5 left-5 p-2 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-xl transition cursor-pointer disabled:opacity-50"
+          aria-label={t('common.close', 'Close')}
+          className="absolute top-4 end-4 min-h-[36px] min-w-[36px] flex items-center justify-center text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-xl transition cursor-pointer disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED]"
         >
-          <X className="w-5 h-5" />
+          <X className="w-5 h-5" aria-hidden="true" />
         </button>
 
         {/* MODAL HEADER */}
-        <div className="flex items-center gap-3 border-b border-slate-100 pb-4">
-          <div className="w-12 h-12 rounded-2xl bg-gradient-to-tr from-rose-500 to-indigo-600 flex items-center justify-center text-white shadow-md shadow-rose-500/20">
-            <Smartphone className="w-6 h-6" />
+        <div className="flex items-center gap-3 border-b border-slate-100 pb-4 pe-10">
+          <div className="w-12 h-12 rounded-2xl bg-gradient-to-tr from-rose-500 to-indigo-600 flex items-center justify-center text-white shadow-md shadow-rose-500/20 shrink-0">
+            <Smartphone className="w-6 h-6" aria-hidden="true" />
           </div>
-          <div>
-            <span className="text-[11px] font-black text-rose-600 uppercase tracking-wider bg-rose-50 px-2 py-0.5 rounded-md border border-rose-100">
-              الدفع الإلكتروني الآمن
+          <div className="min-w-0">
+            <span className="text-[11px] font-black text-rose-600 uppercase tracking-wider bg-rose-50 px-2 py-0.5 rounded-md border border-rose-100 inline-block">
+              {t('modals.purchase.secure_badge', 'Secure Online Checkout')}
             </span>
             <h3 className="font-black text-slate-900 text-base line-clamp-1 mt-0.5">
-              تفعيل وشراء: {book.title}
+              {t('modals.purchase.title_prefix', 'Unlock & Purchase:')} {book.title}
             </h3>
           </div>
         </div>
 
-        {/* BOOK SUMMARY CARD */}
-        <div className="p-3 bg-slate-50 border border-slate-200/80 rounded-2xl flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <img
-              src={book.thumbnail_url || 'https://images.unsplash.com/photo-1532012197267-da84d127e765?auto=format&fit=crop&w=150&q=80'}
-              alt={book.title}
-              className="w-12 h-14 object-cover rounded-xl border border-slate-200"
-            />
-            <div>
+        {/* BOOK SUMMARY CARD (R4: TextBookCover compact variant, zero <img>) */}
+        <div className="p-3 bg-slate-50 border border-slate-200/80 rounded-2xl flex items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-12 h-14 shrink-0">
+              <TextBookCover book={book} variant="compact" />
+            </div>
+            <div className="min-w-0">
               <h4 className="font-bold text-xs text-slate-900 line-clamp-1">{book.title}</h4>
-              <p className="text-[11px] text-slate-500">{book.author_name || 'د. كريم كامل'}</p>
+              <p className="text-[11px] text-slate-500 truncate">
+                {book.author_name || t('store.default_author', 'Subject Expert')}
+              </p>
             </div>
           </div>
-          <div className="text-left">
-            <span className="text-xs text-slate-400 block font-medium">السعر المطلوب</span>
-            <span className="text-lg font-black text-rose-600">{book.price || 150} ج.م</span>
+          <div className="text-end shrink-0">
+            <span className="text-xs text-slate-400 block font-medium">
+              {t('modals.purchase.price_required', 'Amount Due')}
+            </span>
+            <span className="text-lg font-black text-rose-600 whitespace-nowrap">{formattedPrice}</span>
           </div>
         </div>
 
         {/* AUTH NOTICE IF NOT LOGGED IN */}
         {!currentUser && (
-          <div className="p-3 bg-amber-50 border border-amber-200 rounded-2xl flex items-center justify-between text-xs text-amber-900">
-            <div className="flex items-center gap-2">
-              <Lock className="w-4 h-4 text-amber-600 shrink-0" />
-              <span>يجب تسجيل الدخول لربط المقرر بحسابك الدائم</span>
+          <div className="p-3 bg-amber-50 border border-amber-200 rounded-2xl flex items-center justify-between gap-2 text-xs text-amber-900">
+            <div className="flex items-center gap-2 min-w-0">
+              <Lock className="w-4 h-4 text-amber-600 shrink-0" aria-hidden="true" />
+              <span>{t('modals.purchase.login_required', 'Please sign in to link this course permanently to your account')}</span>
             </div>
             {onOpenAuth && (
               <button
+                type="button"
                 onClick={() => {
                   onClose();
                   onOpenAuth();
                 }}
-                className="px-3 py-1 bg-amber-600 hover:bg-amber-700 text-white rounded-xl text-[11px] font-black cursor-pointer"
+                className="min-h-[36px] px-3 py-1 bg-amber-600 hover:bg-amber-700 text-white rounded-xl text-[11px] font-black cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED]"
               >
-                تسجيل الدخول
+                {t('modals.purchase.login_button', 'Sign In')}
               </button>
             )}
           </div>
         )}
 
-        {/* 🌟 PAYMENT METHODS TABS (3 Methods: Electronic Wallet, Wallet Balance, Voucher Card) */}
+        {/* PAYMENT METHODS TABS (3 Methods: Mobile Wallet, Wallet Balance, Voucher Card) */}
         <div className="grid grid-cols-3 gap-1.5 p-1 bg-slate-100 rounded-2xl my-4 text-xs font-bold">
           <button
             type="button"
             onClick={() => setActiveTab('paymob_wallet')}
-            className={`py-2 px-2 rounded-xl transition flex flex-col items-center gap-1 cursor-pointer ${
-              activeTab === 'paymob_wallet' ? 'bg-white text-rose-900 shadow-xs font-black border border-rose-200' : 'text-slate-600 hover:text-slate-900'
+            className={`min-h-[44px] py-2 px-2 rounded-xl transition flex flex-col items-center justify-center gap-1 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED] ${
+              activeTab === 'paymob_wallet'
+                ? 'bg-white text-rose-900 shadow-xs font-black border border-rose-200'
+                : 'text-slate-600 hover:text-slate-900'
             }`}
           >
-            <Smartphone className="w-4 h-4 text-rose-600" />
-            <span className="text-[11px]">📱 فودافون كاش</span>
+            <Smartphone className="w-4 h-4 text-rose-600" aria-hidden="true" />
+            <span className="text-[11px] truncate max-w-full">{t('modals.purchase.tab_vodafone', 'Mobile Wallet')}</span>
           </button>
 
           <button
             type="button"
             onClick={() => setActiveTab('wallet')}
-            className={`py-2 px-2 rounded-xl transition flex flex-col items-center gap-1 cursor-pointer ${
-              activeTab === 'wallet' ? 'bg-white text-emerald-800 shadow-xs font-black border border-emerald-200' : 'text-slate-600 hover:text-slate-900'
+            className={`min-h-[44px] py-2 px-2 rounded-xl transition flex flex-col items-center justify-center gap-1 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED] ${
+              activeTab === 'wallet'
+                ? 'bg-white text-emerald-800 shadow-xs font-black border border-emerald-200'
+                : 'text-slate-600 hover:text-slate-900'
             }`}
           >
-            <Wallet className="w-4 h-4 text-emerald-600" />
-            <span className="text-[11px]">💰 المحفظة</span>
+            <Wallet className="w-4 h-4 text-emerald-600" aria-hidden="true" />
+            <span className="text-[11px] truncate max-w-full">{t('modals.purchase.tab_wallet', 'Balance')}</span>
           </button>
 
           <button
             type="button"
             onClick={() => setActiveTab('voucher')}
-            className={`py-2 px-2 rounded-xl transition flex flex-col items-center gap-1 cursor-pointer ${
-              activeTab === 'voucher' ? 'bg-white text-amber-900 shadow-xs font-black border border-amber-200' : 'text-slate-600 hover:text-slate-900'
+            className={`min-h-[44px] py-2 px-2 rounded-xl transition flex flex-col items-center justify-center gap-1 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED] ${
+              activeTab === 'voucher'
+                ? 'bg-white text-amber-900 shadow-xs font-black border border-amber-200'
+                : 'text-slate-600 hover:text-slate-900'
             }`}
           >
-            <Ticket className="w-4 h-4 text-amber-600" />
-            <span className="text-[11px]">🎟️ كارت سنتر</span>
+            <Ticket className="w-4 h-4 text-amber-600" aria-hidden="true" />
+            <span className="text-[11px] truncate max-w-full">{t('modals.purchase.tab_voucher', 'Access Card')}</span>
           </button>
         </div>
 
         {/* SUCCESS NOTIFICATION */}
         {isSuccess && (
           <div className="p-4 bg-emerald-50 border border-emerald-200 text-emerald-800 rounded-2xl text-center space-y-1 my-4 animate-fade-in">
-            <CheckCircle2 className="w-8 h-8 text-emerald-600 mx-auto" />
-            <h4 className="font-black text-sm">تم الدفع وتفعيل وفتح المقرر بنجاح! 🎉</h4>
-            <p className="text-xs">جاري تحويلك لقارئ المقرر التفاعلي...</p>
+            <CheckCircle2 className="w-8 h-8 text-emerald-600 mx-auto" aria-hidden="true" />
+            <h4 className="font-black text-sm">
+              {t('modals.purchase.success_title', 'Payment Complete & Course Unlocked!')}
+            </h4>
+            <p className="text-xs">
+              {t('modals.purchase.success_redirect', 'Redirecting you to the interactive course reader...')}
+            </p>
           </div>
         )}
 
@@ -314,25 +376,34 @@ export const PurchaseModal: React.FC<PurchaseModalProps> = ({
           <div className="space-y-4">
             <div className="p-3 bg-rose-50 border border-rose-100 rounded-2xl space-y-1 text-xs text-rose-950">
               <div className="font-bold flex items-center gap-1.5">
-                <Smartphone className="w-4 h-4 text-rose-600" />
-                <span>الدفع عبر المحافظ الإلكترونية (فودافون / أورنج / اتصالات / وي كاش):</span>
+                <Smartphone className="w-4 h-4 text-rose-600 shrink-0" aria-hidden="true" />
+                <span>
+                  {t(
+                    'modals.purchase.wallet_instructions_title',
+                    'Pay via Mobile Wallet (Vodafone / Orange / Etisalat / WE):'
+                  )}
+                </span>
               </div>
               <p className="text-[11px] text-rose-800">
-                أدخل رقم الموبايل المسجل به المحفظة، وسيصلك طلب سحب المبلغ لتأكيده بالرقم السري فوراً.
+                {t(
+                  'modals.purchase.wallet_instructions_desc',
+                  'Enter your registered wallet mobile number to receive an instant payment confirmation prompt.'
+                )}
               </p>
             </div>
 
             <div>
               <label className="block text-xs font-bold text-slate-700 mb-1">
-                رقم محفظة الكاش (01xxxxxxxxx):
+                {t('modals.purchase.phone_label', 'Mobile Wallet Number (01xxxxxxxxx):')}
               </label>
               <input
                 type="tel"
+                dir="ltr"
                 required
                 value={walletPhone}
                 onChange={(e) => setWalletPhone(e.target.value)}
                 placeholder="01012345678"
-                className="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-mono font-bold text-slate-900 outline-none focus:bg-white"
+                className="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-mono font-bold text-slate-900 text-start outline-none focus:bg-white"
               />
             </div>
 
@@ -343,11 +414,16 @@ export const PurchaseModal: React.FC<PurchaseModalProps> = ({
             )}
 
             <button
+              type="button"
               onClick={() => handlePaymobPayment('wallet')}
               disabled={isProcessing}
-              className="w-full py-3 bg-rose-600 hover:bg-rose-500 text-white font-black text-xs rounded-xl shadow-md transition active:scale-95 disabled:opacity-50 cursor-pointer"
+              className="w-full min-h-[42px] py-3 bg-rose-600 hover:bg-rose-500 text-white font-black text-xs rounded-xl shadow-md transition active:scale-95 disabled:opacity-50 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED]"
             >
-              {isProcessing ? 'جاري معالجة الدفع عبر المحفظة...' : `دفع (${book.price || 150} ج.م) وتفعيل المقرر 📱`}
+              {isProcessing
+                ? t('modals.purchase.processing_wallet', 'Processing wallet payment...')
+                : t('modals.purchase.pay_via_wallet_btn', 'Pay ({price}) & Activate Course', {
+                    price: formattedPrice,
+                  })}
             </button>
           </div>
         )}
@@ -356,17 +432,22 @@ export const PurchaseModal: React.FC<PurchaseModalProps> = ({
         {activeTab === 'wallet' && !isSuccess && (
           <div className="space-y-4">
             <div className="p-4 bg-emerald-50 border border-emerald-200 rounded-2xl space-y-2 text-xs text-emerald-950">
-              <div className="font-black flex items-center justify-between">
+              <div className="font-black flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-1.5">
-                  <Wallet className="w-4 h-4 text-emerald-600" />
-                  <span>الشراء الفوري من رصيد المحفظة</span>
+                  <Wallet className="w-4 h-4 text-emerald-600 shrink-0" aria-hidden="true" />
+                  <span>{t('modals.purchase.instant_wallet_title', 'Instant Purchase from Account Balance')}</span>
                 </div>
                 <span className="px-2.5 py-1 bg-emerald-600 text-white rounded-xl text-xs font-black">
-                  رصيدك: {studentBalance !== null ? `${studentBalance} ج.م` : 'جاري التحميل...'}
+                  {t('modals.purchase.your_balance', 'Your Balance:')}{' '}
+                  {studentBalance !== null ? `${studentBalance} ${currencyLabel}` : t('common.loading', 'Loading...')}
                 </span>
               </div>
               <p className="text-[11px] text-emerald-800">
-                سيتم خصم سعر المقرر ({book.price || 150} ج.م) مباشرة من محفظتك وتفعيل الوصول الدائم فوراً.
+                {t(
+                  'modals.purchase.wallet_deduct_desc',
+                  'The course price ({price}) will be deducted from your balance for instant permanent access.',
+                  { price: formattedPrice }
+                )}
               </p>
             </div>
 
@@ -377,11 +458,16 @@ export const PurchaseModal: React.FC<PurchaseModalProps> = ({
             )}
 
             <button
+              type="button"
               onClick={handleWalletPayment}
-              disabled={isProcessing || (studentBalance !== null && studentBalance < (book.price || 150))}
-              className="w-full py-3 bg-emerald-600 hover:bg-emerald-500 text-white font-black text-xs rounded-xl shadow-md transition active:scale-95 disabled:opacity-50 cursor-pointer"
+              disabled={isProcessing || (studentBalance !== null && studentBalance < numericPrice)}
+              className="w-full min-h-[42px] py-3 bg-emerald-600 hover:bg-emerald-500 text-white font-black text-xs rounded-xl shadow-md transition active:scale-95 disabled:opacity-50 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED]"
             >
-              {isProcessing ? 'جاري الخصم والتفعيل...' : `دفع (${book.price || 150} ج.م) من رصيد المحفظة فوراً ⚡`}
+              {isProcessing
+                ? t('modals.purchase.processing_deduction', 'Deducting & activating...')
+                : t('modals.purchase.pay_from_balance_btn', 'Pay ({price}) from Balance Now', {
+                    price: formattedPrice,
+                  })}
             </button>
           </div>
         )}
@@ -391,22 +477,26 @@ export const PurchaseModal: React.FC<PurchaseModalProps> = ({
           <form onSubmit={handleRedeemVoucher} className="space-y-4">
             <div>
               <label className="block text-xs font-bold text-slate-700 mb-1">
-                أدخل كود كارت الشحن (المطبوع بالسنتر أو المكتبة):
+                {t('modals.purchase.voucher_label', 'Enter Printed Center / Bookstore Access Code:')}
               </label>
               <input
                 type="text"
+                dir="ltr"
                 required
                 value={voucherCode}
                 onChange={(e) => setVoucherCode(e.target.value)}
-                placeholder="مثال: OSR-8K21-9421"
+                placeholder={t('modals.purchase.voucher_placeholder', 'e.g. OSR-8K21-9421')}
                 className="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-xl text-center font-mono font-bold text-sm tracking-widest text-slate-900 uppercase focus:bg-white outline-none"
               />
-              <p className="text-[11px] text-slate-400 mt-1">كود تجريبي VIP: <strong className="text-sky-600 font-mono">OSERA-2026-VIP</strong></p>
+              <p className="text-[11px] text-slate-400 mt-1">
+                {t('modals.purchase.voucher_demo_hint', 'Demo VIP Code:')}{' '}
+                <strong className="text-sky-600 font-mono">OSERA-2026-VIP</strong>
+              </p>
             </div>
 
             {voucherError && (
               <div className="p-3 bg-rose-50 border border-rose-200 text-rose-700 rounded-xl text-xs flex items-center gap-2">
-                <AlertCircle className="w-4 h-4 shrink-0" />
+                <AlertCircle className="w-4 h-4 shrink-0" aria-hidden="true" />
                 <span>{voucherError}</span>
               </div>
             )}
@@ -414,13 +504,14 @@ export const PurchaseModal: React.FC<PurchaseModalProps> = ({
             <button
               type="submit"
               disabled={isProcessing}
-              className="w-full py-3 bg-amber-600 hover:bg-amber-500 text-white font-black text-xs rounded-xl shadow-md transition active:scale-95 disabled:opacity-50 cursor-pointer"
+              className="w-full min-h-[42px] py-3 bg-amber-600 hover:bg-amber-500 text-white font-black text-xs rounded-xl shadow-md transition active:scale-95 disabled:opacity-50 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED]"
             >
-              {isProcessing ? 'جاري التحقق من الكارت...' : 'تفعيل الكارت وفتح المقرر الآن ✓'}
+              {isProcessing
+                ? t('modals.purchase.verifying_voucher', 'Verifying access code...')
+                : t('modals.purchase.verify_voucher_btn', 'Redeem Code & Open Course')}
             </button>
           </form>
         )}
-
       </div>
     </div>
   );

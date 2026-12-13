@@ -1,40 +1,32 @@
-import React, { useState, useEffect, useRef, Suspense } from 'react';
-import { BrowserRouter, Routes, Route, useNavigate, useParams, Link, useLocation, Navigate } from 'react-router-dom';
-import ReactMarkdown from 'react-markdown';
+import React, { useState, useEffect, useRef, useMemo, Suspense } from 'react';
+import { BrowserRouter, Routes, Route, useNavigate, Link, useLocation, Navigate } from 'react-router-dom';
 import {
-  BookOpen, ArrowLeft, Brain, HelpCircle, Youtube, Edit, Radio, Shield, LogOut, User, X, Sparkles, Compass, ShoppingCart, MessageSquare, Menu, ChevronLeft, ChevronDown, Phone, Building2, Sliders
+  BookOpen, Brain, Shield, LogOut, User, X, Sparkles, Compass, ShoppingCart, MessageSquare, Menu, ChevronRight, ChevronDown, Phone, Sliders, GraduationCap, KeyRound
 } from 'lucide-react';
 import { MarketplaceBook, UserRole } from './types';
-import ContentUploader from './components/ContentUploader';
-import MindMap from './components/MindMap';
-import QuizSection from './components/QuizSection';
-import VideoSection from './components/VideoSection';
-import ChapterEditor from './components/ChapterEditor';
-import PodcastLounge from './components/PodcastLounge';
-import { ReadSection } from './components/ReadSection';
 import { MarketplaceView } from './components/MarketplaceView';
-import { LandingPageView } from './components/LandingPageView';
-import { AuthModal } from './components/AuthModal';
-import { AddExternalBookModal } from './components/AddExternalBookModal';
-import { FaqPageView } from './components/FaqPageView';
-import { AboutPageView } from './components/AboutPageView';
-import { SupportModal } from './components/support/SupportModal';
 import { ToastContainer, showToast } from './components/common/Toast';
 import { supabase } from './lib/supabase';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { RouteLoadingFallback } from './components/common/RouteLoadingFallback';
-import { getPlatformConfig, syncPlatformConfigWithServer, PlatformConfig } from './services/platformConfigService';
+import { getPlatformConfig, syncPlatformConfigWithServer, DEFAULT_PLATFORM_CONFIG, PlatformConfig } from './services/platformConfigService';
 import { LanguageProvider, useLanguage } from './i18n/LanguageContext';
 import { LanguageSelector } from './components/common/LanguageSelector';
+import { deriveBookTrack, filterBooksByUiLanguage } from './utils/storeFilters';
 
-// 🚀 Route Code-Splitting: Lazy-loaded heavy route chunks & interactive modules
+// 🚀 Route & Modal Code-Splitting: Lazy-loaded heavy routes and modals
 const AdminInstructorHub = React.lazy(() => import('./components/admin/AdminInstructorHub'));
 const BookDetailsRoute = React.lazy(() => import('./routes/BookDetailsRoute'));
 const EduReelsFeedView = React.lazy(() => import('./components/reels/EduReelsFeedView'));
 const InstructorProfileRoute = React.lazy(() => import('./routes/InstructorProfileRoute'));
-const DynamicDomainSandbox = React.lazy(() => import('./components/DynamicDomainSandbox'));
 const EshrahlyStudioPage = React.lazy(() => import('./components/EshrahlyStudioPage').then(m => ({ default: m.EshrahlyStudioPage })));
-const InteractiveLabView = React.lazy(() => import('./components/InteractiveLabView'));
+const ContentUploader = React.lazy(() => import('./components/ContentUploader'));
+const AddExternalBookModal = React.lazy(() => import('./components/AddExternalBookModal').then(m => ({ default: m.AddExternalBookModal })));
+const AuthModal = React.lazy(() => import('./components/AuthModal').then(m => ({ default: m.AuthModal })));
+const SupportModal = React.lazy(() => import('./components/support/SupportModal').then(m => ({ default: m.SupportModal })));
+const LandingPageView = React.lazy(() => import('./components/LandingPageView').then(m => ({ default: m.LandingPageView })));
+const FaqPageView = React.lazy(() => import('./components/FaqPageView').then(m => ({ default: m.FaqPageView })));
+const AboutPageView = React.lazy(() => import('./components/AboutPageView').then(m => ({ default: m.AboutPageView })));
 
 function AppContent() {
   const { t, language, dir } = useLanguage();
@@ -53,14 +45,41 @@ function AppContent() {
     return () => window.removeEventListener('platform-config-changed', handleConfigChange);
   }, []);
 
+  const displayBrandSubtitle =
+    language !== 'ar' && (!platformConfig.brandSubtitle || platformConfig.brandSubtitle === DEFAULT_PLATFORM_CONFIG.brandSubtitle || /[\u0600-\u06FF]/.test(platformConfig.brandSubtitle))
+      ? t('nav.brand_subtitle', 'Smart Interactive Textbooks & Courses Platform')
+      : (platformConfig.brandSubtitle || t('nav.brand_subtitle'));
+
+  const displayCopyright =
+    language !== 'ar' && (!platformConfig.copyrightText || platformConfig.copyrightText === DEFAULT_PLATFORM_CONFIG.copyrightText || platformConfig.copyrightText.includes('جميع الحقوق محفوظة'))
+      ? t('footer.copyright', undefined, { year: new Date().getFullYear(), company: platformConfig.companyName || 'Ebook Osera' })
+      : (platformConfig.copyrightText || t('footer.copyright', undefined, { year: new Date().getFullYear(), company: platformConfig.companyName || 'Ebook Osera' }));
+
   // 🌐 Dynamic Page Title Sync with Platform Brand Settings
   useEffect(() => {
     if (platformConfig.brandName) {
-      document.title = `${platformConfig.brandName} | ${platformConfig.brandSubtitle || 'المنصة الذكية للكتب والمذكرات التعليمية'}`;
+      document.title = `${platformConfig.brandName} | ${displayBrandSubtitle}`;
     }
-  }, [platformConfig.brandName, platformConfig.brandSubtitle]);
+  }, [platformConfig.brandName, displayBrandSubtitle]);
 
-  const [ebooks, setEbooks] = useState<MarketplaceBook[]>([]);
+  const CATALOG_CACHE_KEY = 'ebooks_catalog_cache_v1';
+  const [ebooks, setEbooks] = useState<MarketplaceBook[]>(() => {
+    try {
+      const cached = localStorage.getItem(CATALOG_CACHE_KEY);
+      if (cached) {
+        const parsed = JSON.parse(cached);
+        if (Array.isArray(parsed)) return parsed;
+      }
+    } catch {}
+    return [];
+  });
+  const [isCatalogLoading, setIsCatalogLoading] = useState<boolean>(() => {
+    try {
+      return !localStorage.getItem(CATALOG_CACHE_KEY);
+    } catch {
+      return true;
+    }
+  });
   const [currentUser, setCurrentUser] = useState<any | null>(null);
   const [userRole, setUserRole] = useState<UserRole>('student');
   const [isAdminMode, setIsAdminMode] = useState<boolean>(false);
@@ -163,17 +182,20 @@ function AppContent() {
             localStorage.setItem('purchased_book_ids', JSON.stringify(updated));
             return updated;
           });
-          showToast('🎉 تم تأكيد الدفع بنجاح! تم تفعيل وتوفير الوصول الكامل للمقرر.', 'success');
+          showToast(t('toasts.payment_course_success', 'Payment confirmed! Full access to the course is now active.'), 'success');
           navigate(`/book/${bookId}?tab=read`);
         } else {
-          showToast('🎉 تم تأكيد الدفع بنجاح!', 'success');
+          showToast(t('toasts.payment_success', 'Payment confirmed successfully!'), 'success');
         }
       } else if (paymentStatus === 'recharge_success') {
-        showToast(`💳 تم شحن محفظتك بنجاح ($${amount || ''} USD)!`, 'success');
+        showToast(t('toasts.wallet_topup_success', undefined, { amount: amount || '' }), 'success');
       } else if (paymentStatus === 'cancelled') {
-        showToast('ℹ️ تم إلغاء عملية الدفع.', 'info');
+        showToast(t('toasts.payment_cancelled', 'Payment was cancelled.'), 'info');
       } else if (paymentStatus === 'failed') {
-        showToast(`❌ تعذر إتمام عملية الدفع: ${reason || 'يرجى المحاولة مرة أخرى.'}`, 'error');
+        showToast(
+          t('toasts.payment_failed', undefined, { reason: reason || t('toasts.try_again', 'Please try again.') }),
+          'error'
+        );
       }
 
       // Clean query parameters from URL
@@ -293,16 +315,35 @@ function AppContent() {
 
   const fetchSupabaseCatalog = async () => {
     try {
-      // ⚡ High-Performance Catalog Select: Only fetch lightweight metadata (skip heavy full chapter markdown / original_text)
-      const { data, error } = await supabase
+      // ⚡ High-Performance Catalog Select: Omit heavy blueprint & source_file_url; two-step fallback if language columns are missing
+      const CORE_COLS = 'id, title, description, author_name, category, subcategory, education_level, academic_system, grade_level, semester, academic_year, price, is_external, external_url, preview_video_url, is_published, thumbnail_url, rating, reviews_count, created_at, tags';
+      const EXTENDED_COLS = `${CORE_COLS}, language, is_language_learning, target_learning_language`;
+
+      let { data, error }: { data: any[] | null; error: any } = await supabase
         .from('books')
-        .select('id, title, description, author_name, category, subcategory, education_level, academic_system, grade_level, semester, academic_year, price, is_external, external_url, preview_video_url, is_published, thumbnail_url, rating, reviews_count, created_at, tags, source_file_url, blueprint')
+        .select(EXTENDED_COLS)
         .order('created_at', { ascending: false });
+
+      if (
+        error &&
+        (error.code === '42703' ||
+          error.code === 'PGRST204' ||
+          (error as any).status === 400 ||
+          /column|schema|language/i.test(error.message || ''))
+      ) {
+        console.warn('Retrying Supabase catalog fetch with core columns:', error.message);
+        const fallbackRes = await supabase
+          .from('books')
+          .select(CORE_COLS)
+          .order('created_at', { ascending: false });
+        data = fallbackRes.data;
+        error = fallbackRes.error;
+      }
 
       if (error) {
         console.warn('Catalog Supabase fetch notice:', error.message);
       }
-      
+
       if (!error && data) {
         const formatted: MarketplaceBook[] = data.map((b: any) => {
           let education_level = b.education_level;
@@ -314,21 +355,23 @@ function AppContent() {
           let preview_video_url = b.preview_video_url;
 
           if (Array.isArray(b.tags)) {
-            b.tags.forEach((t: string) => {
-              if (t.startsWith('edu_level:') && !education_level) education_level = t.replace('edu_level:', '');
-              if (t.startsWith('system:') && !academic_system) academic_system = t.replace('system:', '');
-              if (t.startsWith('sub:') && !subcategory) subcategory = t.replace('sub:', '');
-              if (t.startsWith('grade:') && !grade_level) grade_level = t.replace('grade:', '');
-              if (t.startsWith('term:') && !semester) semester = t.replace('term:', '');
-              if (t.startsWith('year:') && !academic_year) academic_year = t.replace('year:', '');
-              if (t.startsWith('video:') && !preview_video_url) preview_video_url = t.replace('video:', '');
+            b.tags.forEach((tagStr: string) => {
+              if (tagStr.startsWith('edu_level:') && !education_level) education_level = tagStr.replace('edu_level:', '');
+              if (tagStr.startsWith('system:') && !academic_system) academic_system = tagStr.replace('system:', '');
+              if (tagStr.startsWith('sub:') && !subcategory) subcategory = tagStr.replace('sub:', '');
+              if (tagStr.startsWith('grade:') && !grade_level) grade_level = tagStr.replace('grade:', '');
+              if (tagStr.startsWith('term:') && !semester) semester = tagStr.replace('term:', '');
+              if (tagStr.startsWith('year:') && !academic_year) academic_year = tagStr.replace('year:', '');
+              if (tagStr.startsWith('video:') && !preview_video_url) preview_video_url = tagStr.replace('video:', '');
             });
           }
 
+          const category = b.category || 'digital_book';
           return {
             ...b,
-            author_name: b.author_name || 'خبير المادة',
-            category: b.category || 'digital_book',
+            author_name: b.author_name || '',
+            category,
+            track: deriveBookTrack({ category, subcategory, tags: b.tags }),
             education_level,
             academic_system,
             subcategory,
@@ -336,21 +379,32 @@ function AppContent() {
             semester,
             academic_year,
             preview_video_url: preview_video_url || undefined,
-            tags: b.tags || ['كتاب_تفاعلي'],
+            tags: b.tags || [],
             price: Number(b.price) || 0,
             is_external: !!b.is_external,
             external_url: b.external_url,
             is_published: b.is_published !== false,
-            thumbnail_url: b.thumbnail_url || 'https://images.unsplash.com/photo-1532012197267-da84d127e765?auto=format&fit=crop&w=800&q=80',
+            thumbnail_url: b.thumbnail_url || '',
             rating: b.rating || 5.0,
             reviews_count: b.reviews_count || 120,
-            chapters: b.chapters || [],
-            source_file_url: b.source_file_url || (b.blueprint as any)?.source_file_url || null,
-            blueprint: b.blueprint || null
+            chapters: b.chapters || []
           };
         });
 
+        const persistCatalogCache = (items: MarketplaceBook[]) => {
+          try {
+            const slim = items.map(({ chapters, ...rest }) => ({
+              ...rest,
+              chapters_count: rest.chapters_count ?? (Array.isArray(chapters) ? chapters.length : 0),
+              chapters: [],
+            }));
+            localStorage.setItem(CATALOG_CACHE_KEY, JSON.stringify(slim));
+          } catch {}
+        };
+
         setEbooks(formatted);
+        persistCatalogCache(formatted);
+        setIsCatalogLoading(false);
         return;
       }
 
@@ -359,12 +413,22 @@ function AppContent() {
         if (res.ok) {
           const localBooks = await res.json();
           setEbooks(localBooks);
+          try {
+            const slim = (localBooks as MarketplaceBook[]).map(({ chapters, ...rest }) => ({
+              ...rest,
+              chapters_count: rest.chapters_count ?? (Array.isArray(chapters) ? chapters.length : 0),
+              chapters: [],
+            }));
+            localStorage.setItem(CATALOG_CACHE_KEY, JSON.stringify(slim));
+          } catch {}
         }
       } catch (err) {
         console.warn("Could not fetch fallback local books:", err);
       }
     } catch (err: any) {
       console.error("Catalog fetch error:", err);
+    } finally {
+      setIsCatalogLoading(false);
     }
   };
 
@@ -381,14 +445,29 @@ function AppContent() {
     if (!target) return;
     const newPublished = !target.is_published;
     setEbooks(prev => prev.map(b => b.id === bookId ? { ...b, is_published: newPublished } : b));
+
+    let supabaseOk = true;
     try {
       const { error } = await supabase.from('books').update({ is_published: newPublished }).eq('id', bookId);
       if (error) {
+        supabaseOk = false;
         console.warn("Publish toggle DB notice:", error.message);
-        setEbooks(prev => prev.map(b => b.id === bookId ? { ...b, is_published: target.is_published } : b));
       }
     } catch (e) {
+      supabaseOk = false;
       console.warn("Publish toggle error:", e);
+    }
+
+    let serverOk = false;
+    try {
+      const res = await fetch(`/api/ebooks/${bookId}/toggle-publish`, { method: 'POST' });
+      serverOk = res.ok;
+    } catch (e) {
+      console.warn("Server publish toggle error:", e);
+    }
+
+    if (!supabaseOk && !serverOk) {
+      setEbooks(prev => prev.map(b => b.id === bookId ? { ...b, is_published: target.is_published } : b));
     }
   };
 
@@ -420,49 +499,60 @@ function AppContent() {
   };
 
   const handleUpdateBook = async (updatedBook: MarketplaceBook) => {
-    setEbooks(prev => prev.map(b => b.id === updatedBook.id ? updatedBook : b));
+    const normalizedBook: MarketplaceBook = {
+      ...updatedBook,
+      track: updatedBook.track || deriveBookTrack(updatedBook),
+    };
+    setEbooks(prev => prev.map(b => b.id === normalizedBook.id ? normalizedBook : b));
 
     try {
       const basePayload: any = {
-        title: updatedBook.title,
-        description: updatedBook.description,
-        author_name: updatedBook.author_name,
-        category: updatedBook.category,
-        tags: updatedBook.tags,
-        price: Number(updatedBook.price) || 0,
-        thumbnail_url: updatedBook.thumbnail_url,
-        is_published: updatedBook.is_published !== false
+        title: normalizedBook.title,
+        description: normalizedBook.description,
+        author_name: normalizedBook.author_name,
+        category: normalizedBook.category,
+        tags: normalizedBook.tags,
+        price: Number(normalizedBook.price) || 0,
+        thumbnail_url: normalizedBook.thumbnail_url,
+        is_published: normalizedBook.is_published !== false
       };
 
-      if (updatedBook.chapters) basePayload.chapters = updatedBook.chapters;
-      if (updatedBook.mind_map) basePayload.mind_map = updatedBook.mind_map;
-      if (updatedBook.question_bank) basePayload.question_bank = updatedBook.question_bank;
+      if (normalizedBook.chapters) basePayload.chapters = normalizedBook.chapters;
+      if (normalizedBook.mind_map) basePayload.mind_map = normalizedBook.mind_map;
+      if (normalizedBook.question_bank) basePayload.question_bank = normalizedBook.question_bank;
 
-      const { error: err1 } = await supabase.from('books').update({
+      const extendedPayload: any = {
         ...basePayload,
-        preview_video_url: updatedBook.preview_video_url || null
-      }).eq('id', updatedBook.id);
+        education_level: normalizedBook.education_level || null,
+        academic_system: normalizedBook.academic_system || null,
+        subcategory: normalizedBook.subcategory || null,
+        grade_level: normalizedBook.grade_level || null,
+        semester: normalizedBook.semester || null,
+        academic_year: normalizedBook.academic_year || null,
+        language: normalizedBook.language || null,
+        is_language_learning: Boolean(normalizedBook.is_language_learning),
+        target_learning_language: normalizedBook.target_learning_language || null,
+        preview_video_url: normalizedBook.preview_video_url || null
+      };
+
+      const { error: err1 } = await supabase.from('books').update(extendedPayload).eq('id', normalizedBook.id);
 
       if (err1) {
         console.warn("Retrying Supabase update with standard schema:", err1);
-        const { error: err2 } = await supabase.from('books').update(basePayload).eq('id', updatedBook.id);
+        const { error: err2 } = await supabase.from('books').update(basePayload).eq('id', normalizedBook.id);
         if (err2) {
           console.error("Supabase update error:", err2);
-        } else {
-          console.log("Book updated successfully in Supabase (standard schema)!");
         }
-      } else {
-        console.log("Book updated successfully in Supabase (full schema)!");
       }
     } catch (e) {
       console.error("Supabase update exception:", e);
     }
 
     try {
-      await fetch(`/api/ebooks/${updatedBook.id}`, {
+      await fetch(`/api/ebooks/${normalizedBook.id}`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(updatedBook)
+        body: JSON.stringify(normalizedBook)
       });
     } catch (e) {
       console.warn("Server update error:", e);
@@ -470,7 +560,12 @@ function AppContent() {
   };
 
   const handleAddExternalBook = async (bookData: any) => {
-    const authorName = bookData.authorName || currentUser?.user_metadata?.full_name || currentUser?.email?.split('@')[0] || 'د. كريم كامل';
+    const authorName = bookData.authorName || currentUser?.user_metadata?.full_name || currentUser?.email?.split('@')[0] || t('store.default_author', 'Subject Expert');
+    const resolvedTrack = bookData.track || deriveBookTrack({
+      category: bookData.category,
+      subcategory: bookData.subcategory,
+      tags: bookData.tags
+    });
     const newBook: MarketplaceBook = {
       id: crypto.randomUUID(),
       title: bookData.title,
@@ -478,18 +573,30 @@ function AppContent() {
       author_name: authorName,
       author_id: currentUser?.id,
       category: bookData.category,
-      tags: bookData.tags,
+      track: resolvedTrack,
+      education_level: bookData.education_level,
+      academic_system: bookData.academic_system,
+      subcategory: bookData.subcategory,
+      grade_level: bookData.grade_level,
+      semester: bookData.semester,
+      academic_year: bookData.academic_year,
+      language: bookData.language || language,
+      is_language_learning: Boolean(bookData.is_language_learning),
+      target_learning_language: bookData.target_learning_language || undefined,
+      tags: bookData.tags || [],
       price: Number(bookData.price) || 0,
       is_external: true,
       external_url: bookData.externalUrl,
       preview_video_url: bookData.previewVideoUrl || undefined,
       is_published: true,
-      thumbnail_url: bookData.thumbnailUrl,
+      thumbnail_url: bookData.thumbnailUrl || '',
       rating: 5.0,
       reviews_count: 1,
+      created_at: new Date().toISOString(),
       chapters: []
     };
     setEbooks(prev => [newBook, ...prev]);
+
     try {
       const basePayload: any = {
         id: newBook.id,
@@ -509,10 +616,21 @@ function AppContent() {
         chapters: []
       };
 
-      const { error: err1 } = await supabase.from('books').upsert({
+      const extendedPayload: any = {
         ...basePayload,
+        education_level: newBook.education_level || null,
+        academic_system: newBook.academic_system || null,
+        subcategory: newBook.subcategory || null,
+        grade_level: newBook.grade_level || null,
+        semester: newBook.semester || null,
+        academic_year: newBook.academic_year || null,
+        language: newBook.language || 'ar',
+        is_language_learning: Boolean(newBook.is_language_learning),
+        target_learning_language: newBook.target_learning_language || null,
         preview_video_url: newBook.preview_video_url || null
-      });
+      };
+
+      const { error: err1 } = await supabase.from('books').upsert(extendedPayload);
 
       if (err1) {
         console.warn("Retrying external book upsert with standard schema:", err1);
@@ -523,6 +641,16 @@ function AppContent() {
       }
     } catch (e) {
       console.warn("Supabase external book insert error:", e);
+    }
+
+    try {
+      await fetch(`/api/ebooks/${newBook.id}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(newBook)
+      });
+    } catch (e) {
+      console.warn("Server external book persist error:", e);
     }
   };
 
@@ -543,10 +671,12 @@ function AppContent() {
     price?: number;
     preview_video_url?: string;
     language?: string;
+    is_language_learning?: boolean;
+    target_learning_language?: string;
   }) => {
     setIsConverting(true);
     setProgressPercent(10);
-    setProgressStep("بدء فحص وتحليل الملف...");
+    setProgressStep(t('toasts.conversion_analyzing', 'Analyzing and scanning file...'));
     try {
       const res = await fetch('/api/ebooks', {
         method: 'POST',
@@ -560,7 +690,7 @@ function AppContent() {
       });
       if (!res.ok) {
         const errJson = await res.json().catch(() => ({}));
-        throw new Error(errJson.error || "فشل توليد الكتاب التفاعلي");
+        throw new Error(errJson.error || t('toasts.conversion_failed', 'Failed to generate interactive course'));
       }
       const data = await res.json();
       let generatedEbook: any = data.ebook || null;
@@ -577,7 +707,7 @@ function AppContent() {
           attempts++;
           const elapsedMs = Date.now() - pollStartTime;
           if (attempts > maxAttempts || elapsedMs > maxDurationMs) {
-            throw new Error("استغرق إنشاء الكتاب وقتاً أطول من المتوقع. يرجى إعادة المحاولة لاحقاً.");
+            throw new Error(t('toasts.conversion_timeout', 'Course creation took longer than expected. Please try again later.'));
           }
 
           await new Promise(r => setTimeout(r, delayMs));
@@ -588,7 +718,7 @@ function AppContent() {
             if (pollRes.status >= 500) {
               consecutiveFailures++;
               if (consecutiveFailures >= maxConsecutiveFailures) {
-                throw new Error(`تعذر الاتصال بخادم التوليد (رمز الخطأ: ${pollRes.status}).`);
+                throw new Error(t('toasts.conversion_poll_error', undefined, { status: pollRes.status }));
               }
               continue;
             }
@@ -605,26 +735,26 @@ function AppContent() {
               if (jobData.status === 'completed') {
                 generatedEbook = jobData.result;
               } else if (jobData.status === 'failed') {
-                throw new Error(jobData.error || "فشل التوليد");
+                throw new Error(jobData.error || t('toasts.conversion_failed', 'Failed to generate interactive course'));
               }
             } else {
               consecutiveFailures++;
               if (consecutiveFailures >= maxConsecutiveFailures) {
-                throw new Error("حدث خطأ متكرر أثناء جلب حالة التوليد.");
+                throw new Error(t('toasts.conversion_fetch_error', 'Repeated error while checking generation status.'));
               }
             }
           } catch (pollErr: any) {
-            if (pollErr.message && (pollErr.message.includes("تعذر الاتصال") || pollErr.message.includes("فشل التوليد") || pollErr.message.includes("حدث خطأ متكرر"))) {
+            if (pollErr.name !== 'TypeError' && pollErr.message) {
               throw pollErr;
             }
             consecutiveFailures++;
             if (consecutiveFailures >= maxConsecutiveFailures) {
-              throw new Error("تعذر جلب حالة المهمة بعد عدة محاولات.");
+              throw new Error(t('toasts.conversion_retry_exhausted', 'Could not fetch task status after multiple attempts.'));
             }
           }
         }
       }
-      if (!generatedEbook) throw new Error("لم يتم إرجاع بيانات الكتاب.");
+      if (!generatedEbook) throw new Error(t('toasts.conversion_no_data', 'No course data was returned.'));
 
       // 🔍 Rich Search Engine Optimization (SEO) & Algorithmic Tag Discovery
       const seoKeywords: string[] = [
@@ -667,12 +797,21 @@ function AppContent() {
       const combinedSeoTags = Array.from(new Set([...seoKeywords, ...structuredTaxonomyTags]));
 
       const isAutoPublished = isAdminMode || userRole === 'admin';
-      const creatorAuthorName = currentUser?.user_metadata?.full_name || currentUser?.email?.split('@')[0] || 'د. كريم كامل';
-      
-      const resolvedLanguage = payload.language || (
+      const creatorAuthorName = currentUser?.user_metadata?.full_name || currentUser?.email?.split('@')[0] || t('store.default_author', 'Subject Expert');
+
+      const resolvedLanguage = payload.language || generatedEbook.language || (
         payload.academic_system === 'general_arabic' || payload.academic_system === 'technical' ? 'ar' :
         payload.academic_system?.includes('international') || payload.academic_system === 'general_languages' ? 'en' : 'ar'
       );
+      const resolvedIsLangLearning = Boolean(
+        payload.is_language_learning ??
+        generatedEbook.is_language_learning ??
+        (payload.subcategory?.includes('لغات') || payload.subcategory?.includes('English'))
+      );
+      const resolvedTargetLang =
+        payload.target_learning_language ||
+        generatedEbook.target_learning_language ||
+        (resolvedLanguage !== 'ar' ? resolvedLanguage : undefined);
 
       const isStemSubject = Boolean(
         payload.subcategory?.includes('رياض') ||
@@ -691,13 +830,20 @@ function AppContent() {
         author_name: creatorAuthorName,
         author_id: currentUser?.id,
         category: payload.category || 'academic_curriculum',
-        track: payload.track || 'academic',
+        track: payload.track || deriveBookTrack({
+          category: payload.category || 'academic_curriculum',
+          subcategory: payload.subcategory,
+          tags: combinedSeoTags
+        }),
         education_level: payload.education_level || 'pre_university',
         academic_system: payload.academic_system || 'general_arabic',
         subcategory: payload.subcategory || '',
         grade_level: payload.grade_level || '',
         semester: payload.semester || '',
         academic_year: payload.academic_year || '',
+        language: resolvedLanguage,
+        is_language_learning: resolvedIsLangLearning,
+        target_learning_language: resolvedTargetLang,
         source_file_name: payload.fileName,
         source_file_url: generatedEbook.source_file_url || payload.fileUrl || undefined,
         blueprint: generatedEbook.blueprint || undefined,
@@ -709,7 +855,7 @@ function AppContent() {
         is_external: false,
         is_published: isAutoPublished,
         approval_status: isAutoPublished ? 'approved' : 'pending',
-        thumbnail_url: generatedEbook.thumbnail_url || 'https://images.unsplash.com/photo-1532012197267-da84d127e765?auto=format&fit=crop&w=800&q=80',
+        thumbnail_url: generatedEbook.thumbnail_url || '',
         rating: 5.0,
         reviews_count: 1,
         created_at: new Date().toISOString()
@@ -745,8 +891,8 @@ function AppContent() {
           semester: newBook.semester,
           academic_year: newBook.academic_year,
           language: resolvedLanguage,
-          is_language_learning: Boolean(payload.subcategory?.includes('لغات') || payload.subcategory?.includes('English')),
-          target_learning_language: resolvedLanguage !== 'ar' ? resolvedLanguage : null,
+          is_language_learning: resolvedIsLangLearning,
+          target_learning_language: resolvedTargetLang || null,
           is_stem_enhanced: isStemSubject,
           curriculum_explanation: newBook.curriculum_explanation || newBook.description || '',
           curriculum_mindmap: newBook.curriculum_mindmap || newBook.mind_map || [],
@@ -763,8 +909,6 @@ function AppContent() {
 
         if (insertError) {
           console.warn("Supabase upsert notice:", insertError.message);
-        } else {
-          console.log("Book successfully confirmed in Supabase with all SEO and academic fields!");
         }
       } catch (dbErr) {
         console.error("Database save error:", dbErr);
@@ -774,7 +918,7 @@ function AppContent() {
       navigate(`/book/${newBook.id}`);
     } catch (err: any) {
       console.error(err);
-      alert(`عذراً، حدث خطأ أثناء التوليد: ${err.message}`);
+      showToast(t('toasts.generation_error', undefined, { message: err?.message || '' }), 'error');
     } finally {
       setIsConverting(false);
     }
@@ -794,6 +938,11 @@ function AppContent() {
   const location = useLocation();
   const isLandingPage = location.pathname === '/';
 
+  const uiLanguageBooks = useMemo(
+    () => filterBooksByUiLanguage(ebooks, language).filter(b => isAdminMode || b.is_published),
+    [ebooks, language, isAdminMode]
+  );
+
   // Close mobile navigation drawer on route navigation
   useEffect(() => {
     setIsMobileMenuOpen(false);
@@ -802,72 +951,71 @@ function AppContent() {
   return (
     <div className="min-h-screen bg-gray-50 text-gray-900 flex flex-col font-sans selection:bg-teal-500 selection:text-white" dir={dir}>
       {/* GLOBAL SAAS NAVBAR (ui-ux-pro-max AI-Native Glassmorphic Header) */}
-      <header className="bg-white/85 border-b border-[#DDD6FE] sticky top-0 z-40 px-3 sm:px-6 py-3 backdrop-blur-xl shadow-[0_2px_20px_-6px_rgba(124,58,237,0.12)] flex items-center justify-between print:hidden">
-        
+      <header className="bg-white/85 border-b border-[#DDD6FE] sticky top-0 z-40 px-3 sm:px-6 py-2.5 backdrop-blur-xl shadow-[0_2px_20px_-6px_rgba(124,58,237,0.12)] flex items-center justify-between gap-2 print:hidden">
+
         {/* BRAND LOGO & TITLE */}
-        <div className="flex items-center gap-2.5 sm:gap-3 shrink-0">
-          <Link to="/" className="flex items-center gap-2.5 sm:gap-3 cursor-pointer group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED] rounded-2xl">
+        <div className="flex items-center gap-2.5 sm:gap-3 min-w-0 shrink">
+          <Link to="/" className="flex items-center gap-2.5 sm:gap-3 min-w-0 cursor-pointer group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED] rounded-2xl">
             {platformConfig.brandLogoUrl ? (
               <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-2xl bg-white border border-[#DDD6FE] shadow-xs flex items-center justify-center p-1 overflow-hidden shrink-0 group-hover:scale-105 transition-transform duration-200">
-                <img 
-                  src={platformConfig.brandLogoUrl} 
-                  alt={platformConfig.brandName} 
+                <img
+                  src={platformConfig.brandLogoUrl}
+                  alt={platformConfig.brandName}
                   className="w-full h-full object-contain"
                   onError={(e) => {
-                    // Fallback to text logo if image fails
                     (e.target as HTMLElement).style.display = 'none';
                   }}
                 />
               </div>
             ) : (
               <div className="w-9 h-9 sm:w-10 sm:h-10 bg-gradient-to-tr from-[#7C3AED] to-[#0891B2] rounded-2xl flex items-center justify-center shadow-md shadow-violet-600/25 text-white font-black text-lg sm:text-xl shrink-0 group-hover:scale-105 transition-transform duration-200">
-                {platformConfig.brandName ? platformConfig.brandName.charAt(0) : 'أ'}
+                {platformConfig.brandName ? platformConfig.brandName.charAt(0) : 'E'}
               </div>
             )}
 
-            <div className="text-start">
-              <div className="flex items-center gap-1.5">
-                <span className="font-black text-sm sm:text-lg text-[#1E1B4B] tracking-tight leading-none line-clamp-1 max-w-[140px] sm:max-w-[200px] md:max-w-none">
+            <div className="text-start min-w-0">
+              <div className="flex items-center gap-1.5 min-w-0">
+                <span className="font-black text-sm sm:text-lg text-[#1E1B4B] tracking-tight leading-none truncate max-w-[140px] sm:max-w-[200px] xl:max-w-none">
                   {platformConfig.brandName}
                 </span>
                 <span className="hidden sm:inline-flex text-[9px] sm:text-[10px] font-black bg-[#FAF5FF] text-[#7C3AED] border border-[#DDD6FE] px-1.5 py-0.5 rounded-md shrink-0">
                   AI LMS
                 </span>
               </div>
-              <p className="text-[11px] text-[#475569] font-bold hidden xs:block line-clamp-1 max-w-[160px] sm:max-w-[240px] md:max-w-none mt-0.5">
-                {platformConfig.brandSubtitle}
+              <p className="text-[11px] text-[#475569] font-bold hidden sm:block truncate max-w-[180px] lg:max-w-[210px] xl:max-w-none mt-0.5">
+                {displayBrandSubtitle}
               </p>
             </div>
           </Link>
         </div>
 
-        {/* DESKTOP NAVIGATION PILLS */}
-        <nav className="hidden md:flex items-center gap-1 p-1 bg-[#FAF5FF] border border-[#DDD6FE] rounded-2xl text-xs font-bold">
+        {/* DESKTOP NAVIGATION PILLS (locked to lg+ to prevent 768px tablet crowding) */}
+        <nav className="hidden lg:flex items-center gap-1 p-1 bg-[#FAF5FF] border border-[#DDD6FE] rounded-2xl text-xs font-bold min-w-0 shrink-0">
           <Link
             to="/"
-            className={`px-4 py-2 rounded-xl transition-all duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED] ${
+            className={`px-3.5 py-2 rounded-xl transition-all duration-200 whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED] ${
               isLandingPage
                 ? 'bg-gradient-to-r from-[#7C3AED] to-[#0891B2] text-white font-black shadow-sm shadow-violet-600/20'
                 : 'text-[#475569] hover:text-[#1E1B4B] hover:bg-white/90'
             }`}
           >
-            {t('nav.home', 'الرئيسية')}
+            {t('nav.home', 'Home')}
           </Link>
 
           <Link
             to="/marketplace"
-            className={`px-4 py-2 rounded-xl transition-all duration-200 flex items-center gap-1.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED] ${
-              location.pathname === '/marketplace'
+            className={`px-3.5 py-2 rounded-xl transition-all duration-200 flex items-center gap-1.5 whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED] ${
+              location.pathname === '/marketplace' || location.pathname.startsWith('/category/')
                 ? 'bg-gradient-to-r from-[#7C3AED] to-[#0891B2] text-white font-black shadow-sm shadow-violet-600/20'
                 : 'text-[#475569] hover:text-[#1E1B4B] hover:bg-white/90'
             }`}
           >
-            <BookOpen className={`w-3.5 h-3.5 ${location.pathname === '/marketplace' ? 'text-white' : 'text-[#0891B2]'}`} />
-            <span>{t('nav.marketplace', 'المتجر والمقررات')}</span>
+            <BookOpen className={`w-3.5 h-3.5 shrink-0 ${location.pathname === '/marketplace' || location.pathname.startsWith('/category/') ? 'text-white' : 'text-[#0891B2]'}`} />
+            <span>{t('nav.marketplace', 'Course Marketplace')}</span>
             <span className={`px-1.5 py-0.5 rounded-full text-[10px] font-black ${
-              location.pathname === '/marketplace' ? 'bg-white/20 text-white' : 'bg-white text-[#7C3AED] border border-[#DDD6FE]'
+              location.pathname === '/marketplace' || location.pathname.startsWith('/category/') ? 'bg-white/20 text-white' : 'bg-white text-[#7C3AED] border border-[#DDD6FE]'
             }`}>
-              {ebooks.length}
+              {uiLanguageBooks.length}
             </span>
           </Link>
 
@@ -875,41 +1023,42 @@ function AppContent() {
           {platformConfig.showReels && (
             <Link
               to="/reels"
-              className={`px-4 py-2 rounded-xl transition-all duration-200 flex items-center gap-1.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED] ${
+              className={`px-3.5 py-2 rounded-xl transition-all duration-200 flex items-center gap-1.5 whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED] ${
                 location.pathname === '/reels'
                   ? 'bg-gradient-to-r from-[#7C3AED] to-[#0891B2] text-white font-black shadow-sm shadow-violet-600/20'
                   : 'text-[#475569] hover:text-[#1E1B4B] hover:bg-white/90'
               }`}
             >
-              <Sparkles className={`w-3.5 h-3.5 ${location.pathname === '/reels' ? 'text-white' : 'text-[#7C3AED]'}`} />
-              <span>فيديوهات قصيرة</span>
+              <Sparkles className={`w-3.5 h-3.5 shrink-0 ${location.pathname === '/reels' ? 'text-white' : 'text-[#7C3AED]'}`} />
+              <span>{t('nav.reels_short', 'Short Reels')}</span>
             </Link>
           )}
 
           <Link
             to="/eshrahly"
-            className={`px-4 py-2 rounded-xl transition-all duration-200 flex items-center gap-1.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED] ${
+            className={`px-3.5 py-2 rounded-xl transition-all duration-200 flex items-center gap-1.5 whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED] ${
               location.pathname === '/eshrahly'
                 ? 'bg-gradient-to-r from-[#7C3AED] to-[#0891B2] text-white font-black shadow-sm shadow-violet-600/20'
                 : 'text-[#475569] hover:text-[#1E1B4B] hover:bg-white/90'
             }`}
           >
-            <Brain className={`w-3.5 h-3.5 ${location.pathname === '/eshrahly' ? 'text-white' : 'text-[#0891B2]'}`} />
-            <span>اشرحلي</span>
+            <Brain className={`w-3.5 h-3.5 shrink-0 ${location.pathname === '/eshrahly' ? 'text-white' : 'text-[#0891B2]'}`} />
+            <span>{t('nav.eshrahly', 'Eshrahly')}</span>
           </Link>
         </nav>
 
-        {/* LEFT ACTION CONTROLS & AUTH */}
-        <div className="flex items-center gap-1.5 sm:gap-2">
+        {/* END ACTION CONTROLS & AUTH */}
+        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
           {/* MY BOOKS / CART ICON */}
           <Link
             to="/marketplace?tab=my_library"
-            className="relative p-2 text-[#475569] hover:text-[#1E1B4B] hover:bg-[#FAF5FF] border border-transparent hover:border-[#DDD6FE] rounded-xl transition-all duration-200 flex items-center justify-center cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED]"
-            title="مقرراتي المشترك بها والمشتريات"
+            className="relative p-2 min-h-[44px] min-w-[44px] text-[#475569] hover:text-[#1E1B4B] hover:bg-[#FAF5FF] border border-transparent hover:border-[#DDD6FE] rounded-xl transition-all duration-200 flex items-center justify-center cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED]"
+            title={t('nav.my_library_tooltip', 'My Enrolled Courses & Purchases')}
+            aria-label={t('nav.my_library_tooltip', 'My Enrolled Courses & Purchases')}
           >
             <ShoppingCart className="w-5 h-5" />
-            {ebooks.filter(b => b.is_published).length > 0 && (
-              <span className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-[#0891B2] ring-2 ring-white" />
+            {uiLanguageBooks.length > 0 && (
+              <span className="absolute top-2 end-1.5 w-2 h-2 rounded-full bg-[#0891B2] ring-2 ring-white" />
             )}
           </Link>
 
@@ -918,41 +1067,59 @@ function AppContent() {
             <LanguageSelector />
           </div>
 
-          {/* USER PROFILE OR LOGIN BUTTON (DESKTOP ONLY) */}
+          {/* USER PROFILE OR LOGIN BUTTON (DESKTOP lg+) */}
           {currentUser ? (
-            <div className="relative hidden md:block" ref={userMenuRef}>
+            <div className="relative hidden lg:block" ref={userMenuRef}>
               <button
+                type="button"
                 onClick={() => setIsUserMenuOpen(!isUserMenuOpen)}
-                className="flex items-center gap-2 bg-slate-50 hover:bg-slate-100 border border-slate-200/80 rounded-xl px-2.5 py-1.5 transition cursor-pointer"
+                className="flex items-center gap-2 min-h-[44px] bg-slate-50 hover:bg-slate-100 border border-slate-200/80 rounded-xl px-2.5 py-1.5 transition-colors duration-200 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED]"
               >
                 <div className="w-6 h-6 rounded-lg bg-gradient-to-tr from-teal-500 to-indigo-600 text-white flex items-center justify-center font-black text-xs shadow-2xs shrink-0">
                   {(currentUser.user_metadata?.full_name || currentUser.email || 'U').charAt(0).toUpperCase()}
                 </div>
-                <div className="text-right">
+                <div className="text-start">
                   <span className="text-xs font-black text-slate-800 block truncate max-w-[90px] leading-tight">
                     {currentUser.user_metadata?.full_name || currentUser.email?.split('@')[0]}
                   </span>
-                  <span className="text-[9px] font-bold text-teal-600 block leading-tight">
-                    {userRole === 'admin' ? 'مسؤول 🛡️' : userRole === 'instructor' ? 'معلم 👨‍🏫' : 'طالب 🎓'}
+                  <span className="text-[9px] font-bold text-teal-600 flex items-center gap-1 leading-tight">
+                    {userRole === 'admin'
+                      ? t('nav.role_admin', 'Admin')
+                      : userRole === 'instructor'
+                        ? t('nav.role_instructor', 'Teacher')
+                        : t('nav.role_student', 'Student')}
                   </span>
                 </div>
-                <ChevronDown className={`w-3 h-3 text-slate-400 transition-transform ${isUserMenuOpen ? 'rotate-180' : ''}`} />
+                <ChevronDown className={`w-3 h-3 text-slate-400 transition-transform duration-200 ${isUserMenuOpen ? 'rotate-180' : ''}`} />
               </button>
 
               {/* USER PROFILE DROPDOWN MENU */}
               {isUserMenuOpen && (
                 <div
-                  className="absolute top-full mt-2 left-0 w-64 bg-white border border-slate-200 rounded-2xl p-2 shadow-2xl z-50 animate-in fade-in zoom-in-95 duration-150 text-right"
-                  dir="rtl"
+                  className="absolute top-full mt-2 end-0 w-64 bg-white border border-slate-200 rounded-2xl p-2 shadow-2xl z-50 animate-in fade-in zoom-in-95 duration-150 text-start"
+                  dir={dir}
                 >
                   <div className="p-3 bg-slate-50 rounded-xl border border-slate-100 mb-1.5 space-y-1">
                     <div className="font-black text-xs text-slate-900 truncate">
                       {currentUser.user_metadata?.full_name || currentUser.email?.split('@')[0]}
                     </div>
-                    <div className="text-[10px] text-slate-500 font-mono truncate">{currentUser.email}</div>
+                    <div className="text-[10px] text-slate-500 font-mono truncate" dir="ltr">{currentUser.email}</div>
                     <div className="pt-1">
-                      <span className="px-2 py-0.5 rounded-md text-[10px] font-black bg-teal-100 text-teal-800 border border-teal-200">
-                        {userRole === 'admin' ? '🛡️ مسؤول النظام (Admin)' : userRole === 'instructor' ? '👨‍🏫 معلم معتمد (Instructor)' : '🎓 حساب طالب (Student)'}
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-black bg-teal-100 text-teal-800 border border-teal-200">
+                        {userRole === 'admin' ? (
+                          <Shield className="w-3 h-3 shrink-0" />
+                        ) : userRole === 'instructor' ? (
+                          <GraduationCap className="w-3 h-3 shrink-0" />
+                        ) : (
+                          <User className="w-3 h-3 shrink-0" />
+                        )}
+                        <span>
+                          {userRole === 'admin'
+                            ? t('nav.role_admin_full', 'System Administrator')
+                            : userRole === 'instructor'
+                              ? t('nav.role_instructor_full', 'Certified Instructor')
+                              : t('nav.role_student_full', 'Student Account')}
+                        </span>
                       </span>
                     </div>
                   </div>
@@ -963,19 +1130,19 @@ function AppContent() {
                         <Link
                           to="/instructor"
                           onClick={() => setIsUserMenuOpen(false)}
-                          className="w-full flex items-center gap-2 p-2 hover:bg-slate-100 rounded-xl transition"
+                          className="w-full flex items-center gap-2 px-2.5 py-2 min-h-[40px] hover:bg-slate-100 rounded-xl transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED]"
                         >
-                          <Sparkles className="w-4 h-4 text-teal-600" />
-                          <span>لوحة تحكم المعلم (Instructor Studio)</span>
+                          <Sparkles className="w-4 h-4 text-teal-600 shrink-0" />
+                          <span className="truncate">{t('nav.instructor_center_hub', 'Teacher & Center Hub')}</span>
                         </Link>
 
                         <Link
                           to={`/instructor/${encodeURIComponent(currentUser.user_metadata?.full_name || currentUser.email?.split('@')[0] || 'instructor')}`}
                           onClick={() => setIsUserMenuOpen(false)}
-                          className="w-full flex items-center gap-2 p-2 hover:bg-slate-100 rounded-xl transition"
+                          className="w-full flex items-center gap-2 px-2.5 py-2 min-h-[40px] hover:bg-slate-100 rounded-xl transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED]"
                         >
-                          <User className="w-4 h-4 text-indigo-600" />
-                          <span>بروفايلي العام للطلاب (Public Profile)</span>
+                          <User className="w-4 h-4 text-indigo-600 shrink-0" />
+                          <span className="truncate">{t('nav.public_profile', 'Public Student Profile')}</span>
                         </Link>
                       </>
                     )}
@@ -984,66 +1151,74 @@ function AppContent() {
                       <Link
                         to="/admin"
                         onClick={() => setIsUserMenuOpen(false)}
-                        className="w-full flex items-center gap-2 p-2 hover:bg-slate-100 rounded-xl transition"
+                        className="w-full flex items-center gap-2 px-2.5 py-2 min-h-[40px] hover:bg-slate-100 rounded-xl transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED]"
                       >
-                        <Shield className="w-4 h-4 text-amber-500" />
-                        <span>لوحة الإدارة والتحكم (Admin Hub)</span>
+                        <Shield className="w-4 h-4 text-amber-500 shrink-0" />
+                        <span className="truncate">{t('nav.admin_control_hub', 'Central Control Hub')}</span>
                       </Link>
                     )}
 
                     {(userRole === 'admin' || userRole === 'instructor' || isAdminMode) && (
                       <button
+                        type="button"
                         onClick={() => {
                           setIsUserMenuOpen(false);
                           setIsAiCreateModalOpen(true);
                         }}
-                        className="w-full flex items-center gap-2 p-2 hover:bg-teal-50 text-teal-700 rounded-xl transition cursor-pointer"
+                        className="w-full flex items-center gap-2 px-2.5 py-2 min-h-[40px] hover:bg-teal-50 text-teal-700 rounded-xl transition-colors duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED]"
                       >
-                        <Sparkles className="w-4 h-4 text-teal-600" />
-                        <span>رفع وتوليد مقرر جديد بالـ AI 📤</span>
+                        <Sparkles className="w-4 h-4 text-teal-600 shrink-0" />
+                        <span className="truncate">{t('store.generate_ai_tooltip', 'Generate new course with AI')}</span>
                       </button>
                     )}
 
                     {userRole === 'admin' && (
                       <button
+                        type="button"
                         onClick={() => {
                           setIsAdminMode(!isAdminMode);
                           setIsUserMenuOpen(false);
                         }}
-                        className="w-full flex items-center justify-between p-2 hover:bg-amber-50 text-amber-900 rounded-xl transition cursor-pointer"
+                        className="w-full flex items-center justify-between px-2.5 py-2 min-h-[40px] hover:bg-amber-50 text-amber-900 rounded-xl transition-colors duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED]"
                       >
-                        <span className="flex items-center gap-2">
-                          <Sliders className="w-4 h-4 text-amber-600" />
-                          <span>التبديل إلى {isAdminMode ? 'وضع الطالب' : 'وضع المسؤول 🛡️'}</span>
+                        <span className="flex items-center gap-2 min-w-0">
+                          <Sliders className="w-4 h-4 text-amber-600 shrink-0" />
+                          <span className="truncate">
+                            {isAdminMode
+                              ? t('nav.switch_to_student', 'Switch to Student Mode')
+                              : t('nav.switch_to_admin', 'Switch to Admin Mode')}
+                          </span>
                         </span>
-                        <span className={`text-[10px] px-1.5 py-0.5 rounded font-black ${isAdminMode ? 'bg-amber-200 text-amber-900' : 'bg-slate-200 text-slate-700'}`}>
-                          {isAdminMode ? 'نشط' : 'معطل'}
+                        <span className={`text-[10px] px-1.5 py-0.5 rounded font-black shrink-0 ${isAdminMode ? 'bg-amber-200 text-amber-900' : 'bg-slate-200 text-slate-700'}`}>
+                          {isAdminMode ? t('nav.active', 'Active') : t('nav.inactive', 'Inactive')}
                         </span>
                       </button>
                     )}
 
                     <button
+                      type="button"
                       onClick={() => {
                         setIsUserMenuOpen(false);
                         setIsSupportModalOpen(true);
                       }}
-                      className="w-full flex items-center gap-2 p-2 hover:bg-slate-100 rounded-xl transition cursor-pointer"
+                      className="w-full flex items-center gap-2 px-2.5 py-2 min-h-[40px] hover:bg-slate-100 rounded-xl transition-colors duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED]"
                     >
-                      <MessageSquare className="w-4 h-4 text-slate-500" />
-                      <span>مركز الشكاوى والدعم الفني</span>
+                      <MessageSquare className="w-4 h-4 text-slate-500 shrink-0" />
+                      <span className="truncate">{t('nav.help_support', 'Help & Support')}</span>
                     </button>
 
                     <div className="border-t border-slate-100 my-1" />
 
                     <button
+                      type="button"
                       onClick={() => {
                         setIsUserMenuOpen(false);
                         handleLogout();
                       }}
-                      className="w-full flex items-center gap-2 p-2 text-rose-600 hover:bg-rose-50 rounded-xl transition cursor-pointer"
+                      className="w-full flex items-center gap-2 px-2.5 py-2 min-h-[40px] text-rose-600 hover:bg-rose-50 rounded-xl transition-colors duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500"
                     >
-                      <LogOut className="w-4 h-4" />
-                      <span>تسجيل الخروج</span>
+                      <LogOut className="w-4 h-4 shrink-0" />
+                      <span className="truncate">{t('nav.sign_out', 'Sign Out')}</span>
                     </button>
                   </div>
                 </div>
@@ -1053,21 +1228,23 @@ function AppContent() {
             <button
               type="button"
               onClick={() => setIsAuthModalOpen(true)}
-              className="hidden md:flex px-4 py-2 bg-gradient-to-r from-[#7C3AED] to-[#0891B2] hover:opacity-95 text-white font-black text-xs rounded-xl shadow-md shadow-violet-600/20 transition-all duration-200 active:scale-95 items-center gap-1.5 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED]"
+              className="hidden lg:flex px-4 py-2 min-h-[44px] bg-gradient-to-r from-[#7C3AED] to-[#0891B2] hover:opacity-95 text-white font-black text-xs rounded-xl shadow-md shadow-violet-600/20 transition-all duration-200 active:scale-95 items-center gap-1.5 whitespace-nowrap cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED]"
             >
-              <User className="w-3.5 h-3.5 text-white" />
-              <span>{t('nav.sign_in', 'تسجيل الدخول')}</span>
+              <User className="w-3.5 h-3.5 text-white shrink-0" />
+              <span>{t('nav.sign_in', 'Sign In')}</span>
             </button>
           )}
 
-          {/* 🍔 UNIFIED MOBILE MENU & PROFILE BUTTON (Single entry point on mobile) */}
+          {/* 🍔 UNIFIED MOBILE & TABLET MENU BUTTON (locked to lg:hidden matching drawer) */}
           <button
+            type="button"
             onClick={() => setIsMobileMenuOpen(!isMobileMenuOpen)}
-            aria-label="القائمة الرئيسية"
-            className="md:hidden p-1.5 sm:p-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-200/80 transition flex items-center gap-1.5 cursor-pointer active:scale-95"
+            aria-label={t('nav.menu_label', 'Main Menu')}
+            aria-expanded={isMobileMenuOpen}
+            className="lg:hidden p-2 min-h-[44px] min-w-[44px] justify-center rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-200/80 transition-colors duration-200 flex items-center gap-1.5 cursor-pointer active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED]"
           >
             {currentUser && (
-              <div className="w-6 h-6 rounded-lg bg-gradient-to-tr from-teal-500 to-indigo-600 text-white flex items-center justify-center font-black text-xs shadow-2xs">
+              <div className="w-6 h-6 rounded-lg bg-gradient-to-tr from-teal-500 to-indigo-600 text-white flex items-center justify-center font-black text-xs shadow-2xs shrink-0">
                 {(currentUser.user_metadata?.full_name || currentUser.email || 'U').charAt(0).toUpperCase()}
               </div>
             )}
@@ -1084,38 +1261,40 @@ function AppContent() {
       {isMobileMenuOpen && (
         <div className="fixed inset-0 z-50 lg:hidden print:hidden" dir={dir}>
           {/* Backdrop Overlay */}
-          <div 
+          <div
             className="fixed inset-0 bg-slate-950/60 backdrop-blur-xs transition-opacity animate-fade-in"
             onClick={() => setIsMobileMenuOpen(false)}
           />
 
           {/* Drawer Panel */}
-          <div className={`fixed inset-y-0 ${dir === 'rtl' ? 'right-0 border-l animate-slide-left' : 'left-0 border-r animate-slide-right'} max-w-xs w-full bg-white shadow-2xl border-slate-200 flex flex-col justify-between overflow-y-auto z-10`}>
-            
+          <div className={`fixed inset-y-0 start-0 border-e ${dir === 'rtl' ? 'animate-slide-left' : 'animate-slide-right'} max-w-xs w-full bg-white shadow-2xl border-slate-200 flex flex-col justify-between overflow-y-auto z-10`}>
+
             <div className="p-5 space-y-5">
               {/* Drawer Top Header */}
-              <div className="flex items-center justify-between pb-4 border-b border-slate-100">
-                <div className="flex items-center gap-2.5">
+              <div className="flex items-center justify-between gap-2 pb-4 border-b border-slate-100">
+                <div className="flex items-center gap-2.5 min-w-0">
                   {platformConfig.brandLogoUrl ? (
-                    <div className="w-9 h-9 rounded-xl bg-white border border-slate-200 shadow-xs flex items-center justify-center p-1 overflow-hidden">
+                    <div className="w-9 h-9 rounded-xl bg-white border border-slate-200 shadow-xs flex items-center justify-center p-1 overflow-hidden shrink-0">
                       <img src={platformConfig.brandLogoUrl} alt={platformConfig.brandName} className="w-full h-full object-contain" />
                     </div>
                   ) : (
-                    <div className="w-9 h-9 bg-gradient-to-tr from-sky-600 to-indigo-600 rounded-xl flex items-center justify-center text-white font-black text-base shadow-sm">
-                      {platformConfig.brandName.charAt(0) || 'أ'}
+                    <div className="w-9 h-9 bg-gradient-to-tr from-[#7C3AED] to-[#0891B2] rounded-xl flex items-center justify-center text-white font-black text-base shadow-sm shrink-0">
+                      {platformConfig.brandName.charAt(0) || 'E'}
                     </div>
                   )}
-                  <div>
-                    <h3 className="font-black text-sm text-slate-900 leading-tight">{platformConfig.brandName}</h3>
-                    <p className="text-[10px] text-slate-500 font-bold">{platformConfig.brandSubtitle}</p>
+                  <div className="min-w-0 text-start">
+                    <h3 className="font-black text-sm text-slate-900 leading-tight truncate">{platformConfig.brandName}</h3>
+                    <p className="text-[10px] text-slate-500 font-bold truncate">{displayBrandSubtitle}</p>
                   </div>
                 </div>
 
-                <div className="flex items-center gap-1.5">
+                <div className="flex items-center gap-1.5 shrink-0">
                   <LanguageSelector />
                   <button
+                    type="button"
                     onClick={() => setIsMobileMenuOpen(false)}
-                    className="p-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-600 transition cursor-pointer"
+                    aria-label={t('common.close', 'Close')}
+                    className="p-2 min-h-[44px] min-w-[44px] flex items-center justify-center rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-600 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED]"
                   >
                     <X className="w-5 h-5" />
                   </button>
@@ -1125,85 +1304,108 @@ function AppContent() {
               {/* USER STATUS CARD (Mobile) */}
               {currentUser ? (
                 <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-2xl space-y-2.5">
-                  <div className="flex items-center justify-between">
-                    <div className="flex items-center gap-2">
-                      <div className="w-8 h-8 rounded-full bg-teal-100 border border-teal-200 text-teal-800 flex items-center justify-center font-black text-xs">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <div className="w-8 h-8 rounded-full bg-teal-100 border border-teal-200 text-teal-800 flex items-center justify-center font-black text-xs shrink-0">
                         {currentUser.email?.charAt(0).toUpperCase() || 'U'}
                       </div>
-                      <div>
+                      <div className="min-w-0 text-start">
                         <div className="font-black text-xs text-slate-900 truncate max-w-[140px]">
                           {currentUser.user_metadata?.full_name || currentUser.email?.split('@')[0]}
                         </div>
-                        <div className="text-[10px] text-slate-500 truncate max-w-[140px]">
+                        <div className="text-[10px] text-slate-500 truncate max-w-[140px]" dir="ltr">
                           {currentUser.email}
                         </div>
                       </div>
                     </div>
-                    <span className="text-[10px] font-black px-2 py-0.5 rounded-md bg-indigo-50 text-indigo-700 border border-indigo-200">
-                      {userRole === 'admin' ? '🛡️ مسؤول' : userRole === 'instructor' ? '👨‍🏫 معلم' : '🎓 طالب'}
+                    <span className="inline-flex items-center gap-1 text-[10px] font-black px-2 py-0.5 rounded-md bg-indigo-50 text-indigo-700 border border-indigo-200 shrink-0">
+                      {userRole === 'admin' ? (
+                        <Shield className="w-3 h-3" />
+                      ) : userRole === 'instructor' ? (
+                        <GraduationCap className="w-3 h-3" />
+                      ) : (
+                        <User className="w-3 h-3" />
+                      )}
+                      <span>
+                        {userRole === 'admin'
+                          ? t('nav.role_admin', 'Admin')
+                          : userRole === 'instructor'
+                            ? t('nav.role_instructor', 'Teacher')
+                            : t('nav.role_student', 'Student')}
+                      </span>
                     </span>
                   </div>
 
                   {userRole === 'admin' && (
                     <button
+                      type="button"
                       onClick={() => setIsAdminMode(!isAdminMode)}
-                      className={`w-full py-1.5 rounded-xl text-xs font-black border transition flex items-center justify-center gap-1.5 cursor-pointer ${
+                      className={`w-full py-2 min-h-[44px] rounded-xl text-xs font-black border transition flex items-center justify-center gap-1.5 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED] ${
                         isAdminMode
                           ? 'bg-amber-100 border-amber-300 text-amber-900'
                           : 'bg-white border-gray-300 text-gray-700 hover:bg-gray-50'
                       }`}
                     >
-                      <Shield className="w-3.5 h-3.5" />
-                      <span>{isAdminMode ? 'وضع المسؤول نشط 🛡️' : 'التحويل لوضع المسؤول'}</span>
+                      <Shield className="w-3.5 h-3.5 shrink-0" />
+                      <span>
+                        {isAdminMode
+                          ? t('nav.admin_mode_active', 'Admin Mode Active')
+                          : t('nav.switch_to_admin', 'Switch to Admin Mode')}
+                      </span>
                     </button>
                   )}
                 </div>
               ) : (
                 <button
+                  type="button"
                   onClick={() => {
                     setIsMobileMenuOpen(false);
                     setIsAuthModalOpen(true);
                   }}
-                  className="w-full py-3 bg-slate-900 hover:bg-slate-800 text-white font-black text-xs rounded-2xl shadow-md transition flex items-center justify-center gap-2 cursor-pointer"
+                  className="w-full py-3 min-h-[44px] bg-slate-900 hover:bg-slate-800 text-white font-black text-xs rounded-2xl shadow-md transition flex items-center justify-center gap-2 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED]"
                 >
-                  <User className="w-4 h-4 text-teal-400" />
-                  <span>تسجيل الدخول / إنشاء حساب</span>
+                  <User className="w-4 h-4 text-teal-400 shrink-0" />
+                  <span>{t('nav.sign_in_register', 'Sign In / Create Account')}</span>
                 </button>
               )}
 
               {/* NAVIGATION LINKS LIST */}
               <div className="space-y-1 text-start">
-                <p className="text-[10px] font-bold text-slate-400 px-3 pb-1">{t('nav.home', 'أقسام المنصة الرئيسية')}</p>
-                
+                <p className="text-[10px] font-bold text-slate-400 px-3 pb-1">{t('nav.platform_sections', 'Main Platform Sections')}</p>
+
                 <Link
                   to="/"
                   onClick={() => setIsMobileMenuOpen(false)}
-                  className={`flex items-center justify-between p-3 rounded-2xl text-xs font-bold transition ${
+                  className={`flex items-center justify-between p-3 min-h-[44px] rounded-2xl text-xs font-bold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED] ${
                     isLandingPage ? 'bg-slate-900 text-white font-black' : 'text-slate-700 hover:bg-slate-100'
                   }`}
                 >
-                  <div className="flex items-center gap-2.5">
-                    <Compass className="w-4 h-4 text-sky-500" />
-                    <span>{t('nav.home', 'الصفحة الرئيسية')}</span>
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <Compass className="w-4 h-4 text-sky-500 shrink-0" />
+                    <span className="truncate">{t('nav.home', 'Home')}</span>
                   </div>
-                  <ChevronLeft className="w-4 h-4 opacity-60" />
+                  <ChevronRight className="w-4 h-4 opacity-60 shrink-0 rtl:rotate-180" />
                 </Link>
 
                 <Link
                   to="/marketplace"
                   onClick={() => setIsMobileMenuOpen(false)}
-                  className={`flex items-center justify-between p-3 rounded-2xl text-xs font-bold transition ${
-                    location.pathname === '/marketplace' ? 'bg-sky-600 text-white font-black' : 'text-slate-700 hover:bg-slate-100'
+                  className={`flex items-center justify-between p-3 min-h-[44px] rounded-2xl text-xs font-bold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED] ${
+                    location.pathname === '/marketplace' || location.pathname.startsWith('/category/')
+                      ? 'bg-sky-600 text-white font-black'
+                      : 'text-slate-700 hover:bg-slate-100'
                   }`}
                 >
-                  <div className="flex items-center gap-2.5">
-                    <ShoppingCart className="w-4 h-4 text-emerald-500" />
-                    <span>{t('nav.marketplace', 'متجر ومكتبة المقررات')}</span>
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <ShoppingCart className="w-4 h-4 text-emerald-500 shrink-0" />
+                    <span className="truncate">{t('nav.marketplace', 'Course Marketplace')}</span>
                   </div>
-                  <span className={`px-2 py-0.5 rounded-full text-[10px] font-black ${
-                    location.pathname === '/marketplace' ? 'bg-sky-700 text-white' : 'bg-slate-100 text-slate-700'
+                  <span className={`px-2 py-0.5 rounded-full text-[10px] font-black shrink-0 ${
+                    location.pathname === '/marketplace' || location.pathname.startsWith('/category/')
+                      ? 'bg-sky-700 text-white'
+                      : 'bg-slate-100 text-slate-700'
                   }`}>
-                    {ebooks.length}
+                    {uiLanguageBooks.length}
                   </span>
                 </Link>
 
@@ -1211,48 +1413,67 @@ function AppContent() {
                   <Link
                     to="/reels"
                     onClick={() => setIsMobileMenuOpen(false)}
-                    className={`flex items-center justify-between p-3 rounded-2xl text-xs font-bold transition ${
+                    className={`flex items-center justify-between p-3 min-h-[44px] rounded-2xl text-xs font-bold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED] ${
                       location.pathname === '/reels' ? 'bg-purple-600 text-white font-black' : 'text-slate-700 hover:bg-purple-50'
                     }`}
                   >
-                    <div className="flex items-center gap-2.5">
-                      <Sparkles className="w-4 h-4 text-purple-500" />
-                      <span>{t('nav.reels', '🎬 ريلز المعرفة والفيديوهات')}</span>
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <Sparkles className="w-4 h-4 text-purple-500 shrink-0" />
+                      <span className="truncate">{t('nav.reels_short', 'Short Reels')}</span>
                     </div>
-                    <ChevronLeft className="w-4 h-4 opacity-60" />
+                    <ChevronRight className="w-4 h-4 opacity-60 shrink-0 rtl:rotate-180" />
                   </Link>
                 )}
+
+                <Link
+                  to="/eshrahly"
+                  onClick={() => setIsMobileMenuOpen(false)}
+                  className={`flex items-center justify-between p-3 min-h-[44px] rounded-2xl text-xs font-bold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED] ${
+                    location.pathname === '/eshrahly' ? 'bg-cyan-600 text-white font-black' : 'text-slate-700 hover:bg-slate-100'
+                  }`}
+                >
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <Brain className="w-4 h-4 text-cyan-600 shrink-0" />
+                    <span className="truncate">{t('nav.eshrahly', 'Eshrahly')}</span>
+                  </div>
+                  <ChevronRight className="w-4 h-4 opacity-60 shrink-0 rtl:rotate-180" />
+                </Link>
 
                 {currentUser && (userRole === 'admin' || userRole === 'instructor' || isAdminMode) && (
                   <Link
                     to={userRole === 'admin' || isAdminMode ? '/admin' : '/instructor'}
                     onClick={() => setIsMobileMenuOpen(false)}
-                    className={`flex items-center justify-between p-3 rounded-2xl text-xs font-bold transition ${
-                      location.pathname === '/admin' || location.pathname === '/instructor' 
-                        ? 'bg-indigo-600 text-white font-black' 
+                    className={`flex items-center justify-between p-3 min-h-[44px] rounded-2xl text-xs font-bold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED] ${
+                      location.pathname === '/admin' || location.pathname === '/instructor'
+                        ? 'bg-indigo-600 text-white font-black'
                         : 'text-indigo-700 bg-indigo-50/70 hover:bg-indigo-100/70 border border-indigo-100'
                     }`}
                   >
-                    <div className="flex items-center gap-2.5">
-                      <Sliders className="w-4 h-4 text-amber-500" />
-                      <span>{userRole === 'admin' || isAdminMode ? 'لوحة التحكم المركزية 🛡️' : 'لوحة المعلم والسنتر ⚡'}</span>
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <Sliders className="w-4 h-4 text-amber-500 shrink-0" />
+                      <span className="truncate">
+                        {userRole === 'admin' || isAdminMode
+                          ? t('nav.admin_control_hub', 'Central Control Hub')
+                          : t('nav.instructor_center_hub', 'Teacher & Center Hub')}
+                      </span>
                     </div>
-                    <ChevronLeft className="w-4 h-4 opacity-60" />
+                    <ChevronRight className="w-4 h-4 opacity-60 shrink-0 rtl:rotate-180" />
                   </Link>
                 )}
 
                 <button
+                  type="button"
                   onClick={() => {
                     setIsMobileMenuOpen(false);
                     setIsSupportModalOpen(true);
                   }}
-                  className="w-full flex items-center justify-between p-3 rounded-2xl text-xs font-bold text-rose-700 bg-rose-50/70 hover:bg-rose-100/70 border border-rose-100 transition cursor-pointer"
+                  className="w-full flex items-center justify-between p-3 min-h-[44px] rounded-2xl text-xs font-bold text-rose-700 bg-rose-50/70 hover:bg-rose-100/70 border border-rose-100 transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500"
                 >
-                  <div className="flex items-center gap-2.5">
-                    <MessageSquare className="w-4 h-4 text-rose-600" />
-                    <span>الشكاوى والدعم الفني 🎫</span>
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <MessageSquare className="w-4 h-4 text-rose-600 shrink-0" />
+                    <span className="truncate">{t('nav.help_support', 'Help & Support')}</span>
                   </div>
-                  <ChevronLeft className="w-4 h-4 opacity-60" />
+                  <ChevronRight className="w-4 h-4 opacity-60 shrink-0 rtl:rotate-180" />
                 </button>
               </div>
             </div>
@@ -1264,28 +1485,29 @@ function AppContent() {
                   href={`https://wa.me/${platformConfig.whatsappNumber.replace(/[^0-9]/g, '')}`}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="flex items-center justify-center gap-2 py-2.5 px-4 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-black rounded-xl shadow-xs transition"
+                  className="flex items-center justify-center gap-2 py-2.5 px-4 min-h-[44px] bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-black rounded-xl shadow-xs transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
                 >
-                  <Phone className="w-3.5 h-3.5" />
-                  <span>تواصل واتساب مع الدعم</span>
+                  <Phone className="w-3.5 h-3.5 shrink-0" />
+                  <span>{t('nav.whatsapp_support', 'WhatsApp Support')}</span>
                 </a>
               )}
 
               {currentUser && (
                 <button
+                  type="button"
                   onClick={() => {
                     setIsMobileMenuOpen(false);
                     handleLogout();
                   }}
-                  className="w-full py-2.5 px-4 rounded-xl border border-rose-200 text-rose-700 hover:bg-rose-50 text-xs font-bold transition flex items-center justify-center gap-2 cursor-pointer"
+                  className="w-full py-2.5 px-4 min-h-[44px] rounded-xl border border-rose-200 text-rose-700 hover:bg-rose-50 text-xs font-bold transition flex items-center justify-center gap-2 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500"
                 >
-                  <LogOut className="w-4 h-4" />
-                  <span>تسجيل الخروج من الحساب</span>
+                  <LogOut className="w-4 h-4 shrink-0" />
+                  <span>{t('nav.sign_out', 'Sign Out')}</span>
                 </button>
               )}
 
               <p className="text-[10px] text-center text-slate-400 font-medium">
-                {platformConfig.copyrightText}
+                {displayCopyright}
               </p>
             </div>
 
@@ -1296,15 +1518,20 @@ function AppContent() {
       <main className="flex-1 w-full">
         <Routes>
           <Route path="/" element={
-            <LandingPageView
-              books={ebooks}
-              onOpenAuth={() => setIsAuthModalOpen(true)}
-            />
+            <ErrorBoundary title={t('nav.error_loading_page', 'Failed to load this page')}>
+              <Suspense fallback={<RouteLoadingFallback message={t('common.loading', 'Loading...')} />}>
+                <LandingPageView
+                  books={ebooks}
+                  onOpenAuth={() => setIsAuthModalOpen(true)}
+                />
+              </Suspense>
+            </ErrorBoundary>
           } />
           <Route path="/marketplace" element={
             <div className="p-4 sm:p-6 max-w-7xl mx-auto w-full space-y-6">
               <MarketplaceView
                 books={ebooks}
+                isLoading={isCatalogLoading}
                 userRole={userRole}
                 isAdminMode={isAdminMode}
                 purchasedBookIds={purchasedBookIds}
@@ -1322,8 +1549,8 @@ function AppContent() {
             </div>
           } />
           <Route path="/eshrahly" element={
-            <ErrorBoundary title="تعذر تحميل استوديو اشرحلي">
-              <Suspense fallback={<RouteLoadingFallback message="جاري تجهيز استوديو اشرحلي..." />}>
+            <ErrorBoundary title={t('routes.error_eshrahly', 'Failed to load Eshrahly Studio')}>
+              <Suspense fallback={<RouteLoadingFallback message={t('routes.loading_eshrahly', 'Preparing Eshrahly Studio...')} />}>
                 <EshrahlyStudioPage
                   books={ebooks}
                   currentUser={currentUser}
@@ -1333,15 +1560,17 @@ function AppContent() {
           } />
           <Route path="/admin" element={
             !currentUser ? (
-              <div className="p-12 text-center bg-white border border-gray-200 rounded-3xl shadow-sm space-y-4 max-w-lg mx-auto my-12" dir="rtl">
+              <div className="p-8 sm:p-12 text-center bg-white border border-gray-200 rounded-3xl shadow-sm space-y-4 max-w-lg mx-auto my-12" dir={dir}>
                 <Shield className="w-12 h-12 text-amber-500 mx-auto" />
-                <h3 className="text-xl font-black text-slate-900">هذه المنطقة مخصصة لإدارة المنصة</h3>
-                <p className="text-xs text-slate-500">يرجى تسجيل الدخول بحساب المسؤول العام للوصول إلى لوحة التحكم المركزية.</p>
+                <h3 className="text-xl font-black text-slate-900">{t('gates.admin_only_title', 'Platform Administration Area')}</h3>
+                <p className="text-xs text-slate-500">{t('gates.admin_only_desc', 'Please sign in with an administrator account to access the central control hub.')}</p>
                 <button
+                  type="button"
                   onClick={() => setIsAuthModalOpen(true)}
-                  className="px-6 py-2.5 bg-slate-900 hover:bg-slate-800 text-white font-black text-xs rounded-xl shadow-md transition cursor-pointer"
+                  className="px-6 py-2.5 min-h-[44px] bg-slate-900 hover:bg-slate-800 text-white font-black text-xs rounded-xl shadow-md transition inline-flex items-center gap-2 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED]"
                 >
-                  تسجيل الدخول الآن 🔑
+                  <KeyRound className="w-4 h-4" />
+                  <span>{t('gates.sign_in_now', 'Sign In Now')}</span>
                 </button>
               </div>
             ) : (userRole === 'instructor' && !isAdminMode) ? (
@@ -1350,8 +1579,8 @@ function AppContent() {
               <Navigate to="/marketplace" replace />
             ) : (
               <div className="p-4 sm:p-6 max-w-7xl mx-auto w-full space-y-6">
-                <ErrorBoundary title="تعذر تحميل لوحة إدارة المنصة / Admin Hub Error">
-                  <Suspense fallback={<RouteLoadingFallback message="جاري تجهيز لوحة إدارة المنصة المركزية..." />}>
+                <ErrorBoundary title={t('routes.error_admin', 'Failed to load Admin Hub')}>
+                  <Suspense fallback={<RouteLoadingFallback message={t('routes.loading_admin', 'Loading Admin Control Hub...')} />}>
                     <AdminInstructorHub
                       books={ebooks}
                       userRole={userRole}
@@ -1371,33 +1600,37 @@ function AppContent() {
           } />
           <Route path="/instructor" element={
             !currentUser ? (
-              <div className="p-12 text-center bg-white border border-gray-200 rounded-3xl shadow-sm space-y-4 max-w-lg mx-auto my-12" dir="rtl">
+              <div className="p-8 sm:p-12 text-center bg-white border border-gray-200 rounded-3xl shadow-sm space-y-4 max-w-lg mx-auto my-12" dir={dir}>
                 <Shield className="w-12 h-12 text-amber-500 mx-auto" />
-                <h3 className="text-xl font-black text-slate-900">هذه المنطقة مخصصة للمعلمين</h3>
-                <p className="text-xs text-slate-500">يرجى تسجيل الدخول بحساب المعلم للوصول إلى استوديو المعلم وإصدار الكروت.</p>
+                <h3 className="text-xl font-black text-slate-900">{t('gates.instructor_login_title', 'Instructors Only Area')}</h3>
+                <p className="text-xs text-slate-500">{t('gates.instructor_login_desc', 'Please sign in with an instructor account to access Teacher Studio and card management.')}</p>
                 <button
+                  type="button"
                   onClick={() => setIsAuthModalOpen(true)}
-                  className="px-6 py-2.5 bg-indigo-600 hover:bg-indigo-500 text-white font-black text-xs rounded-xl shadow-md transition cursor-pointer"
+                  className="px-6 py-2.5 min-h-[44px] bg-indigo-600 hover:bg-indigo-500 text-white font-black text-xs rounded-xl shadow-md transition inline-flex items-center gap-2 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED]"
                 >
-                  تسجيل الدخول كمعلم 👨‍🏫
+                  <GraduationCap className="w-4 h-4" />
+                  <span>{t('gates.sign_in_instructor', 'Sign In as Instructor')}</span>
                 </button>
               </div>
             ) : (userRole === 'student' && !isAdminMode) ? (
-              <div className="p-12 text-center bg-white border border-rose-100 rounded-3xl shadow-sm space-y-4 max-w-lg mx-auto my-12" dir="rtl">
+              <div className="p-8 sm:p-12 text-center bg-white border border-rose-100 rounded-3xl shadow-sm space-y-4 max-w-lg mx-auto my-12" dir={dir}>
                 <Shield className="w-12 h-12 text-rose-500 mx-auto" />
-                <h3 className="text-xl font-black text-slate-900">عفواً، هذه اللوحة مخصصة للمعلمين فقط</h3>
-                <p className="text-xs text-slate-500">حسابك مسجل كطالب. لوحة المعلم مخصصة للمدرسين لنشر المقررات التعليمية وإدارة كروت السنتر.</p>
+                <h3 className="text-xl font-black text-slate-900">{t('gates.instructor_only_title', 'Sorry, this hub is restricted to instructors')}</h3>
+                <p className="text-xs text-slate-500">{t('gates.instructor_only_desc', 'Your account is registered as a student. Teacher Studio is dedicated to instructors publishing courses and managing access cards.')}</p>
                 <button
+                  type="button"
                   onClick={() => navigate('/marketplace')}
-                  className="px-6 py-2.5 bg-teal-600 hover:bg-teal-500 text-white font-black text-xs rounded-xl shadow-md transition cursor-pointer"
+                  className="px-6 py-2.5 min-h-[44px] bg-teal-600 hover:bg-teal-500 text-white font-black text-xs rounded-xl shadow-md transition inline-flex items-center gap-2 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED]"
                 >
-                  تصفح ومتابعة المقررات 📚
+                  <BookOpen className="w-4 h-4" />
+                  <span>{t('gates.browse_courses', 'Browse Courses')}</span>
                 </button>
               </div>
             ) : (
               <div className="p-4 sm:p-6 max-w-7xl mx-auto w-full space-y-6">
-                <ErrorBoundary title="تعذر تحميل استوديو المعلم / Instructor Studio Error">
-                  <Suspense fallback={<RouteLoadingFallback message="جاري تجهيز استوديو المعلم وإدارة الكروت..." />}>
+                <ErrorBoundary title={t('routes.error_instructor', 'Failed to load Instructor Studio')}>
+                  <Suspense fallback={<RouteLoadingFallback message={t('routes.loading_instructor', 'Loading Instructor Studio & Card Manager...')} />}>
                     <AdminInstructorHub
                       books={ebooks}
                       userRole={userRole}
@@ -1416,10 +1649,10 @@ function AppContent() {
             )
           } />
           <Route path="/instructor/:id" element={
-            <ErrorBoundary title="تعذر تحميل الملف التعريفي للمعلم / Instructor Profile Error">
-              <Suspense fallback={<RouteLoadingFallback message="جاري استدعاء بيانات المعلم ومقرراته..." />}>
-                <InstructorProfileRoute 
-                  books={ebooks} 
+            <ErrorBoundary title={t('routes.error_profile', 'Failed to load Instructor Profile')}>
+              <Suspense fallback={<RouteLoadingFallback message={t('routes.loading_profile', 'Loading teacher profile & courses...')} />}>
+                <InstructorProfileRoute
+                  books={ebooks}
                   currentUser={currentUser}
                   userRole={userRole}
                   isAdminMode={isAdminMode}
@@ -1430,8 +1663,8 @@ function AppContent() {
           } />
           <Route path="/book/:id" element={
             <div className="p-4 sm:p-6 max-w-7xl mx-auto w-full space-y-6">
-              <ErrorBoundary title="تعذر تحميل تفاصيل المقرر الدراسي / Book Details Error">
-                <Suspense fallback={<RouteLoadingFallback message="جاري تحضير محتوى المذكرة والدراسة الذكية..." />}>
+              <ErrorBoundary title={t('routes.error_book', 'Failed to load Course Details')}>
+                <Suspense fallback={<RouteLoadingFallback message={t('routes.loading_book', 'Preparing interactive course content...')} />}>
                   <BookDetailsRoute
                     books={ebooks}
                     setEbooks={setEbooks}
@@ -1446,12 +1679,25 @@ function AppContent() {
               </ErrorBoundary>
             </div>
           } />
-          <Route path="/faq" element={<FaqPageView />} />
-          <Route path="/about" element={<AboutPageView />} />
+          <Route path="/faq" element={
+            <ErrorBoundary title={t('nav.error_loading_page', 'Failed to load this page')}>
+              <Suspense fallback={<RouteLoadingFallback message={t('common.loading', 'Loading...')} />}>
+                <FaqPageView />
+              </Suspense>
+            </ErrorBoundary>
+          } />
+          <Route path="/about" element={
+            <ErrorBoundary title={t('nav.error_loading_page', 'Failed to load this page')}>
+              <Suspense fallback={<RouteLoadingFallback message={t('common.loading', 'Loading...')} />}>
+                <AboutPageView />
+              </Suspense>
+            </ErrorBoundary>
+          } />
           <Route path="/category/:categorySlug" element={
             <div className="p-4 sm:p-6 max-w-7xl mx-auto w-full space-y-6">
               <MarketplaceView
                 books={ebooks}
+                isLoading={isCatalogLoading}
                 userRole={userRole}
                 isAdminMode={isAdminMode}
                 purchasedBookIds={purchasedBookIds}
@@ -1469,23 +1715,23 @@ function AppContent() {
             </div>
           } />
           <Route path="/reels" element={
-            <ErrorBoundary title="تعذر تحميل منصة الريلز التعليمية / EduReels Error">
-              <Suspense fallback={<RouteLoadingFallback message="جاري تشغيل منصة الريلز التعليمية الذكية..." />}>
+            <ErrorBoundary title={t('routes.error_reels', 'Failed to load Educational Reels')}>
+              <Suspense fallback={<RouteLoadingFallback message={t('routes.loading_reels', 'Launching Educational Reels...')} />}>
                 <EduReelsFeedView
                   currentUser={currentUser}
                   onBack={() => navigate(-1)}
-                  onOpenBook={(bookId, chapterId) => navigate(`/book/${bookId}`)}
+                  onOpenBook={(bookId) => navigate(`/book/${bookId}`)}
                 />
               </Suspense>
             </ErrorBoundary>
           } />
           <Route path="/book/:bookId/reels" element={
-            <ErrorBoundary title="تعذر تحميل ريلز المذكرة / Book Reels Error">
-              <Suspense fallback={<RouteLoadingFallback message="جاري تحضير فيديوهات وريلز المذكرة..." />}>
+            <ErrorBoundary title={t('routes.error_book_reels', 'Failed to load Course Reels')}>
+              <Suspense fallback={<RouteLoadingFallback message={t('routes.loading_book_reels', 'Loading course video reels...')} />}>
                 <EduReelsFeedView
                   currentUser={currentUser}
                   onBack={() => navigate(-1)}
-                  onOpenBook={(bookId, chapterId) => navigate(`/book/${bookId}`)}
+                  onOpenBook={(bookId) => navigate(`/book/${bookId}`)}
                 />
               </Suspense>
             </ErrorBoundary>
@@ -1495,129 +1741,145 @@ function AppContent() {
 
       {/* GLOBAL SAAS PLATFORM FOOTER (ui-ux-pro-max AI-Native Multi-Column) */}
       {!location.pathname.startsWith('/reels') && !location.pathname.includes('/reels') && (
-        <footer className="bg-[#0B0F19] text-slate-300 text-xs pt-12 pb-20 md:pb-10 border-t border-violet-500/20 print:hidden relative overflow-hidden" dir="rtl">
-          <div className="absolute -top-24 left-1/4 w-80 h-80 bg-[#7C3AED]/10 rounded-full blur-3xl pointer-events-none" />
-          <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 relative z-10 space-y-8">
+        <footer className="bg-[#0B0F19] text-slate-300 text-xs pt-12 pb-20 md:pb-10 border-t border-violet-500/20 print:hidden relative overflow-hidden">
+          <div className="absolute -top-24 start-1/4 w-80 h-80 bg-[#7C3AED]/10 rounded-full blur-3xl pointer-events-none" />
+          <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 relative z-10 space-y-8 text-start">
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-8">
               {/* Brand */}
               <div className="space-y-3 sm:col-span-2 lg:col-span-1">
                 <div className="flex items-center gap-3">
-                  <div className="w-10 h-10 rounded-2xl bg-gradient-to-tr from-[#7C3AED] to-[#0891B2] flex items-center justify-center text-white font-black text-base shadow-lg shadow-violet-600/25">
-                    {platformConfig.brandName.charAt(0) || 'أ'}
+                  <div className="w-10 h-10 rounded-2xl bg-gradient-to-tr from-[#7C3AED] to-[#0891B2] flex items-center justify-center text-white font-black text-base shadow-lg shadow-violet-600/25 shrink-0">
+                    {platformConfig.brandName.charAt(0) || 'E'}
                   </div>
-                  <div>
-                    <p className="font-black text-white text-sm">{platformConfig.brandName}</p>
-                    <p className="text-[11px] text-cyan-300 font-semibold">{platformConfig.brandSubtitle}</p>
+                  <div className="min-w-0">
+                    <p className="font-black text-white text-sm truncate">{platformConfig.brandName}</p>
+                    <p className="text-[11px] text-cyan-300 font-semibold truncate">{displayBrandSubtitle}</p>
                   </div>
                 </div>
                 <p className="text-[11px] text-slate-400 leading-relaxed">
-                  منصة ذكية لتحويل المذكرات والكتب إلى دروس تفاعلية بالصوت والفيديو وبنوك الأسئلة.
+                  {t('footer.description', 'A smart platform transforming textbooks and study notes into interactive audio, video, and quiz-powered courses.')}
                 </p>
               </div>
 
               {/* Platform Links */}
               <div className="space-y-3">
-                <h4 className="font-black text-white text-xs">روابط المنصة</h4>
+                <h4 className="font-black text-white text-xs">{t('footer.platform_links', 'Platform Links')}</h4>
                 <ul className="space-y-2 font-bold">
-                  <li><Link to="/" className="text-slate-400 hover:text-cyan-300 transition-colors">الرئيسية</Link></li>
-                  <li><Link to="/marketplace" className="text-slate-400 hover:text-cyan-300 transition-colors">المتجر والمقررات</Link></li>
-                  <li><Link to="/eshrahly" className="text-slate-400 hover:text-cyan-300 transition-colors">استوديو اشرحلي</Link></li>
-                  <li><Link to="/reels" className="text-slate-400 hover:text-cyan-300 transition-colors">الريلز التعليمية</Link></li>
+                  <li><Link to="/" className="text-slate-400 hover:text-cyan-300 transition-colors">{t('nav.home', 'Home')}</Link></li>
+                  <li><Link to="/marketplace" className="text-slate-400 hover:text-cyan-300 transition-colors">{t('nav.marketplace', 'Course Marketplace')}</Link></li>
+                  <li><Link to="/eshrahly" className="text-slate-400 hover:text-cyan-300 transition-colors">{t('nav.eshrahly_studio', 'Eshrahly Studio')}</Link></li>
+                  <li><Link to="/reels" className="text-slate-400 hover:text-cyan-300 transition-colors">{t('nav.reels_short', 'Short Reels')}</Link></li>
                 </ul>
               </div>
 
               {/* Help & Info */}
               <div className="space-y-3">
-                <h4 className="font-black text-white text-xs">المساعدة والمعلومات</h4>
+                <h4 className="font-black text-white text-xs">{t('footer.help_info', 'Help & Info')}</h4>
                 <ul className="space-y-2 font-bold">
-                  <li><Link to="/faq" className="text-slate-400 hover:text-violet-300 transition-colors">الأسئلة الشائعة</Link></li>
-                  <li><Link to="/about" className="text-slate-400 hover:text-violet-300 transition-colors">عن المنصة</Link></li>
+                  <li><Link to="/faq" className="text-slate-400 hover:text-violet-300 transition-colors">{t('footer.faq', 'FAQ')}</Link></li>
+                  <li><Link to="/about" className="text-slate-400 hover:text-violet-300 transition-colors">{t('footer.about', 'About Platform')}</Link></li>
                   {platformConfig.supportEmail && (
-                    <li><a href={`mailto:${platformConfig.supportEmail}`} className="text-slate-400 hover:text-violet-300 transition-colors">الدعم الفني</a></li>
+                    <li><a href={`mailto:${platformConfig.supportEmail}`} className="text-slate-400 hover:text-violet-300 transition-colors">{t('footer.support', 'Technical Support')}</a></li>
                   )}
                 </ul>
               </div>
 
               {/* Contact / Direct Action */}
               <div className="space-y-3">
-                <h4 className="font-black text-white text-xs">تواصل معنا</h4>
+                <h4 className="font-black text-white text-xs">{t('footer.contact_us', 'Contact Us')}</h4>
                 <div className="flex flex-wrap gap-2">
                   {platformConfig.whatsappNumber && (
                     <a
                       href={`https://wa.me/${platformConfig.whatsappNumber.replace(/[^0-9]/g, '')}`}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="px-4 py-2 rounded-xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 hover:bg-emerald-500/25 font-bold transition-colors inline-flex items-center gap-1.5"
+                      className="px-4 py-2 min-h-[40px] rounded-xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 hover:bg-emerald-500/25 font-bold transition-colors inline-flex items-center gap-1.5"
                     >
-                      <Phone className="w-3.5 h-3.5" />
-                      <span>واتساب المباشر</span>
+                      <Phone className="w-3.5 h-3.5 shrink-0" />
+                      <span>{t('footer.whatsapp_direct', 'Direct WhatsApp')}</span>
                     </a>
                   )}
                   <Link
                     to="/eshrahly"
-                    className="px-4 py-2 rounded-xl bg-gradient-to-r from-[#7C3AED] to-[#0891B2] text-white font-black hover:opacity-95 transition-opacity inline-flex items-center gap-1.5"
+                    className="px-4 py-2 min-h-[40px] rounded-xl bg-gradient-to-r from-[#7C3AED] to-[#0891B2] text-white font-black hover:opacity-95 transition-opacity inline-flex items-center gap-1.5"
                   >
-                    <Sparkles className="w-3.5 h-3.5" />
-                    <span>جرّب اشرحلي</span>
+                    <Sparkles className="w-3.5 h-3.5 shrink-0" />
+                    <span>{t('footer.try_eshrahly', 'Try Eshrahly')}</span>
                   </Link>
                 </div>
               </div>
             </div>
 
-            <div className="pt-6 border-t border-white/10 flex flex-col sm:flex-row items-center justify-between gap-2 text-[11px] text-slate-500">
-              <p>{platformConfig.copyrightText || `جميع الحقوق محفوظة © ${new Date().getFullYear()} لشركة ${platformConfig.companyName}`}</p>
-              <p className="text-slate-400 font-semibold">Powered by Osera AI</p>
+            <div className="pt-6 border-t border-white/10 flex flex-col sm:flex-row items-center justify-between gap-2 text-[11px] text-slate-400">
+              <p>{displayCopyright}</p>
+              <p className="text-slate-400 font-semibold">{t('footer.powered_by', 'Powered by Interactive AI')}</p>
             </div>
           </div>
         </footer>
       )}
 
-      {/* MODALS */}
-      <AuthModal
-        isOpen={isAuthModalOpen}
-        onClose={() => setIsAuthModalOpen(false)}
-        onSuccess={(user, role) => {
-          setCurrentUser(user);
-          setUserRole(role);
-          if (role === 'admin') setIsAdminMode(true);
-        }}
-      />
+      {/* LAZY-MOUNTED MODALS */}
+      {isAuthModalOpen && (
+        <Suspense fallback={null}>
+          <AuthModal
+            isOpen={isAuthModalOpen}
+            onClose={() => setIsAuthModalOpen(false)}
+            onSuccess={(user, role) => {
+              setCurrentUser(user);
+              setUserRole(role);
+              if (role === 'admin') setIsAdminMode(true);
+            }}
+          />
+        </Suspense>
+      )}
 
-      <AddExternalBookModal
-        isOpen={isExternalModalOpen}
-        onClose={() => setIsExternalModalOpen(false)}
-        onAddBook={handleAddExternalBook}
-      />
+      {isExternalModalOpen && (
+        <Suspense fallback={null}>
+          <AddExternalBookModal
+            isOpen={isExternalModalOpen}
+            onClose={() => setIsExternalModalOpen(false)}
+            onAddBook={handleAddExternalBook}
+          />
+        </Suspense>
+      )}
 
       {isAiCreateModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-gray-900/60 backdrop-blur-sm p-3 sm:p-5 overflow-y-auto" dir="rtl">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-gray-900/60 backdrop-blur-sm p-3 sm:p-5 overflow-y-auto" dir={dir}>
           <div className="bg-white border border-gray-200 rounded-3xl p-5 sm:p-7 max-w-2xl w-full max-h-[92vh] overflow-y-auto shadow-2xl relative my-auto custom-scrollbar">
             <button
+              type="button"
               onClick={() => setIsAiCreateModalOpen(false)}
-              className="absolute top-4 left-4 text-gray-400 hover:text-gray-700 p-2 rounded-xl hover:bg-gray-100 transition z-10"
-              title="إغلاق النافذة"
+              className="absolute top-4 end-4 text-gray-400 hover:text-gray-700 p-2 min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl hover:bg-gray-100 transition z-10 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED]"
+              title={t('common.close', 'Close')}
+              aria-label={t('common.close', 'Close')}
             >
               <X className="w-5 h-5" />
             </button>
-            <ContentUploader
-              currentUser={currentUser}
-              userRole={userRole}
-              onConvert={handleConvert}
-              isConverting={isConverting}
-              progressPercent={progressPercent}
-              progressStep={progressStep}
-            />
+            <Suspense fallback={<RouteLoadingFallback minHeight="min-h-[240px]" message={t('common.loading', 'Loading...')} />}>
+              <ContentUploader
+                currentUser={currentUser}
+                userRole={userRole}
+                onConvert={handleConvert}
+                isConverting={isConverting}
+                progressPercent={progressPercent}
+                progressStep={progressStep}
+              />
+            </Suspense>
           </div>
         </div>
       )}
 
       {/* 🎫 SUPPORT & COMPLAINTS MODAL */}
-      <SupportModal
-        isOpen={isSupportModalOpen}
-        onClose={() => setIsSupportModalOpen(false)}
-        currentUser={currentUser}
-        userRole={userRole}
-      />
+      {isSupportModalOpen && (
+        <Suspense fallback={null}>
+          <SupportModal
+            isOpen={isSupportModalOpen}
+            onClose={() => setIsSupportModalOpen(false)}
+            currentUser={currentUser}
+            userRole={userRole}
+          />
+        </Suspense>
+      )}
 
       {/* 🔔 GLOBAL MODERN TOAST NOTIFICATIONS */}
       <ToastContainer />
