@@ -46,10 +46,10 @@ export default function FloatingAudioBar({ onTriggerPlay, chapterTitle }: Floati
   if (!activeId && !isPlaying && !isLoading) {
     if (!onTriggerPlay) return null;
     
-    // Sleek mini floating pill to start listening
+    // Compact corner floating pill to start listening (never overlaps center content)
     return (
       <div
-        className="fixed bottom-16 sm:bottom-6 left-1/2 -translate-x-1/2 z-40 animate-slide-up"
+        className="fixed bottom-20 sm:bottom-5 end-4 z-40 animate-slide-up print:hidden"
         dir={dir}
       >
         <button
@@ -59,14 +59,14 @@ export default function FloatingAudioBar({ onTriggerPlay, chapterTitle }: Floati
           <div className="w-5 h-5 rounded-full bg-teal-500/20 text-teal-400 flex items-center justify-center shrink-0">
             <Volume2 className="w-3 h-3" />
           </div>
-          <span>استمع للشرح صوتياً 🎧</span>
+          <span>{t('book_page.listen_chapter', 'Listen to Lesson')}</span>
         </button>
       </div>
     );
   }
 
   const isHost = activeId?.includes('podcast') || activeId?.includes('host');
-  const title = chapterTitle || (isHost ? 'حوار بودكاست تعليمي' : 'القارئ الصوتي للشرح');
+  const title = chapterTitle || (isHost ? t('book.podcast', 'Podcast') : t('book_page.listen_chapter', 'Audio Reader'));
 
   return (
     <div

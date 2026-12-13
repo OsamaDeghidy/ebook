@@ -20,7 +20,8 @@ export const FullCurriculumExplanation: React.FC<FullCurriculumExplanationProps>
   book,
   currentUser
 }) => {
-  const { dir, t } = useLanguage();
+  const { dir, t, language } = useLanguage();
+  const isAr = language === 'ar';
   const chapters = useMemo(() => book.chapters || [], [book.chapters]);
   const [activeChapterIndex, setActiveChapterIndex] = useState(0);
   const [currentStepIndex, setCurrentStepIndex] = useState(0);
@@ -223,14 +224,16 @@ export const FullCurriculumExplanation: React.FC<FullCurriculumExplanationProps>
             <div className="min-w-0">
               <div className="flex items-center gap-2 flex-wrap">
                 <span className="px-2.5 py-0.5 rounded-full bg-purple-500/20 text-purple-300 text-[10px] font-black border border-purple-500/30">
-                  🚀 مشغل شرح كامل المنهج المتصل ({readyChaptersCount}/{chapters.length} فصول جاهزة)
+                  {isAr
+                    ? `مشغل شرح كامل المنهج المتصل (${readyChaptersCount}/${chapters.length} فصول جاهزة)`
+                    : `Full Curriculum Audio Player (${readyChaptersCount}/${chapters.length} lessons ready)`}
                 </span>
                 <span className="text-[10px] font-bold text-slate-400">
-                  المدة الإجمالية المقدرة: ~{totalCourseDurationMinutes} دقيقة
+                  {isAr ? `المدة الإجمالية المقدرة: ~${totalCourseDurationMinutes} دقيقة` : `Est. total: ~${totalCourseDurationMinutes} min`}
                 </span>
               </div>
-              <h3 className="font-black text-sm sm:text-base text-white mt-1 truncate">
-                {book.title} • الفصل {activeChapterIndex + 1}: {currentChapter?.title}
+              <h3 className="font-black text-sm sm:text-base text-white mt-1 truncate" dir="auto">
+                {book.title} • {isAr ? `الفصل ${activeChapterIndex + 1}` : `Lesson ${activeChapterIndex + 1}`}: {currentChapter?.title}
               </h3>
             </div>
           </div>
@@ -243,7 +246,7 @@ export const FullCurriculumExplanation: React.FC<FullCurriculumExplanationProps>
               className="px-2.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-bold text-slate-200 border border-slate-700 flex items-center gap-1.5 transition cursor-pointer"
             >
               <Sliders className="w-3.5 h-3.5 text-purple-400" />
-              <span className="hidden sm:inline">الأصوات</span>
+              <span className="hidden sm:inline">{isAr ? 'الأصوات' : 'Voices'}</span>
             </button>
 
             {/* PLAY / PAUSE BUTTON */}
@@ -256,7 +259,11 @@ export const FullCurriculumExplanation: React.FC<FullCurriculumExplanationProps>
               }`}
             >
               {isPlaying ? <Pause className="w-4 h-4 fill-current" /> : <Play className="w-4 h-4 fill-current" />}
-              <span>{isPlaying ? 'إيقاف مؤقت' : 'تشغيل المنهج بالكامل'}</span>
+              <span>
+                {isPlaying
+                  ? (isAr ? 'إيقاف مؤقت' : 'Pause')
+                  : (isAr ? 'تشغيل المنهج بالكامل' : 'Play Full Curriculum')}
+              </span>
             </button>
 
             {/* SPEED */}
@@ -272,7 +279,11 @@ export const FullCurriculumExplanation: React.FC<FullCurriculumExplanationProps>
         {/* CHAPTERS MILESTONE PROGRESS BAR */}
         <div className="space-y-1.5 pt-2 border-t border-slate-800/80">
           <div className="flex items-center justify-between text-[11px] font-bold text-slate-300">
-            <span>تقدم المنهج: الفصل {activeChapterIndex + 1} من {chapters.length}</span>
+            <span>
+              {isAr
+                ? `تقدم المنهج: الفصل ${activeChapterIndex + 1} من ${chapters.length}`
+                : `Course Progress: Lesson ${activeChapterIndex + 1} of ${chapters.length}`}
+            </span>
             <span>{Math.round(((activeChapterIndex + 1) / Math.max(1, chapters.length)) * 100)}%</span>
           </div>
           <div className="w-full h-2 bg-slate-800 rounded-full overflow-hidden flex gap-0.5">
@@ -307,9 +318,13 @@ export const FullCurriculumExplanation: React.FC<FullCurriculumExplanationProps>
             <div className="flex items-center gap-2">
               <Sparkles className="w-4 h-4 text-purple-400 shrink-0" />
               <span>
-                {isBatchGenerating 
-                  ? `جاري تجهيز (${batchProgress.current}/${batchProgress.total}): ${batchProgress.currentChapterTitle}...` 
-                  : `يوجد ${chapters.length - readyChaptersCount} فصول لم يتم تجهيز شرحها التفاعلي بعد.`}
+                {isBatchGenerating
+                  ? isAr
+                    ? `جاري تجهيز (${batchProgress.current}/${batchProgress.total}): ${batchProgress.currentChapterTitle}...`
+                    : `Preparing (${batchProgress.current}/${batchProgress.total}): ${batchProgress.currentChapterTitle}...`
+                  : isAr
+                    ? `يوجد ${chapters.length - readyChaptersCount} فصول لم يتم تجهيز شرحها التفاعلي بعد.`
+                    : `${chapters.length - readyChaptersCount} lessons do not have interactive explanations yet.`}
               </span>
             </div>
 
@@ -318,8 +333,12 @@ export const FullCurriculumExplanation: React.FC<FullCurriculumExplanationProps>
               disabled={isBatchGenerating}
               className="px-4 py-1.5 bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-500 hover:to-indigo-500 text-white rounded-xl font-black text-xs transition active:scale-95 disabled:opacity-60 shrink-0 cursor-pointer"
             >
-              {isBatchGenerating ? <RefreshCw className="w-3.5 h-3.5 animate-spin inline ml-1" /> : null}
-              <span>{isBatchGenerating ? 'جاري التجهيز...' : '⚡ تجهيز وتوليد كافة الفصول المتبقية'}</span>
+              {isBatchGenerating ? <RefreshCw className="w-3.5 h-3.5 animate-spin inline me-1" /> : null}
+              <span>
+                {isBatchGenerating
+                  ? (isAr ? 'جاري التجهيز...' : 'Preparing...')
+                  : (isAr ? 'تجهيز وتوليد كافة الفصول المتبقية' : 'Generate Remaining Lessons')}
+              </span>
             </button>
           </div>
         )}

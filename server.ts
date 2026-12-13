@@ -1799,7 +1799,16 @@ app.get("/api/ebooks/:id", async (req, res) => {
   if (!ebook) {
     return res.status(404).json({ error: "Ebook not found" });
   }
-  res.json(withSignedBookMediaUrls(ebook));
+  const payload = JSON.stringify(withSignedBookMediaUrls(ebook));
+  res.setHeader("Cache-Control", "public, max-age=15, stale-while-revalidate=60");
+  res.setHeader("Vary", "Accept-Encoding");
+  res.setHeader("Content-Type", "application/json; charset=utf-8");
+  const acceptEncoding = String(req.headers["accept-encoding"] || "");
+  if (acceptEncoding.includes("gzip")) {
+    res.setHeader("Content-Encoding", "gzip");
+    return res.send(zlib.gzipSync(Buffer.from(payload, "utf-8")));
+  }
+  return res.send(payload);
 });
 
 // 3. Delete ebook and cascade delete all associated reels & assets

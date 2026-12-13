@@ -1094,7 +1094,7 @@ export function ReadSection({ chapter, bookId, isInstructorOrAdmin, isEditMode, 
         gradient: 'from-amber-950 via-amber-900 to-stone-950',
         border: 'border-amber-800/60',
         badgeBg: 'bg-amber-400/20 text-amber-300 border-amber-400/30',
-        badgeText: '📜 لغة عربية وتأصيل لغوي',
+        badgeText: language === 'ar' ? '📜 لغة عربية وتأصيل لغوي' : '📜 Language & Grammar',
         accentBtn: 'bg-amber-400 text-slate-950 hover:bg-amber-300 shadow-amber-400/20',
         progressColor: 'from-amber-500 to-amber-300'
       }
@@ -1257,7 +1257,7 @@ export function ReadSection({ chapter, bookId, isInstructorOrAdmin, isEditMode, 
             </span>
             <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-white/10 text-gray-300 text-[11px] font-mono font-bold border border-white/10">
               <Clock className="w-3 h-3 text-amber-400" />
-              <span>~{estimatedReadingMinutes} دقيقة قراءة</span>
+              <span>~{estimatedReadingMinutes} {language === 'ar' ? 'دقيقة قراءة' : 'min read'}</span>
             </span>
           </div>
           <h3 className="text-xl sm:text-2xl font-black text-white leading-snug">{chapter.title}</h3>
@@ -1277,7 +1277,7 @@ export function ReadSection({ chapter, bookId, isInstructorOrAdmin, isEditMode, 
             title={isZenMode ? "الخروج من وضع التركيز" : "تفعيل وضع التركيز الهادئ (Zen Mode)"}
           >
             {isZenMode ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
-            <span className="hidden sm:inline">{isZenMode ? 'إنهاء التركيز' : 'وضع التركيز 🧘'}</span>
+            <span className="hidden sm:inline">{isZenMode ? t('book_page.exit_focus') : t('book_page.focus_mode')}</span>
           </button>
 
           {/* MASTER AUDIO TRIGGER BUTTON */}
@@ -1294,17 +1294,17 @@ export function ReadSection({ chapter, bookId, isInstructorOrAdmin, isEditMode, 
             {isMasterLoading ? (
               <>
                 <RefreshCw className="w-4 h-4 animate-spin" />
-                <span>جاري المعالجة...</span>
+                <span>{t('common.loading', 'Processing...')}</span>
               </>
             ) : isMasterPlaying ? (
               <>
                 <Square className="w-4 h-4 fill-current" />
-                <span>إيقاف الصوت</span>
+                <span>{t('book_page.stop_audio')}</span>
               </>
             ) : (
               <>
                 <Volume2 className="w-4 h-4" />
-                <span>🎙️ استمع للشرح الصوتي</span>
+                <span>{t('book_page.listen_chapter')}</span>
               </>
             )}
           </button>
@@ -1323,10 +1323,10 @@ export function ReadSection({ chapter, bookId, isInstructorOrAdmin, isEditMode, 
             }`}
           >
             <BookOpen className="w-4 h-4" />
-            <span>📖 صفحات المذكرة الأصلية</span>
+            <span>{language === 'ar' ? 'صفحات المذكرة الأصلية' : 'Booklet Pages'}</span>
             {(chapter as any).pages?.length ? (
               <span className="px-1.5 py-0.2 rounded-md bg-amber-600/20 text-slate-950 text-[10px]">
-                {(chapter as any).pages.length} ص
+                {(chapter as any).pages.length}
               </span>
             ) : null}
           </button>
@@ -1340,7 +1340,7 @@ export function ReadSection({ chapter, bookId, isInstructorOrAdmin, isEditMode, 
             }`}
           >
             <FileText className="w-4 h-4" />
-            <span>📖 النص القرائي للمذكرة</span>
+            <span>{language === 'ar' ? 'النص القرائي للمذكرة' : 'Lesson Reader'}</span>
           </button>
         </div>
 
@@ -1350,10 +1350,13 @@ export function ReadSection({ chapter, bookId, isInstructorOrAdmin, isEditMode, 
             onClick={handleTranscribeFromBooklet}
             disabled={isTranscribing}
             className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 text-slate-950 font-black text-xs transition shadow-xs cursor-pointer disabled:opacity-50"
-            title="استخراج النص القرائي الحقيقي والمطابق لصفحات المذكرة مباشرة من ملف PDF"
           >
             {isTranscribing ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
-            <span>{isTranscribing ? "جاري استخراج نص المذكرة من PDF..." : "🔄 استخراج نص المذكرة الأصلي من PDF"}</span>
+            <span>
+              {isTranscribing
+                ? (language === 'ar' ? 'جاري استخراج نص المذكرة من PDF...' : 'Extracting text from PDF...')
+                : (language === 'ar' ? 'استخراج نص المذكرة الأصلي من PDF' : 'Extract Text from PDF')}
+            </span>
           </button>
         </div>
       </div>
@@ -1653,7 +1656,7 @@ export function ReadSection({ chapter, bookId, isInstructorOrAdmin, isEditMode, 
             {chapter.visualCrops && chapter.visualCrops.length > 0 && (
               <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-black">
                 <ImageIcon className="w-3.5 h-3.5 text-emerald-600" />
-                <span>{chapter.visualCrops.length} رسومات ومخططات من المذكرة</span>
+                <span>{chapter.visualCrops.length} {language === 'ar' ? 'رسومات ومخططات من المذكرة' : 'Course Diagrams & Visuals'}</span>
               </span>
             )}
           </div>

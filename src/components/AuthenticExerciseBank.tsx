@@ -46,7 +46,8 @@ export default function AuthenticExerciseBank({
   gradeLevel = 'الصف الثاني الإعدادي',
   subject = 'اللغة العربية'
 }: AuthenticExerciseBankProps) {
-  const { t, dir } = useLanguage();
+  const { t, dir, language } = useLanguage();
+  const isAr = language === 'ar';
   const [exercises, setExercises] = useState<ExerciseItem[]>([]);
   const [exercisePage, setExercisePage] = useState<any>(null);
   const [exercisePages, setExercisePages] = useState<any[]>([]);
@@ -269,15 +270,17 @@ export default function AuthenticExerciseBank({
           <div className="flex items-center gap-2">
             <span className="px-3 py-1 rounded-full text-xs font-black bg-amber-400 text-slate-950 shadow-xs flex items-center gap-1.5">
               <Zap className="w-3.5 h-3.5 fill-current" />
-              <span>بنك تمارين المذكرة والتصحيح الذكي المباشر</span>
+              <span>{isAr ? 'بنك تمارين المذكرة والتصحيح الذكي المباشر' : 'Booklet Exercise Bank & AI Grading'}</span>
             </span>
             <span className="text-xs text-indigo-300 font-bold hidden sm:inline">
-              تصحيح فوري بمعايير وزارة التربية والتعليم 📝
+              {isAr ? 'تصحيح فوري بمعايير وزارة التربية والتعليم' : 'Instant AI-powered grading & model answers'}
             </span>
           </div>
           <h3 className="text-xl sm:text-2xl font-black text-white">{chapterTitle}</h3>
           <p className="text-xs text-indigo-200">
-            أجب عن الأسئلة، واضغط على "تصحيح إجابتي" ليقوم الذكاء الاصطناعي برصد درجاتك وتوجيهك للإجابة النموذجية.
+            {isAr
+              ? 'أجب عن الأسئلة، واضغط على "تصحيح إجابتي" ليقوم الذكاء الاصطناعي برصد درجاتك وتوجيهك للإجابة النموذجية.'
+              : 'Answer the questions and click "Grade My Answer" for instant AI scoring and step-by-step model explanations.'}
           </p>
 
           {/* Action Buttons for Extracting Questions & Revealing Answers */}
@@ -289,17 +292,23 @@ export default function AuthenticExerciseBank({
               className="px-4 py-2 bg-gradient-to-r from-amber-400 to-orange-400 hover:from-amber-300 hover:to-orange-300 text-slate-950 font-black text-xs rounded-xl transition flex items-center gap-1.5 shadow-md cursor-pointer disabled:opacity-50"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${isGeneratingMore ? 'animate-spin' : ''}`} />
-              <span>{isGeneratingMore ? 'جاري فحص واستخراج الأسئلة...' : '⚡ استخراج أسئلة كافة صفحات التمارين'}</span>
+              <span>
+                {isGeneratingMore
+                  ? (isAr ? 'جاري فحص واستخراج الأسئلة...' : 'Scanning & extracting questions...')
+                  : (isAr ? 'استخراج أسئلة كافة صفحات التمارين' : 'Extract All Exercise Questions')}
+              </span>
             </button>
 
             {/* Manual Page Input Toolbar */}
             <div className="flex items-center gap-1.5 bg-white/10 px-2.5 py-1 rounded-xl border border-white/15">
-              <span className="text-[11px] text-indigo-200 font-bold shrink-0">رقم الصفحة:</span>
+              <span className="text-[11px] text-indigo-200 font-bold shrink-0">
+                {isAr ? 'رقم الصفحة:' : 'Page:'}
+              </span>
               <input
                 type="text"
                 value={manualPageInput}
                 onChange={(e) => setManualPageInput(e.target.value)}
-                placeholder="مثلاً: 12 أو 12-14"
+                placeholder={isAr ? 'مثلاً: 12 أو 12-14' : 'e.g. 12 or 12-14'}
                 className="w-24 px-2 py-0.5 bg-black/40 border border-white/20 rounded-lg text-xs text-white text-center font-bold outline-none focus:border-amber-400 placeholder:text-slate-400"
                 onKeyDown={(e) => e.key === 'Enter' && handleManualPageSubmit()}
               />
@@ -308,10 +317,9 @@ export default function AuthenticExerciseBank({
                 onClick={handleManualPageSubmit}
                 disabled={!manualPageInput.trim() || isGeneratingMore}
                 className="px-2.5 py-1 bg-amber-400 hover:bg-amber-300 disabled:opacity-40 text-slate-950 text-xs font-black rounded-lg transition cursor-pointer flex items-center gap-1"
-                title="جلب ورندرة صفحة التمارين ذات هذا الرقم المطبوع"
               >
                 <Search className="w-3 h-3" />
-                <span>جلب</span>
+                <span>{isAr ? 'جلب' : 'Fetch'}</span>
               </button>
             </div>
 
@@ -321,7 +329,7 @@ export default function AuthenticExerciseBank({
               className="px-3.5 py-2 bg-white/10 hover:bg-white/20 text-white font-bold text-xs rounded-xl transition flex items-center gap-1.5 border border-white/20 cursor-pointer"
             >
               <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
-              <span>💡 حل وإظهار الإجابات النموذجية لجميع الأسئلة</span>
+              <span>{isAr ? 'حل وإظهار الإجابات النموذجية لجميع الأسئلة' : 'Show All Model Answers'}</span>
             </button>
 
             {/* 📤 Upload Exam Sheet Button */}
@@ -344,7 +352,11 @@ export default function AuthenticExerciseBank({
               ) : (
                 <Upload className="w-3.5 h-3.5 text-emerald-200" />
               )}
-              <span>{isUploadingExam ? 'جاري فحص الامتحان...' : '📤 رفع ورقة امتحان أو أسئلة خارجية'}</span>
+              <span>
+                {isUploadingExam
+                  ? (isAr ? 'جاري فحص الامتحان...' : 'Scanning exam sheet...')
+                  : (isAr ? 'رفع ورقة امتحان أو أسئلة خارجية' : 'Upload Exam Sheet / Questions')}
+              </span>
             </button>
           </div>
 

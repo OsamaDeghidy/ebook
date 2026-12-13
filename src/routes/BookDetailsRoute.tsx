@@ -2,33 +2,34 @@ import React, { useState, useEffect, useRef, useMemo, Suspense } from 'react';
 import { useNavigate, useParams, Link } from 'react-router-dom';
 import { BookOpen, ArrowLeft, Brain, HelpCircle, Youtube, Edit, Radio, Sparkles, RefreshCw, Layers, Terminal, Volume2, Eye, EyeOff, Check, Flame, Lock, ShoppingCart, CheckCircle2, ExternalLink, X, Maximize2, Minimize2, ShieldCheck, Shield, Play, Film, Smartphone, QrCode, Trash2, Plus, FlaskConical, FileUp, AlertTriangle } from 'lucide-react';
 import { MarketplaceBook, MindMapNode, Flashcard, Chapter, UserRole, EduReel, EduReelStyle } from '../types';
-import MindMap from '../components/MindMap';
-import QuizSection from '../components/QuizSection';
-import VideoSection from '../components/VideoSection';
-import PodcastLounge from '../components/PodcastLounge';
 import { ReadSection } from '../components/ReadSection';
-import ChapterEditor from '../components/ChapterEditor';
-import FlashcardsSection from '../components/FlashcardsSection';
 import FloatingAudioBar from '../components/FloatingAudioBar';
 import { useGlobalAudio } from '../hooks/useGlobalAudio';
 import { PurchaseModal } from '../components/PurchaseModal';
-import { OmniscientStemAiTutor } from '../components/ai/OmniscientStemAiTutor';
-import { EduReelPlayer } from '../components/reels/EduReelPlayer';
 import { supabase } from '../lib/supabase';
 import { ForensicWatermark } from '../components/security/ForensicWatermark';
 import { ScreenShieldGuard } from '../components/security/ScreenShieldGuard';
 import { SeoStructuredData } from '../components/seo/SeoStructuredData';
-import { InteractiveLessonExplanation } from '../components/interactive/InteractiveLessonExplanation';
-import { FullCurriculumExplanation } from '../components/interactive/FullCurriculumExplanation';
-import { CurriculumMindMap } from '../components/interactive/CurriculumMindMap';
-import { ExplainrooStudioView } from '../components/interactive/ExplainrooStudioView';
 import { BookQrCodeModal } from '../components/common/BookQrCodeModal';
 import { showToast } from '../components/common/Toast';
 import { useLanguage } from '../i18n/LanguageContext';
+import { FlagIcon } from '../components/common/FlagIcon';
 import { ErrorBoundary } from '../components/ErrorBoundary';
 import { RouteLoadingFallback } from '../components/common/RouteLoadingFallback';
 
-// 🚀 Code-split heavy interactive sandbox & lab views
+// 🚀 Code-split heavy secondary tabs so initial lesson load only downloads ReadSection
+const MindMap = React.lazy(() => import('../components/MindMap'));
+const QuizSection = React.lazy(() => import('../components/QuizSection'));
+const VideoSection = React.lazy(() => import('../components/VideoSection'));
+const PodcastLounge = React.lazy(() => import('../components/PodcastLounge'));
+const ChapterEditor = React.lazy(() => import('../components/ChapterEditor'));
+const FlashcardsSection = React.lazy(() => import('../components/FlashcardsSection'));
+const OmniscientStemAiTutor = React.lazy(() => import('../components/ai/OmniscientStemAiTutor').then(m => ({ default: m.OmniscientStemAiTutor })));
+const EduReelPlayer = React.lazy(() => import('../components/reels/EduReelPlayer').then(m => ({ default: m.EduReelPlayer })));
+const InteractiveLessonExplanation = React.lazy(() => import('../components/interactive/InteractiveLessonExplanation').then(m => ({ default: m.InteractiveLessonExplanation })));
+const FullCurriculumExplanation = React.lazy(() => import('../components/interactive/FullCurriculumExplanation').then(m => ({ default: m.FullCurriculumExplanation })));
+const CurriculumMindMap = React.lazy(() => import('../components/interactive/CurriculumMindMap').then(m => ({ default: m.CurriculumMindMap })));
+const ExplainrooStudioView = React.lazy(() => import('../components/interactive/ExplainrooStudioView').then(m => ({ default: m.ExplainrooStudioView })));
 const DynamicDomainSandbox = React.lazy(() => import('../components/DynamicDomainSandbox'));
 const InteractiveLabView = React.lazy(() => import('../components/InteractiveLabView'));
 
@@ -64,7 +65,7 @@ function ExternalBookViewer({
   onPurchaseBook,
   books
 }: ExternalBookViewerProps) {
-  const { dir, t } = useLanguage();
+  const { dir, t, language } = useLanguage();
   const embedUrl = book.preview_video_url ? (
     book.preview_video_url.includes('youtube.com/watch?v=')
       ? book.preview_video_url.replace('watch?v=', 'embed/')
@@ -359,13 +360,15 @@ function ExternalBookViewer({
       )}
 
       {/* 🌟 OMNISCIENT ACADEMIC AI TUTOR (FLOATING CHAT) */}
-      <OmniscientStemAiTutor
-        bookId={book.id}
-        bookTitle={book.title}
-        currentChapterTitle={book.chapters?.[0]?.title || 'المقدمة والتمهيد'}
-        chapterContent={book.chapters?.[0]?.content || book.description || ''}
-        bookCategory={book.category || ''}
-      />
+      <Suspense fallback={null}>
+        <OmniscientStemAiTutor
+          bookId={book.id}
+          bookTitle={book.title}
+          currentChapterTitle={book.chapters?.[0]?.title || book.title}
+          chapterContent={book.chapters?.[0]?.content || book.description || ''}
+          bookCategory={book.category || ''}
+        />
+      </Suspense>
     </div>
   );
 }
@@ -382,20 +385,26 @@ export default function BookDetailsRoute({
 }: BookDetailsRouteProps) {
   const { id } = useParams();
   const navigate = useNavigate();
-  const { dir, t } = useLanguage();
+  const { dir, t, language } = useLanguage();
   const searchParams = new URLSearchParams(window.location.search);
   const initialTab = (searchParams.get('tab') as any) || 'read';
 
   const passedBook = books.find(b => b.id === id);
-  const [localBook, setLocalBook] = useState<any>(null);
+  const [localBook, setLocalBook] = useState<any>(() => {
+    if (!id) return null;
+    try {
+      const cached = sessionStorage.getItem(`book_detail_cache_v1_${id}`);
+      if (cached) return JSON.parse(cached);
+    } catch {}
+    return null;
+  });
   const [isLoadingBook, setIsLoadingBook] = useState(false);
   const book = localBook || passedBook;
 
-  // ⚡ Fast On-Demand Single Book Loader:
-  // If book is not yet in global catalog or has slim chapters, fetch full content in 50ms!
+  // ⚡ Fast On-Demand Single Book Loader with SWR sessionStorage cache
   useEffect(() => {
     if (id && (!passedBook || !passedBook.chapters || passedBook.chapters.length === 0 || !passedBook.chapters[0]?.content)) {
-      setIsLoadingBook(true);
+      if (!localBook) setIsLoadingBook(true);
       fetch(`/api/ebooks/${id}`)
         .then(res => {
           if (!res.ok) throw new Error("Local book fetch failed");
@@ -404,6 +413,9 @@ export default function BookDetailsRoute({
         .then(fullBook => {
           if (fullBook && fullBook.id) {
             setLocalBook(fullBook);
+            try {
+              sessionStorage.setItem(`book_detail_cache_v1_${id}`, JSON.stringify(fullBook));
+            } catch {}
             if (setEbooks) {
               setEbooks(prev => prev.map(b => b.id === fullBook.id ? { ...b, ...fullBook } : b));
             }
@@ -414,6 +426,9 @@ export default function BookDetailsRoute({
             const { data } = await supabase.from('books').select('*').eq('id', id).single();
             if (data) {
               setLocalBook(data);
+              try {
+                sessionStorage.setItem(`book_detail_cache_v1_${id}`, JSON.stringify(data));
+              } catch {}
               if (setEbooks) {
                 setEbooks(prev => prev.map(b => b.id === data.id ? { ...b, ...data } : b));
               }
@@ -1017,32 +1032,30 @@ export default function BookDetailsRoute({
             onClick={() => navigate('/marketplace')}
             className="flex items-center gap-1.5 text-xs font-bold text-gray-500 hover:text-teal-600 transition cursor-pointer"
           >
-            <ArrowLeft className="w-4 h-4" />
-            <span>العودة للمتجر</span>
+            <ArrowLeft className={`w-4 h-4 ${dir === 'rtl' ? 'rotate-180' : ''}`} />
+            <span>{t('book_page.back_to_store')}</span>
           </button>
           <span className="text-gray-300">|</span>
-          <div className="flex items-center gap-2 max-w-[200px] sm:max-w-md">
+          <div className="flex items-center gap-2 max-w-[200px] sm:max-w-md min-w-0">
             <h2 className="text-xs sm:text-sm font-black text-gray-900 truncate">{book.title}</h2>
             {book.author_name && (
               <Link
                 to={`/instructor/${encodeURIComponent(book.author_name)}`}
                 className="hidden md:inline-flex items-center gap-1 text-[11px] text-teal-700 bg-teal-50 hover:bg-teal-100 px-2 py-0.5 rounded-full border border-teal-200 font-bold transition shrink-0"
-                title="زيارة بروفايل المعلم"
+                title={t('book_page.visit_instructor')}
               >
-                <span>👨‍🏫 {book.author_name}</span>
+                <span>{book.author_name}</span>
               </Link>
             )}
             {book.language && book.language !== 'ar' && (
-              <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-sky-50 text-sky-700 border border-sky-200 shrink-0">
-                {book.language === 'en' && '🇬🇧 EN'}
-                {book.language === 'it' && '🇮🇹 IT'}
-                {book.language === 'fr' && '🇫🇷 FR'}
-                {book.language === 'de' && '🇩🇪 DE'}
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-black bg-sky-50 text-sky-700 border border-sky-200 shrink-0">
+                <FlagIcon code={book.language as any} className="w-3.5 h-2.5" />
+                <span className="uppercase">{book.language}</span>
               </span>
             )}
             {book.is_language_learning && (
               <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-indigo-50 text-indigo-700 border border-indigo-200 shrink-0">
-                🎓 دورة لغات
+                {t('book_page.lang_course_badge')}
               </span>
             )}
           </div>
@@ -1053,62 +1066,70 @@ export default function BookDetailsRoute({
           {/* TOGGLE CHAPTERS SIDEBAR BUTTON (DESKTOP & MOBILE) */}
           <button
             onClick={() => setIsDesktopSidebarOpen(!isDesktopSidebarOpen)}
-            className={`hidden lg:flex px-3.5 py-1.5 rounded-xl text-xs font-bold items-center gap-1.5 transition border cursor-pointer ${
+            className={`hidden lg:flex px-3.5 py-1.5 rounded-xl text-xs font-bold items-center gap-1.5 transition border cursor-pointer whitespace-nowrap ${
               isDesktopSidebarOpen
                 ? 'bg-slate-900 text-white border-slate-900 shadow-xs'
                 : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
             }`}
-            title="إظهار / إخفاء الفهرس"
+            title={t('book_page.toggle_toc')}
           >
             <Layers className="w-3.5 h-3.5" />
             <span>
               {isDesktopSidebarOpen
-                ? 'إخفاء الفهرس'
-                : `الفصل ${(book.chapters || []).findIndex(c => c.id === activeChapterId) + 1} من ${book.chapters?.length || 0} 📑`}
+                ? t('book_page.hide_toc')
+                : t('book_page.chapter_progress', 'Lesson {current} of {total}', {
+                    current: (book.chapters || []).findIndex(c => c.id === activeChapterId) + 1,
+                    total: book.chapters?.length || 0,
+                  })}
             </span>
           </button>
 
           <button
             onClick={() => setIsMobileChaptersOpen(true)}
-            className="lg:hidden px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 bg-teal-50 text-teal-800 border border-teal-200 cursor-pointer"
+            className="lg:hidden px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 bg-teal-50 text-teal-800 border border-teal-200 cursor-pointer whitespace-nowrap"
           >
             <Layers className="w-3.5 h-3.5 text-teal-600" />
-            <span>الفصل ({(book.chapters || []).findIndex(c => c.id === activeChapterId) + 1}/{book.chapters?.length || 0}) 📑</span>
+            <span>
+              {t('book_page.chapter_progress', 'Lesson {current} of {total}', {
+                current: (book.chapters || []).findIndex(c => c.id === activeChapterId) + 1,
+                total: book.chapters?.length || 0,
+              })}
+            </span>
           </button>
 
           {/* FOCUS MODE BUTTON */}
           <button
             onClick={() => setIsFocusMode(true)}
-            className="px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 bg-slate-50 hover:bg-slate-100 text-slate-700 border border-slate-200 transition cursor-pointer"
-            title="وضع التركيز والقراءة بدون مشتتات"
+            className="px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 bg-slate-50 hover:bg-slate-100 text-slate-700 border border-slate-200 transition cursor-pointer whitespace-nowrap"
+            title={t('book_page.focus_mode_tooltip')}
           >
             <Maximize2 className="w-3.5 h-3.5 text-slate-600" />
-            <span className="hidden sm:inline">وضع التركيز ⛶</span>
+            <span className="hidden sm:inline">{t('book_page.focus_mode')}</span>
           </button>
 
           {/* QR CODE BUTTON */}
           <button
             onClick={() => setIsQrModalOpen(true)}
-            className="px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 transition bg-slate-50 hover:bg-slate-100 text-slate-700 border border-slate-200 cursor-pointer"
-            title="كود QR لمشاركة الكتاب 📲"
+            className="px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 transition bg-slate-50 hover:bg-slate-100 text-slate-700 border border-slate-200 cursor-pointer whitespace-nowrap"
+            title={t('book_page.qr_tooltip')}
           >
             <QrCode className="w-3.5 h-3.5 text-indigo-600" />
-            <span className="hidden sm:inline">كود QR</span>
+            <span className="hidden sm:inline">{t('book_page.qr_code')}</span>
           </button>
 
           {/* TEACHER EDIT MODE TOGGLE (FOR INSTRUCTORS & ADMINS ONLY) */}
           {isInstructorOrAdmin && (
             <button
               onClick={() => setIsTeacherEditMode(!isTeacherEditMode)}
-              className={`px-3.5 py-1.5 rounded-xl text-xs font-black flex items-center gap-1.5 transition shadow-xs cursor-pointer border ${
+              className={`px-3.5 py-1.5 rounded-xl text-xs font-black flex items-center gap-1.5 transition shadow-xs cursor-pointer border whitespace-nowrap ${
                 isTeacherEditMode
                   ? 'bg-amber-500 text-slate-950 border-amber-600 shadow-md ring-2 ring-amber-400/50'
                   : 'bg-amber-50 text-amber-900 border-amber-300 hover:bg-amber-100'
               }`}
-              title="تفعيل / تعطيل أدوات تعديل المعلم"
+              title={t('book_page.edit_mode_tooltip')}
             >
               <Edit className="w-3.5 h-3.5" />
-              <span>{isTeacherEditMode ? 'وضع التعديل نشط ✏️' : 'وضع التعديل ✏️'}</span>
+              <span>{isTeacherEditMode ? t('book_page.edit_mode_active') : t('book_page.edit_mode')}</span>
             </button>
           )}
 
@@ -1116,22 +1137,22 @@ export default function BookDetailsRoute({
           {isInstructorOrAdmin && isTeacherEditMode && (
             <button
               onClick={handleTogglePublish}
-              className={`px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 transition shadow-xs cursor-pointer ${
+              className={`px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 transition shadow-xs cursor-pointer whitespace-nowrap ${
                 book.is_published
                   ? 'bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100'
                   : 'bg-amber-50 text-amber-800 border border-amber-200 hover:bg-amber-100'
               }`}
-              title="تغيير حالة النشر للطلاب"
+              title={t('book_page.toggle_publish_tooltip')}
             >
               {book.is_published ? (
                 <>
                   <Eye className="w-3.5 h-3.5 text-emerald-600" />
-                  <span>منشور للطلاب</span>
+                  <span>{t('book_page.published_status')}</span>
                 </>
               ) : (
                 <>
                   <EyeOff className="w-3.5 h-3.5 text-amber-600" />
-                  <span>مسودة خاصة</span>
+                  <span>{t('book_page.draft_status')}</span>
                 </>
               )}
             </button>
@@ -1147,8 +1168,8 @@ export default function BookDetailsRoute({
               ⚡
             </div>
             <div>
-              <span className="text-xs font-black text-white block">أدوات تعديل وإدارة المقرر (وضع التعديل مفعل)</span>
-              <span className="text-[10px] text-teal-300">أضف فصولاً جديدة، استكمل المحتوى بالذكاء الاصطناعي، أو عدل نصوص الدروس</span>
+              <span className="text-xs font-black text-white block">{t('book_page.admin_bar_title')}</span>
+              <span className="text-[10px] text-teal-300">{t('book_page.admin_bar_desc')}</span>
             </div>
           </div>
 
@@ -1165,10 +1186,9 @@ export default function BookDetailsRoute({
               onClick={() => attachFileInputRef.current?.click()}
               disabled={isAttachingFile}
               className="px-3 py-1.5 bg-rose-600 hover:bg-rose-500 disabled:opacity-50 text-white rounded-xl text-xs font-black flex items-center gap-1.5 transition shadow-xs active:scale-95 cursor-pointer"
-              title="إرفاق أو استبدال ملف المذكرة الأصلي لاستخراج كافة الفصول والمعايير"
             >
               <FileUp className="w-3.5 h-3.5 text-amber-300" />
-              <span>{isAttachingFile ? 'جاري فحص المذكرة...' : 'إرفاق/تحديث المذكرة الأصلية (PDF) 📎'}</span>
+              <span>{isAttachingFile ? t('book_page.attaching_file') : t('book_page.attach_pdf')}</span>
             </button>
 
             <button
@@ -1176,7 +1196,7 @@ export default function BookDetailsRoute({
               className="px-3 py-1.5 bg-teal-500 hover:bg-teal-400 text-slate-950 rounded-xl text-xs font-black flex items-center gap-1.5 transition shadow-xs active:scale-95 cursor-pointer"
             >
               <Plus className="w-3.5 h-3.5" />
-              <span>إضافة فصل جديد ➕</span>
+              <span>{t('book_page.add_chapter')}</span>
             </button>
 
             <button
@@ -1185,7 +1205,7 @@ export default function BookDetailsRoute({
               className="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white rounded-xl text-xs font-black flex items-center gap-1.5 transition shadow-xs active:scale-95 cursor-pointer"
             >
               <Sparkles className="w-3.5 h-3.5 text-amber-300" />
-              <span>{isExpandingChapters ? 'جاري الاستكمال...' : 'استكمال بالـ AI 📤'}</span>
+              <span>{isExpandingChapters ? t('book_page.expanding_chapters') : t('book_page.expand_ai')}</span>
             </button>
 
             <button
@@ -1194,7 +1214,7 @@ export default function BookDetailsRoute({
               className="px-3 py-1.5 bg-white/10 hover:bg-white/20 text-white border border-white/15 rounded-xl text-xs font-bold flex items-center gap-1.5 transition active:scale-95 cursor-pointer disabled:opacity-50"
             >
               <HelpCircle className="w-3.5 h-3.5 text-amber-300" />
-              <span>{isGeneratingAiQuestions ? 'جاري التوليد...' : 'توليد أسئلة للفصل ❓'}</span>
+              <span>{isGeneratingAiQuestions ? t('book_page.generating_questions') : t('book_page.generate_questions')}</span>
             </button>
 
             <button
@@ -1204,7 +1224,7 @@ export default function BookDetailsRoute({
               }`}
             >
               <Edit className="w-3.5 h-3.5" />
-              <span>محرر الفصول الشامل ✏️</span>
+              <span>{t('book_page.full_editor')}</span>
             </button>
           </div>
         </div>
@@ -1223,9 +1243,9 @@ export default function BookDetailsRoute({
               <AlertTriangle className="w-5 h-5 text-amber-600" />
             </div>
             <div>
-              <h4 className="text-xs sm:text-sm font-black text-amber-900">المقرر يحتاج إلى ربط ملف المذكرة الأصلية (PDF)</h4>
+              <h4 className="text-xs sm:text-sm font-black text-amber-900">{t('book_page.missing_pdf_title')}</h4>
               <p className="text-[11px] text-amber-800/80 mt-0.5">
-                لم يتم ربط ملف الـ PDF الأصلي أو أن الفهرس لم يكتمل بعد. ارفع ملف المذكرة ليقوم النظام بقراءة الفهرس كاملاً وتوليد باقي الفصول طبقاً للمحتوى الحقيقي.
+                {t('book_page.missing_pdf_desc')}
               </p>
             </div>
           </div>
@@ -1235,7 +1255,7 @@ export default function BookDetailsRoute({
             className="px-4 py-2 bg-amber-500 hover:bg-amber-600 text-slate-950 rounded-xl text-xs font-black shrink-0 transition active:scale-95 cursor-pointer flex items-center justify-center gap-2 shadow-xs"
           >
             <FileUp className="w-4 h-4" />
-            <span>{isAttachingFile ? 'جاري الفحص والربط...' : 'إرفاق ملف المذكرة الآن 📎'}</span>
+            <span>{isAttachingFile ? t('book_page.checking_attach') : t('book_page.attach_now')}</span>
           </button>
         </div>
       )}
@@ -1251,7 +1271,7 @@ export default function BookDetailsRoute({
             }`}
           >
             <BookOpen className="w-3.5 h-3.5" />
-            <span>{t('book.read', 'قراءة الدرس 📖')}</span>
+            <span>{t('book_page.tab_read')}</span>
           </button>
 
           {/* TAB 2: INTERACTIVE LABS & ACTIVITIES */}
@@ -1262,7 +1282,7 @@ export default function BookDetailsRoute({
             }`}
           >
             <FlaskConical className="w-3.5 h-3.5" />
-            <span>{t('book.sandbox', 'النشاط والمعمل التفاعلي 🧪')}</span>
+            <span>{t('book_page.tab_labs')}</span>
           </button>
 
           {/* TAB 3: OSERA AI STUDIO LAB / شرح الدرس */}
@@ -1278,7 +1298,7 @@ export default function BookDetailsRoute({
             }`}
           >
             <Sparkles className="w-3.5 h-3.5" />
-            <span>{t('book.interactive_lesson', 'شرح الدرس 🎬')}</span>
+            <span>{t('book_page.tab_osera_ai')}</span>
           </button>
 
           {/* TAB 4: FULL CURRICULUM EXPLANATION & MINDMAP */}
@@ -1289,7 +1309,7 @@ export default function BookDetailsRoute({
             }`}
           >
             <Layers className="w-3.5 h-3.5" />
-            <span>{t('book.interactive_curriculum', 'شرح وخريطة المنهج 🗺️')}</span>
+            <span>{t('book_page.tab_mindmap')}</span>
           </button>
 
           {/* TAB 5: VIDEOS */}
@@ -1300,7 +1320,7 @@ export default function BookDetailsRoute({
             }`}
           >
             <Film className="w-3.5 h-3.5" />
-            <span>{t('book.videos', 'مكتبة الفيديوهات 🎥')}</span>
+            <span>{t('book_page.tab_videos')}</span>
           </button>
 
           {/* TAB 6: PRACTICE & ASSESSMENT */}
@@ -1311,7 +1331,7 @@ export default function BookDetailsRoute({
             }`}
           >
             <HelpCircle className="w-3.5 h-3.5" />
-            <span>{t('book.quiz', 'التقييم والمذاكرة 📝')}</span>
+            <span>{t('book_page.tab_practice')}</span>
           </button>
 
           {/* TAB 7: TEACHER CONTENT EDITOR (Only visible in Teacher Edit Mode) */}
@@ -1327,7 +1347,7 @@ export default function BookDetailsRoute({
                 }`}
               >
                 <Edit className="w-3.5 h-3.5" />
-                <span>{t('book.editor', 'تعديل المحتوى ✏️')}</span>
+                <span>{t('book_page.tab_editor')}</span>
               </button>
             </>
           )}
@@ -1344,10 +1364,13 @@ export default function BookDetailsRoute({
               <div className="flex items-center justify-between border-b border-gray-100 pb-3">
                 <h3 className="font-bold text-gray-900 text-sm flex items-center gap-2">
                   <Layers className="w-4 h-4 text-teal-600" />
-                  <span>فهرس فصول الكتاب</span>
+                  <span>{t('book_page.toc_title')}</span>
                 </h3>
                 <span className="text-[11px] font-bold px-2.5 py-0.5 bg-teal-50 text-teal-700 rounded-full">
-                  {completedChapterIds.length}/{book.chapters?.length || 0} مكتمل
+                  {t('book_page.completed_ratio', '{done}/{total} completed', {
+                    done: completedChapterIds.length,
+                    total: book.chapters?.length || 0,
+                  })}
                 </span>
               </div>
 
@@ -1361,16 +1384,15 @@ export default function BookDetailsRoute({
                       title="إضافة فصل جديد للكتاب"
                     >
                       <Plus className="w-3.5 h-3.5 text-teal-600" />
-                      <span>إضافة فصل ➕</span>
+                      <span>{t('book_page.add_chapter')}</span>
                     </button>
                     <button
                       onClick={handleExpandChapters}
                       disabled={isExpandingChapters}
                       className="py-1.5 px-2.5 bg-indigo-50 hover:bg-indigo-100 disabled:opacity-50 text-indigo-800 rounded-xl text-[11px] font-black transition flex items-center justify-center gap-1 border border-indigo-200 cursor-pointer"
-                      title="استكمال فصول المنهج بالذكاء الاصطناعي"
                     >
                       <Sparkles className="w-3.5 h-3.5 text-indigo-600" />
-                      <span>{isExpandingChapters ? 'جاري الاستكمال...' : 'استكمال بالـ AI 📤'}</span>
+                      <span>{isExpandingChapters ? t('book_page.expanding_chapters') : t('book_page.expand_ai')}</span>
                     </button>
                   </div>
                 )}
@@ -1411,7 +1433,7 @@ export default function BookDetailsRoute({
                           className={`p-0.5 rounded-full transition ${
                             isCompleted ? (isSelected ? 'text-white' : 'text-emerald-600') : (isSelected ? 'text-teal-200' : 'text-slate-300 hover:text-slate-500')
                           }`}
-                          title={isCompleted ? 'فصل مكتمل ✓' : 'تحديد كمكتمل'}
+                          title={isCompleted ? t('book_page.chapter_completed') : t('book_page.mark_completed')}
                         >
                           <CheckCircle2 className={`w-4 h-4 ${isCompleted ? 'fill-current' : ''}`} />
                         </button>
@@ -1430,7 +1452,7 @@ export default function BookDetailsRoute({
                             className={`p-1 rounded-lg transition ${
                               isSelected ? 'text-teal-200 hover:text-white hover:bg-teal-700' : 'text-slate-400 hover:text-rose-600 hover:bg-slate-100'
                             }`}
-                            title="حذف هذا الفصل"
+                            title={t('book_page.delete_chapter')}
                           >
                             <Trash2 className="w-3.5 h-3.5" />
                           </button>
@@ -1495,7 +1517,7 @@ export default function BookDetailsRoute({
               <div className="flex items-center justify-between border-b border-gray-100 pb-3 sticky top-0 bg-white z-10">
                 <h3 className="font-black text-gray-900 text-sm flex items-center gap-2">
                   <Layers className="w-4 h-4 text-teal-600" />
-                  <span>فهرس فصول الكتاب</span>
+                  <span>{t('book_page.toc_title')}</span>
                 </h3>
                 <button
                   onClick={() => setIsMobileChaptersOpen(false)}
@@ -1574,7 +1596,7 @@ export default function BookDetailsRoute({
                             className={`p-1 rounded-lg transition ${
                               isSelected ? 'text-teal-200 hover:text-white hover:bg-teal-700' : 'text-slate-400 hover:text-rose-600 hover:bg-slate-100'
                             }`}
-                            title="حذف هذا الفصل"
+                            title={t('book_page.delete_chapter')}
                           >
                             <Trash2 className="w-3.5 h-3.5" />
                           </button>
@@ -1631,16 +1653,17 @@ export default function BookDetailsRoute({
 
               <button
                 onClick={() => setIsMobileChaptersOpen(false)}
-                className="w-full py-3 bg-slate-900 text-white font-black text-xs rounded-2xl transition"
+                className="w-full py-3 bg-slate-900 text-white font-black text-xs rounded-2xl transition cursor-pointer"
               >
-                إغلاق والعودة للقراءة الكاملة
+                {t('common.close', 'Close')}
               </button>
             </div>
           </div>
         )}
 
         {/* 📖 ACTIVE CHAPTER CONTENT CONTAINER (100% WIDTH WHEN SIDEBAR IS HIDDEN) */}
-        <div className="flex-1 w-full space-y-6">
+        <div className="flex-1 w-full min-w-0 space-y-6">
+        <Suspense fallback={<RouteLoadingFallback message={t('book_page.loading_course')} />}>
 
         {activeTab === 'read' && activeChapter && (
           <ScreenShieldGuard>
@@ -1720,7 +1743,7 @@ export default function BookDetailsRoute({
                 }`}
               >
                 <HelpCircle className="w-3.5 h-3.5" />
-                <span>اختبارات وتمارين 📝 ({Array.isArray(activeChapter.quiz) ? activeChapter.quiz.length : 0})</span>
+                <span>{language === 'ar' ? 'اختبارات وتمارين' : 'Quizzes & Practice'} ({Array.isArray(activeChapter.quiz) ? activeChapter.quiz.length : 0})</span>
               </button>
 
               <button
@@ -1732,7 +1755,7 @@ export default function BookDetailsRoute({
                 }`}
               >
                 <Layers className="w-3.5 h-3.5" />
-                <span>بطاقات استذكار 📇 ({Array.isArray(activeChapter.flashcards) ? activeChapter.flashcards.length : (activeChapter.concepts?.length || 0)})</span>
+                <span>{language === 'ar' ? 'بطاقات استذكار' : 'Flashcards'} ({Array.isArray(activeChapter.flashcards) ? activeChapter.flashcards.length : (activeChapter.concepts?.length || 0)})</span>
               </button>
 
               <button
@@ -2180,6 +2203,7 @@ export default function BookDetailsRoute({
           />
         )}
 
+        </Suspense>
         </div>
       </div>
 
@@ -2200,13 +2224,15 @@ export default function BookDetailsRoute({
       )}
 
       {/* 🌟 OMNISCIENT ACADEMIC AI TUTOR (FLOATING CHAT) */}
-      <OmniscientStemAiTutor
-        bookId={book.id}
-        bookTitle={book.title}
-        currentChapterTitle={activeChapter?.title || 'الفصل الحالي'}
-        chapterContent={activeChapter?.content || ''}
-        bookCategory={book.category || ''}
-      />
+      <Suspense fallback={null}>
+        <OmniscientStemAiTutor
+          bookId={book.id}
+          bookTitle={book.title}
+          currentChapterTitle={activeChapter?.title || book.title}
+          chapterContent={activeChapter?.content || ''}
+          bookCategory={book.category || ''}
+        />
+      </Suspense>
 
       {/* 📲 BOOK SMART QR CODE MODAL */}
       <BookQrCodeModal

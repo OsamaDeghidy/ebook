@@ -35,7 +35,8 @@ export default function AuthenticBookletViewer({
   onPlayAudio,
   isAudioPlaying
 }: AuthenticBookletViewerProps) {
-  const { dir, t } = useLanguage();
+  const { dir, t, language } = useLanguage();
+  const isAr = language === 'ar';
   const [pages, setPages] = useState<BookletPage[]>([]);
   const [activePageIndex, setActivePageIndex] = useState(0);
   const [isLoading, setIsLoading] = useState(true);
@@ -182,43 +183,43 @@ export default function AuthenticBookletViewer({
             <div className="flex items-center gap-2">
               <span className="text-xs font-black text-slate-900">
                 {totalPages > 0 
-                  ? `صفحة ${activePageIndex + 1} من ${totalPages}` 
-                  : 'صفحات المذكرة الأصلية المعتمدة'}
+                  ? (isAr ? `صفحة ${activePageIndex + 1} من ${totalPages}` : `Page ${activePageIndex + 1} of ${totalPages}`)
+                  : (isAr ? 'صفحات المذكرة الأصلية المعتمدة' : 'Original Booklet Pages')}
               </span>
               {activePage?.pageNumber && (
                 <span className="px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 text-[10px] font-black border border-indigo-200">
-                  صفحة المذكرة: {activePage.pageNumber}
+                  {isAr ? `صفحة المذكرة: ${activePage.pageNumber}` : `Booklet p.${activePage.pageNumber}`}
                 </span>
               )}
             </div>
-            <p className="text-[11px] text-gray-500 truncate max-w-xs sm:max-w-md">
-              {chapterTitle} {startPage && endPage ? `(من صفحة ${startPage} إلى ${endPage})` : ''}
+            <p className="text-[11px] text-gray-500 truncate max-w-xs sm:max-w-md" dir="auto">
+              {chapterTitle} {startPage && endPage ? (isAr ? `(من صفحة ${startPage} إلى ${endPage})` : `(p.${startPage}–${endPage})`) : ''}
             </p>
           </div>
         </div>
 
         {/* Action Controls */}
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 flex-wrap">
           
           {/* 🎚️ Optical Page Offset Calibrator */}
-          <div className="flex items-center bg-indigo-50 border border-indigo-200 rounded-xl p-1 text-xs gap-1" title="محاذاة بصرية تلقائية للنواة مع إمكانية الضبط الدقيق">
+          <div className="flex items-center bg-indigo-50 border border-indigo-200 rounded-xl p-1 text-xs gap-1" title={isAr ? 'محاذاة بصرية تلقائية' : 'Page alignment offset'}>
             <button
               onClick={() => handleAdjustOffset(-1)}
               disabled={isCalibrating}
               className="px-2 py-0.5 bg-white hover:bg-indigo-100 text-indigo-800 rounded-lg font-black transition cursor-pointer disabled:opacity-40"
-              title="تأخير صفحة واحدة (-1)"
+              title="-1"
             >
               -1
             </button>
             <span className="text-[10px] font-bold text-indigo-900 px-1.5 font-mono flex items-center gap-1">
-              <span>🎯 محاذاة:</span>
+              <span>{isAr ? 'محاذاة:' : 'Offset:'}</span>
               <span>{pageOffset >= 0 ? `+${pageOffset}` : pageOffset}</span>
             </span>
             <button
               onClick={() => handleAdjustOffset(+1)}
               disabled={isCalibrating}
               className="px-2 py-0.5 bg-white hover:bg-indigo-100 text-indigo-800 rounded-lg font-black transition cursor-pointer disabled:opacity-40"
-              title="تقديم صفحة واحدة (+1)"
+              title="+1"
             >
               +1
             </button>
@@ -265,7 +266,7 @@ export default function AuthenticBookletViewer({
               title="استمع للشرح الصوتي أثناء مطالعة الصفحة الأصلية"
             >
               <Volume2 className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">{isAudioPlaying ? 'إيقاف الصوت' : 'استماع للشرح'}</span>
+              <span className="hidden sm:inline">{isAudioPlaying ? t('book_page.stop_audio') : t('book_page.listen_chapter')}</span>
             </button>
           )}
 
@@ -273,7 +274,7 @@ export default function AuthenticBookletViewer({
           <button
             onClick={() => setIsFullscreen(!isFullscreen)}
             className="p-2 bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-xl transition cursor-pointer"
-            title={isFullscreen ? 'الخروج من ملء الشاشة' : 'عرض بملء الشاشة'}
+            title={isFullscreen ? 'Exit fullscreen' : 'Fullscreen'}
           >
             {isFullscreen ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
           </button>
@@ -285,7 +286,7 @@ export default function AuthenticBookletViewer({
               className="px-3.5 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-black shadow-xs transition flex items-center gap-1.5 cursor-pointer"
             >
               <FileText className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">التفكيك الذكي للفقرات 📝</span>
+              <span className="hidden sm:inline">{isAr ? 'التفكيك الذكي للفقرات' : 'Smart Reader'}</span>
             </button>
           )}
         </div>
