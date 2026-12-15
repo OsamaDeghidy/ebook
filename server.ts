@@ -866,10 +866,9 @@ const LITE_MODELS = [
 ];
 
 const REASONING_STRUCTURED_MODELS = [
-  "gemini-3.8-flash",
-  "gemini-4-hydrogen",
   "gemini-3-flash-preview",
-  "gemini-3.5-flash-lite"
+  "gemini-3.5-flash-lite",
+  "gemini-3.8-flash"
 ];
 
 const IMAGE_MODELS = [
@@ -2186,7 +2185,8 @@ app.post("/api/ebooks/:id/exams/generate", async (req, res) => {
         contextText,
         questionCount,
         grade_level: book.grade_level,
-        category: book.category
+        category: book.category,
+        bookLanguage: book.language
       });
 
       const examSchema = {
@@ -3304,6 +3304,17 @@ ${hasAvailableFigures ? '      "layoutType": "booklet_crop_focus",\n      "image
 4. إيقاع غني لا قصير: لا تُقصِّر الفيديو قسراً. حافظ على عمق المحتوى للدروس الطويلة (حتى 10 دقائق) مع كثافة عالية: فكرة جديدة وإضافة بصرية كل 3 إلى 4 ثوانٍ. للفيديو الطويل زد عدد المشاهد لا طول المشهد الفارغ.
 5. اجعل العنوان سؤالاً أو مفهوماً علمياً مباشراً، بلا أسماء هيكل.
 `;
+  const bookLang = String(book?.language || '').toLowerCase();
+  const isArabicBook = bookLang ? bookLang === 'ar' : /[\u0600-\u06FF]/.test(`${book?.title || ''} ${chapter?.title || ''}`);
+  if (!isArabicBook) {
+    const targetLangName = bookLang === 'fr' ? 'French' : bookLang === 'de' ? 'German' : bookLang === 'it' ? 'Italian' : 'English';
+    prompt = `CRITICAL OUTPUT LANGUAGE MANDATE:
+This course and lesson are in ${targetLangName}. Even though the prompt instructions below are written in Arabic, you MUST write EVERY SINGLE text field in your JSON output ("title", scene "title", "narration", "subtitle", "cards", "diagramNodes", "diagramEdges", "steps", "labels", "callout", "quizOptions", "explanation") strictly in ${targetLangName} ONLY. ZERO Arabic words or characters anywhere in the JSON output!
+
+${prompt}
+
+FINAL REMINDER: Output 100% in ${targetLangName} ONLY. Do NOT output any Arabic text in titles, diagram nodes, labels, cards, or narration.`;
+  }
   return prompt;
 }
 
@@ -4420,9 +4431,21 @@ export async function generateLessonVideoCore(params: {
         const wavPath = path.join(voiceDir, `${sc.id}.wav`);
         const jsonPath = path.join(voiceDir, `${sc.id}.json`);
 
+        // Detect scene language so English/foreign lessons get native voiceover, not Arabic!
+        const hasArChars = /[\u0600-\u06FF]/.test(sceneText);
+        const targetBookLang = String(book?.language || "").toLowerCase();
+        const useArabicTts = hasArChars || (targetBookLang === "ar" && !/[a-zA-Z]{4,}/.test(sceneText));
+        const isFemaleVoice = voice.includes("Aoede") || voice.includes("Kore") || voice.includes("Journey-F") || voice.includes("Salma") || voice.includes("Zariyah");
+        const ttsLangCode = useArabicTts
+          ? "ar-XA"
+          : targetBookLang === "fr" ? "fr-FR" : targetBookLang === "de" ? "de-DE" : targetBookLang === "it" ? "it-IT" : "en-US";
+        const effectiveCloudVoice = useArabicTts
+          ? voice
+          : (isFemaleVoice ? `${ttsLangCode}-Chirp3-HD-Aoede` : `${ttsLangCode}-Chirp3-HD-Fenrir`);
+
         // Provider A: Google Cloud TTS (LINEAR16 -> valid WAV), 25s timeout + 1 retry.
         try {
-          wavOrMp3Buffer = await synthesizeGoogleCloudTTS(sceneText, voice, "ar-XA", "LINEAR16");
+          wavOrMp3Buffer = await synthesizeGoogleCloudTTS(sceneText, effectiveCloudVoice, ttsLangCode, "LINEAR16");
           if (wavOrMp3Buffer && wavOrMp3Buffer.length > 44) {
             providerUsed = "Google Cloud TTS";
           } else {
@@ -4455,12 +4478,20 @@ export async function generateLessonVideoCore(params: {
         // after EDGE_TTS_FAIL_THRESHOLD consecutive failures we skip EdgeTTS for EDGE_TTS_COOLDOWN_MS.
         if ((!wavOrMp3Buffer || wavOrMp3Buffer.length <= 44) && Date.now() >= edgeTtsCooldownUntil) {
           try {
-            const isFemale = voice.includes("Aoede") || voice.includes("Kore") || voice.includes("Journey-F") || voice.includes("Salma") || voice.includes("Zariyah");
-            const edgeVoice = isFemale ? "ar-SA-ZariyahNeural" : "ar-SA-HamedNeural";
+            const edgeVoice = useArabicTts
+              ? (isFemaleVoice ? "ar-SA-ZariyahNeural" : "ar-SA-HamedNeural")
+              : ttsLangCode === "fr-FR"
+                ? (isFemaleVoice ? "fr-FR-DeniseNeural" : "fr-FR-HenriNeural")
+                : ttsLangCode === "de-DE"
+                  ? (isFemaleVoice ? "de-DE-KatjaNeural" : "de-DE-ConradNeural")
+                  : ttsLangCode === "it-IT"
+                    ? (isFemaleVoice ? "it-IT-ElsaNeural" : "it-IT-DiegoNeural")
+                    : (isFemaleVoice ? "en-US-AvaNeural" : "en-US-AndrewNeural");
+            const edgeLang = useArabicTts ? "ar-SA" : ttsLangCode;
             const tempEdgeFile = path.join(voiceDir, `${sc.id}_edge_fallback.mp3`);
             const tts = new EdgeTTS({
               voice: edgeVoice,
-              lang: "ar-SA",
+              lang: edgeLang,
               outputFormat: "audio-24khz-48kbitrate-mono-mp3",
               timeout: 8000
             });
@@ -4738,22 +4769,31 @@ export async function generateLessonVideoCore(params: {
     if (!Array.isArray(chapter.explainrooVideos)) chapter.explainrooVideos = [];
     chapter.explainrooVideos = [newVideoItem, ...chapter.explainrooVideos.filter((v: any) => v.id !== videoInstanceId && v.videoUrl !== videoUrl && v.url !== videoUrl)];
 
-    // Update ebooks-db.json and MANDATORY await sync to Supabase for durability
+    // Update BOTH in-memory `ebooks` AND disk `ebooks-db.json` + Supabase for immediate visibility without restart
+    const syncVideoIntoBookObj = (bObj: any) => {
+      if (!bObj) return;
+      const tCh = bObj.chapters?.find((c: any) => c.id === chapterId || c.id === cleanChapterId);
+      if (tCh) {
+        tCh.video_url = videoUrl;
+        tCh.explainroo_video_url = videoUrl;
+        if (!Array.isArray(tCh.videos)) tCh.videos = [];
+        tCh.videos = [newVideoItem, ...tCh.videos.filter((v: any) => v.id !== videoInstanceId && v.videoUrl !== videoUrl && v.url !== videoUrl)];
+        if (!Array.isArray(tCh.explainrooVideos)) tCh.explainrooVideos = [];
+        tCh.explainrooVideos = [newVideoItem, ...tCh.explainrooVideos.filter((v: any) => v.id !== videoInstanceId && v.videoUrl !== videoUrl && v.url !== videoUrl)];
+      }
+    };
+
+    const memBook = ebooks.find((b: any) => b.id === bookId)
+      || ebooks.find((b: any) => b.chapters?.some((c: any) => c.id === chapterId || c.id === cleanChapterId));
+    syncVideoIntoBookObj(memBook);
+
     const allBooks = loadEbooks();
     let targetBook = allBooks.find((b: any) => b.id === bookId);
     if (!targetBook) {
       targetBook = allBooks.find((b: any) => b.chapters?.some((c: any) => c.id === chapterId || c.id === cleanChapterId));
     }
     if (targetBook) {
-      const targetCh = targetBook.chapters?.find((c: any) => c.id === chapterId || c.id === cleanChapterId);
-      if (targetCh) {
-        targetCh.video_url = videoUrl;
-        targetCh.explainroo_video_url = videoUrl;
-        if (!Array.isArray(targetCh.videos)) targetCh.videos = [];
-        targetCh.videos = [newVideoItem, ...targetCh.videos.filter((v: any) => v.id !== videoInstanceId && v.videoUrl !== videoUrl && v.url !== videoUrl)];
-        if (!Array.isArray(targetCh.explainrooVideos)) targetCh.explainrooVideos = [];
-        targetCh.explainrooVideos = [newVideoItem, ...targetCh.explainrooVideos.filter((v: any) => v.id !== videoInstanceId && v.videoUrl !== videoUrl && v.url !== videoUrl)];
-      }
+      syncVideoIntoBookObj(targetBook);
       saveEbooks(allBooks);
       try {
         await syncBookToSupabase(targetBook);
@@ -7502,10 +7542,11 @@ app.post("/api/ai/suggest-book-metadata", async (req, res) => {
       cleanFileName = cleanFileName.replace(/^\d+-/, "");
     }
 
-    // 📖 AUTO-INSPECT PDF HEADER: If filename is generic or obfuscated (e.g. all underscores), read first pages from PDF!
+    // 📖 AUTO-INSPECT PDF HEADER: ONLY download & OCR cover pages when filename is genuinely obfuscated (e.g. all underscores/IDs)
     let pdfSampleText = "";
-    const isObfuscatedOrUrl = Boolean(originalInputUrl || cleanFileName.replace(/[^a-zA-Z0-9\u0600-\u06FF]/g, '').length < 4);
-    if (isObfuscatedOrUrl && originalInputUrl && cleanSnippet.length < 100) {
+    const strippedName = cleanFileName.replace(/\.[^/.]+$/, "").replace(/^[0-9]+-[a-f0-9]+_/i, "").replace(/[^a-zA-Z0-9\u0600-\u06FF]/g, "");
+    const isObfuscatedName = strippedName.length < 4 || /^clouddoc$/i.test(strippedName);
+    if (isObfuscatedName && originalInputUrl && cleanSnippet.length < 100) {
       try {
         console.log(`[AI Metadata Classifier] Reading cover pages from PDF for authentic identification: ${originalInputUrl}...`);
         const { buffer } = await resolveCloudOrLocalFileBuffer(originalInputUrl);
@@ -7636,9 +7677,26 @@ app.post("/api/ai/suggest-book-metadata", async (req, res) => {
       detectedSemester = "الفصل الدراسي الأول";
     }
 
-    // Smart Arabic Title Generation
-    let detectedTitle = `كتاب ${detectedSubject.split(" ")[0]} - ${detectedGrade} (${detectedSemester})`;
-    if (cleanFileName && !cleanFileName.toLowerCase().startsWith("http")) {
+    // Smart Language & System pre-detection from filename (e.g. ICT_EN_Prp2_Tr1.pdf -> en / general_languages)
+    if (/\b(en|eng|english)\b/i.test(normalizedInput) && !/[\u0600-\u06FF]/.test(cleanFileName)) {
+      detectedLanguage = "en";
+      detectedSystem = "general_languages";
+    } else if (/\b(fr|french|francais)\b/i.test(normalizedInput) && !/[\u0600-\u06FF]/.test(cleanFileName)) {
+      detectedLanguage = "fr";
+      detectedSystem = "general_languages";
+    } else if (/\b(de|german|deutsch)\b/i.test(normalizedInput) && !/[\u0600-\u06FF]/.test(cleanFileName)) {
+      detectedLanguage = "de";
+      detectedSystem = "general_languages";
+    } else if (/\b(it|italian|italiano)\b/i.test(normalizedInput) && !/[\u0600-\u06FF]/.test(cleanFileName)) {
+      detectedLanguage = "it";
+      detectedSystem = "general_languages";
+    }
+
+    // Smart Title Generation matching detected language
+    let detectedTitle = detectedLanguage === "ar"
+      ? `كتاب ${detectedSubject.split(" ")[0]} - ${detectedGrade} (${detectedSemester})`
+      : cleanFileName.replace(/\.[^/.]+$/, "").replace(/^[0-9]+-[a-f0-9]+_/i, "").replace(/[-_]+/g, " ").trim() || "Educational Course";
+    if (detectedLanguage === "ar" && cleanFileName && !cleanFileName.toLowerCase().startsWith("http")) {
       const prettyTail = cleanFileName.replace(/\.[^/.]+$/, "").replace(/[-_]+/g, " ").trim();
       if (prettyTail.length > 5 && !prettyTail.includes("cloud doc")) {
         detectedTitle = `مقرر ${detectedSubject.split(" ")[0]} - ${detectedGrade}`;
@@ -7726,10 +7784,65 @@ Return ONLY a valid JSON object matching this schema without any markdown wrappi
  * - Strict prohibition on dotted lines/blanks (fills in model answers)
  * - Strict prohibition on dashes between words (uses parentheses or clean paragraphs)
  */
-function buildFaithfulLessonPrompt(opts: { chapterTitle: string; startPage: number; endPage: number; extractedText: string; category?: string; grade_level?: string; coveredTopicsOutline?: string[]; nextLessonTitle?: string; visualCrops?: any[]; }): string {
-  const { chapterTitle, startPage, endPage, extractedText, category, grade_level, coveredTopicsOutline, nextLessonTitle, visualCrops } = opts;
+function buildFaithfulLessonPrompt(opts: { chapterTitle: string; startPage: number; endPage: number; extractedText: string; category?: string; grade_level?: string; language?: string; coveredTopicsOutline?: string[]; nextLessonTitle?: string; visualCrops?: any[]; }): string {
+  const { chapterTitle, startPage, endPage, extractedText, category, grade_level, language, coveredTopicsOutline, nextLessonTitle, visualCrops } = opts;
   const { studyText } = separateStudyAndExerciseText(extractedText || "");
   const effectiveStudyText = studyText || extractedText || "";
+  const isArabic = !language || language === 'ar';
+
+  if (!isArabic) {
+    const targetLangName = language === 'fr' ? 'French' : language === 'de' ? 'German' : language === 'it' ? 'Italian' : 'English';
+    const sourceSnippetBlock = effectiveStudyText && effectiveStudyText.trim().length > 0
+      ? `
+Here is the raw extracted text from the authentic textbook pages (printed pages ${startPage} to ${endPage}) for the lesson: "${chapterTitle}".
+
+Raw Lesson Text:
+"""
+${effectiveStudyText}
+"""
+`
+      : `
+Build and generate a comprehensive, rigorous pedagogical explanation for the lesson: "${chapterTitle}" for ${grade_level || 'the target grade'} in ${category || 'the course'}.
+`;
+
+    const visualAssetsInstructions = visualCrops && visualCrops.length > 0
+      ? `
+Authentic diagrams and illustrations extracted directly from the textbook pages for this lesson:
+${visualCrops.map((c, idx) => `- Image [${idx + 1}]: ![${c.description}](${c.url}) — (Page ${c.pageNumber})`).join('\n')}
+
+Mandatory rules for placing images:
+1. Place each authentic image naturally alongside the exact concept or example it illustrates.
+2. Use this exact Markdown structure:
+### 🔹 [Concept Name]
+![${visualCrops[0]?.description}](${visualCrops[0]?.url})
+**Explanation & Key Properties:** Full detailed explanation aligned with the textbook...
+3. NEVER modify or replace the provided image URLs.
+`
+      : `
+Strict rule when no images are attached:
+- Do NOT invent placeholder images or markdown image tags. Focus purely on clear explanations, concepts, and worked examples.
+`;
+
+    return `
+You are an expert educator and curriculum author.
+CRITICAL LANGUAGE MANDATE: Write the ENTIRE output strictly in ${targetLangName} ONLY. Even if the raw excerpt contains Arabic headers, translate and present ALL headings, concepts, explanations, and examples in ${targetLangName} with ZERO Arabic text.
+
+${sourceSnippetBlock}
+${visualAssetsInstructions}
+
+Exact Requirements:
+1. NO conversational preamble or meta-intro. Start directly with the lesson heading and structured explanation.
+2. Comprehensive, deep pedagogical explanation (700 to 1200 words) without shallow summarizing. Focus on teaching concepts, principles, and worked examples (do NOT put end-of-lesson exercises/quizzes in the reading body).
+3. NO Markdown comparison tables and NO em-dashes (—) as separators. Present comparisons as clean concept cards:
+   ### 🔹 [Concept 1]
+   **Explanation & Key Properties:** ...
+   ### 🔹 [Concept 2]
+   **Explanation & Key Properties:** ...
+4. For STEM & Technical subjects: use LaTeX math ($...$ inline, $$...$$ block) and include step-by-step worked examples.
+5. Remove headers, footers, phone numbers, ads, and standalone page numbers.
+6. Separate exercises/exams strictly into the interactive practice tabs, not at the bottom of the reading text.
+`;
+  }
 
   let sourceSnippetBlock = "";
   if (effectiveStudyText && effectiveStudyText.trim().length > 0) {
@@ -7810,12 +7923,13 @@ export async function generateFaithfulLessonContent(params: {
   extractedText: string;
   category?: string;
   grade_level?: string;
+  language?: string;
   coveredTopicsOutline?: string[];
   nextLessonTitle?: string;
   visualCrops?: ChapterVisualCrop[];
   ai: any;
 }): Promise<string> {
-  const { chapterTitle, startPage, endPage, extractedText, category, grade_level, coveredTopicsOutline, nextLessonTitle, visualCrops, ai } = params;
+  const { chapterTitle, startPage, endPage, extractedText, category, grade_level, language, coveredTopicsOutline, nextLessonTitle, visualCrops, ai } = params;
 
   // 🖼️ Dual-Channel Visual Enrichment:
   // If no diagrams exist in the notebook, automatically fetch high-res educational photos from Unsplash (with English translation)!
@@ -7847,6 +7961,7 @@ export async function generateFaithfulLessonContent(params: {
     extractedText,
     category,
     grade_level,
+    language,
     coveredTopicsOutline,
     nextLessonTitle,
     visualCrops: effectiveCrops
@@ -8360,12 +8475,15 @@ export async function runBackgroundEbookConversion(
     });
     console.log(`[Job Worker] Applied Pedagogical Teacher Persona: ${persona.name} (${persona.title})`);
 
-    // 🌐 Language Policy Resolution (Strict Respect for User Choice & Taxonomy)
-    const isExplicitArabic = language === 'ar' || academic_system === 'general_arabic' || academic_system === 'technical';
-    const isExplicitEnglish = language === 'en' || academic_system?.includes('international') || academic_system === 'general_languages';
+    // 🌐 Language Policy Resolution (Explicit user language ALWAYS wins over academic_system & ArabicChars)
+    const explicitUserLang = ['ar', 'en', 'fr', 'de', 'it'].includes(String(language || '').toLowerCase())
+      ? String(language).toLowerCase()
+      : '';
+    const isExplicitArabic = explicitUserLang ? explicitUserLang === 'ar' : (academic_system === 'general_arabic' || academic_system === 'technical');
+    const isExplicitEnglish = explicitUserLang ? explicitUserLang !== 'ar' : Boolean(academic_system?.includes('international') || academic_system === 'general_languages');
     const combinedProbe = `${effectiveFileName || ''} ${promptText || ''} ${subcategory || ''} ${(extractedText || '').substring(0, 5000)}`;
     const hasArabicChar = /[\u0600-\u06FF]/.test(combinedProbe);
-    const effectiveLanguage = isExplicitArabic ? 'ar' : (isExplicitEnglish ? 'en' : (hasArabicChar ? 'ar' : (language || 'ar')));
+    const effectiveLanguage = explicitUserLang || (isExplicitArabic ? 'ar' : (isExplicitEnglish ? 'en' : (hasArabicChar ? 'ar' : 'ar')));
     console.log(`[Job Worker] Language Policy Resolved: ${effectiveLanguage} (Requested: ${language || 'Auto'}, System: ${academic_system || 'None'}, ArabicChars: ${hasArabicChar})`);
 
     console.log(`[Perf] OCR phase: ${((Date.now() - conversionPhaseStartedAt) / 1000).toFixed(1)}s`);
@@ -8678,6 +8796,7 @@ export async function runBackgroundEbookConversion(
               extractedText: rawSlice,
               category,
               grade_level,
+              language: effectiveLanguage,
               visualCrops: lessonCrops,
               ai
             });
@@ -8696,8 +8815,9 @@ export async function runBackgroundEbookConversion(
 
     const finalizedEbook: any = {
       id: ebookId,
-      title: cleanStr(parsedEbook?.title) || cleanStr(syllabusBlueprint?.book_title) || "مقرر تعليمي تفاعلي",
-      description: cleanStr(parsedEbook?.description) || "مقرر تفاعلي شامل مبني من صلب المذكرة الدراسية وفق المعايير التربوية.",
+      language: effectiveLanguage,
+      title: cleanStr(parsedEbook?.title) || cleanStr(syllabusBlueprint?.book_title) || (effectiveLanguage === 'ar' ? "مقرر تعليمي تفاعلي" : "Interactive Educational Course"),
+      description: cleanStr(parsedEbook?.description) || (effectiveLanguage === 'ar' ? "مقرر تفاعلي شامل مبني من صلب المذكرة الدراسية وفق المعايير التربوية." : "Comprehensive interactive course built directly from the textbook."),
       sizeCategory: parsedEbook?.sizeCategory || "short",
       createdAt: new Date().toISOString(),
       blueprint: syllabusBlueprint || undefined,
@@ -9692,6 +9812,10 @@ async function synthesizeGoogleCloudTTS(text: string, voiceName: string, langCod
       else if (resolvedVoice.includes("Kore")) resolvedVoice = "ar-XA-Chirp3-HD-Kore";
       else if (resolvedVoice.includes("Charon")) resolvedVoice = "ar-XA-Chirp3-HD-Charon";
       else if (!resolvedVoice.startsWith("ar-XA")) resolvedVoice = "ar-XA-Chirp3-HD-Fenrir";
+    } else if (!resolvedVoice.startsWith(resolvedLangCode.slice(0, 2))) {
+      // Auto-align voice with requested non-Arabic language code to prevent 400 INVALID_ARGUMENT
+      const isFemale = resolvedVoice.includes("Aoede") || resolvedVoice.includes("Journey-F") || resolvedVoice.includes("Salma") || resolvedVoice.includes("Zariyah") || resolvedVoice.includes("Kore");
+      resolvedVoice = isFemale ? `${resolvedLangCode}-Chirp3-HD-Aoede` : `${resolvedLangCode}-Chirp3-HD-Fenrir`;
     }
 
     const cacheKey = crypto.createHash("sha256").update(`${resolvedVoice}|${resolvedLangCode}|${encoding}|${text}`).digest("hex").slice(0, 24);
@@ -11130,6 +11254,7 @@ export async function expandBookChaptersCore(bookId: string, additionalCount: nu
               extractedText: rawSlice,
               category: ebook.category,
               grade_level: (ebook as any).grade_level,
+              language: (ebook as any).language,
               visualCrops: lessonCrops,
               ai
             });
@@ -12393,6 +12518,7 @@ export async function transcribeChapterCore(bookId: string, chapterId: string): 
       extractedText,
       category: book.category,
       grade_level: (book as any).grade_level,
+      language: (book as any).language,
       visualCrops,
       ai
     });
@@ -14363,13 +14489,18 @@ app.post("/api/books/:id/request-edit", async (req, res) => {
 // 💡 1.6 AI Flashcard Deep Insight (تشبيه حسي من الواقع + كلمة سر ليلة الامتحان)
 app.post("/api/ai/flashcard-insight", async (req, res) => {
   try {
-    const { front, back, bookTitle, subject } = req.body;
+    const { front, back, bookTitle, subject, bookLanguage } = req.body;
     if (!front || !back) {
       return res.status(400).json({ error: "Front and back content are required." });
     }
 
+    const isArabic = bookLanguage
+      ? bookLanguage === "ar"
+      : /[\u0600-\u06FF]/.test(`${front} ${back} ${bookTitle || ""} ${subject || ""}`);
+
     const ai = getAiInstance();
-    const prompt = `
+    const prompt = isArabic
+      ? `
 أنت خبير التعلم السريع والتثبيت المعرفي لطلاب الامتحانات (Osera AI Flashcard Insight Engine).
 المطلوب تقديم "إضاءة ذكية" فورية ومركزة لبطاقة الاستذكار التالية:
 - السؤال / المفهوم (الوجه الأمامي): "${front}"
@@ -14388,6 +14519,26 @@ ${bookTitle ? `- المقرر: "${bookTitle}"` : ""}
   "mnemonic": "كلمة سر ليلة الامتحان والرابط الذهني...",
   "exam_secret": "سر الدرجة النهائية والتريكة الذهبية..."
 }
+`
+      : `
+You are an expert Accelerated Learning & Memory Retention Coach (Osera AI Flashcard Insight Engine).
+Provide an instant, high-impact "Smart Insight" in English (ZERO Arabic) for this flashcard:
+- Front (Question / Concept): "${front}"
+- Back (Answer / Rule): "${back}"
+${subject ? `- Subject: "${subject}"` : ""}
+${bookTitle ? `- Course: "${bookTitle}"` : ""}
+
+Required JSON fields:
+1. "analogy": A vivid, concrete real-life analogy in 1-2 clear sentences that makes the concept intuitive without rote memorization.
+2. "mnemonic": A memorable exam-night mnemonic trigger or mental hook to recall the rule instantly.
+3. "exam_secret": A sharp exam-day tip or common trap that separates top performers from average students.
+
+Return valid JSON only:
+{
+  "analogy": "...",
+  "mnemonic": "...",
+  "exam_secret": "..."
+}
 `;
 
     const response = await generateContentWithRetry(ai, {
@@ -14399,19 +14550,34 @@ ${bookTitle ? `- المقرر: "${bookTitle}"` : ""}
     return res.json({
       success: true,
       insight: {
-        analogy: parsed.analogy || `فكر في ${front} مثل ميزان دقيق يتوازن تلقائياً مع ${back}.`,
-        mnemonic: parsed.mnemonic || `تذكر دائماً: مفتاح ${front} يكمن في ربطه المباشر بـ ${back}!`,
-        exam_secret: parsed.exam_secret || `في الامتحان: احذر من الخلط بين المتغيرات وتأكد من قراءة السؤال حتى آخره.`
+        analogy: parsed.analogy || (isArabic
+          ? `فكر في ${front} مثل ميزان دقيق يتوازن تلقائياً مع ${back}.`
+          : `Think of "${front}" as a precision balance scale that naturally aligns with "${back}".`),
+        mnemonic: parsed.mnemonic || (isArabic
+          ? `تذكر دائماً: مفتاح ${front} يكمن في ربطه المباشر بـ ${back}!`
+          : `Memory Hook: Anchor "${front}" directly to its core outcome "${back}".`),
+        exam_secret: parsed.exam_secret || (isArabic
+          ? `في الامتحان: احذر من الخلط بين المتغيرات وتأكد من قراءة السؤال حتى آخره.`
+          : `Exam Tip: Watch out for look-alike distractors and verify every constraint before locking your answer.`)
       }
     });
   } catch (err: any) {
     console.error("Flashcard insight error:", err);
+    const isArabic = req.body?.bookLanguage
+      ? req.body.bookLanguage === "ar"
+      : /[\u0600-\u06FF]/.test(`${req.body?.front || ""} ${req.body?.back || ""}`);
     return res.json({
       success: true,
       insight: {
-        analogy: `فكر في ${req.body?.front || 'هذا المفهوم'} كقاعدة حاكمة تضبط السلوك مثل إشارات المرور المنظمة للحركة.`,
-        mnemonic: `كلمة السر: ركز على الكلمات المفتاحية في رأس المفهوم لاستدعاء القاعدة فوراً.`,
-        exam_secret: `احذر من المشتتات المشابهة ليلة الامتحان، وطبق القاعدة حرفياً.`
+        analogy: isArabic
+          ? `فكر في ${req.body?.front || 'هذا المفهوم'} كقاعدة حاكمة تضبط السلوك مثل إشارات المرور المنظمة للحركة.`
+          : `Think of "${req.body?.front || 'this concept'}" as a governing rule—like traffic signals coordinating flow smoothly.`,
+        mnemonic: isArabic
+          ? `كلمة السر: ركز على الكلمات المفتاحية في رأس المفهوم لاستدعاء القاعدة فوراً.`
+          : `Memory Hook: Focus on the key action words in the prompt to trigger the core rule immediately.`,
+        exam_secret: isArabic
+          ? `احذر من المشتتات المشابهة ليلة الامتحان، وطبق القاعدة حرفياً.`
+          : `Exam Tip: Double-check edge cases and apply the core rule step by step.`
       }
     });
   }
@@ -15394,10 +15560,13 @@ app.post("/api/exams/generate-custom", async (req, res) => {
     const {
       bookId,
       chapterIds = [],
-      mcqCount = 20,
-      essayCount = 4,
-      examTitle = "امتحان المراجعة الشاملة",
-      teacherName = "د. كريم كامل"
+      mcqCount = 10,
+      trueFalseCount = 0,
+      essayCount = 2,
+      examTitle,
+      teacherName,
+      durationMinutes,
+      bookLanguage
     } = req.body;
 
     const ebooks = loadEbooks();
@@ -15412,49 +15581,98 @@ app.post("/api/exams/generate-custom", async (req, res) => {
       chapterIds.length === 0 || chapterIds.includes(ch.id)
     );
 
-    const existingMCQs = (targetBook.question_bank || []).filter((q: any) =>
-      q.type === 'multiple_choice' || (q.options && q.options.length > 0)
-    );
+    const sampleText = `${targetBook.title || ""} ${selectedChapters[0]?.title || ""} ${selectedChapters[0]?.content?.substring(0, 300) || ""}`;
+    const isArabic = bookLanguage
+      ? bookLanguage === "ar"
+      : targetBook.language
+        ? targetBook.language === "ar"
+        : /[\u0600-\u06FF]/.test(sampleText);
 
-    const existingEssays = (targetBook.question_bank || []).filter((q: any) =>
-      q.type === 'essay' || q.type === 'true_false'
+    const effectiveTitle = examTitle || (isArabic ? "امتحان المراجعة الشاملة" : "Comprehensive Review Exam");
+    const effectiveTeacher = teacherName || targetBook.author_name || (isArabic ? "معلم المادة المعتمد" : "Course Instructor");
+
+    // Filter chapter-scoped questions first so we don't leak unrelated chapters
+    const chapterQuestions = selectedChapters.flatMap((ch: any) => Array.isArray(ch.quiz) ? ch.quiz : []);
+    const bankSource = chapterQuestions.length > 0 ? chapterQuestions : (targetBook.question_bank || []);
+
+    // Filter out broken/placeholder questions (e.g. bare letters أ/ب/ج/د or mismatched language)
+    const hasValidSubstantiveOptions = (q: any) => {
+      if (!Array.isArray(q.options) || q.options.length < 2) return false;
+      const nonPlaceholder = q.options.filter((opt: any) => {
+        const s = String(opt || "").trim();
+        return s.length > 1 && !/^(أ|ب|ج|د|هـ|a|b|c|d|option\s*[a-d1-4]|الخيار\s*(الأول|الثاني|الثالث|الرابع|[أ-د]))$/i.test(s);
+      });
+      return nonPlaceholder.length >= 2;
+    };
+    const matchesTargetLang = (q: any) => {
+      const qHasAr = /[\u0600-\u06FF]/.test(String(q.question || ""));
+      return isArabic ? qHasAr : !qHasAr;
+    };
+
+    const existingMCQs = bankSource.filter((q: any) =>
+      q.questionType !== "true_false" && q.questionType !== "essay" && hasValidSubstantiveOptions(q) && matchesTargetLang(q)
     );
+    const existingTF = bankSource.filter((q: any) => q.questionType === "true_false" && matchesTargetLang(q));
+    const existingEssays = bankSource.filter((q: any) => (q.questionType === "essay" || q.type === "essay") && matchesTargetLang(q));
 
     let finalMCQs = [...existingMCQs];
+    let finalTF = [...existingTF];
     let finalEssays = [...existingEssays];
 
-    // If we need more MCQs than exist in question bank, generate high-quality AI questions
     const missingMCQCount = Math.max(0, mcqCount - finalMCQs.length);
+    const missingTFCount = Math.max(0, trueFalseCount - finalTF.length);
     const missingEssayCount = Math.max(0, essayCount - finalEssays.length);
 
-    if (missingMCQCount > 0 || missingEssayCount > 0) {
+    if (missingMCQCount > 0 || missingTFCount > 0 || missingEssayCount > 0) {
       const ai = getAiInstance();
-      const chaptersContext = selectedChapters.map((c: any) => `الفصل: ${c.title}\nالمحتوى: ${c.content?.substring(0, 1000) || ""}`).join("\n\n");
+      const chaptersContext = selectedChapters.map((c: any) => `${c.title}\n${c.content?.substring(0, 1200) || c.summary || ""}`).join("\n\n");
 
-      const prompt = `
+      const prompt = isArabic
+        ? `
 أنت واضع امتحانات خبير في منصة Osera AI LMS لمقرر: "${targetBook.title}".
-المطلوب توليد أسئلة امتحانات جديدة بدقة عالية ومطابقة لمواصفات الورقة الامتحانية بناءً على محتوى الفصول التالية:
+المطلوب توليد أسئلة امتحانات جديدة باللغة العربية الفصحى بدقة عالية بناءً على محتوى الفصول التالية:
 
 ${chaptersContext}
 
 المطلوب بدقة:
-- عدد (${missingMCQCount}) أسئلة اختيار من متعدد (MCQ) جديدة بـ 4 خيارات علمية ومحددة.
-- عدد (${missingEssayCount}) أسئلة مقالية وتطبيقية (Essay) شاملة وموزونة مع نموذج الإجابة.
+- عدد (${missingMCQCount}) أسئلة اختيار من متعدد (MCQ) بـ 4 خيارات علمية محددة مع سبب الإجابة الصحيحة.
+- عدد (${missingTFCount}) أسئلة صواب وخطأ (true_false) مع التعليل النموذجي.
+- عدد (${missingEssayCount}) أسئلة مقالية وتطبيقية (essay) مع نموذج الإجابة المعتمد.
 
 أرجع الناتج بصيغة JSON فقط:
 {
   "mcqs": [
-    {
-      "question": "نص السؤال",
-      "options": ["خيار أ", "خيار ب", "خيار ج", "خيار د"],
-      "correctOptionIndex": 0
-    }
+    { "question": "نص السؤال", "options": ["أ", "ب", "ج", "د"], "correctOptionIndex": 0, "explanation": "شرح الإجابة النموذجية" }
+  ],
+  "trueFalse": [
+    { "question": "نص العبارة", "options": ["صواب", "خطأ"], "correctOptionIndex": 0, "explanation": "التعليل النموذجي" }
   ],
   "essays": [
-    {
-      "question": "نص السؤال المقالي",
-      "modelAnswer": "نموذج الإجابة المعتمد للمدرس"
-    }
+    { "question": "نص السؤال المقالي", "modelAnswer": "نموذج الإجابة المعتمد للمدرس" }
+  ]
+}
+`
+        : `
+You are an expert Chief Examiner on Osera AI LMS for the course: "${targetBook.title}".
+Generate high-rigor exam questions strictly in English (ZERO Arabic) based on the following chapters:
+
+${chaptersContext}
+
+Exact requirements:
+- (${missingMCQCount}) Multiple Choice Questions (MCQ) with 4 substantive options, correctOptionIndex (0-3), and a clear pedagogical explanation.
+- (${missingTFCount}) True/False questions with options ["True", "False"], correctOptionIndex (0 for True, 1 for False), and a clear justification explanation.
+- (${missingEssayCount}) Short-answer / Essay questions with a detailed modelAnswer.
+
+Return valid JSON only:
+{
+  "mcqs": [
+    { "question": "...", "options": ["...", "...", "...", "..."], "correctOptionIndex": 0, "explanation": "..." }
+  ],
+  "trueFalse": [
+    { "question": "...", "options": ["True", "False"], "correctOptionIndex": 0, "explanation": "..." }
+  ],
+  "essays": [
+    { "question": "...", "modelAnswer": "..." }
   ]
 }
 `;
@@ -15469,59 +15687,130 @@ ${chaptersContext}
         });
 
         const generatedData = JSON.parse(response.text || "{}");
-        if (generatedData.mcqs) finalMCQs.push(...generatedData.mcqs);
-        if (generatedData.essays) finalEssays.push(...generatedData.essays);
+        if (Array.isArray(generatedData.mcqs)) finalMCQs.push(...generatedData.mcqs);
+        if (Array.isArray(generatedData.trueFalse)) finalTF.push(...generatedData.trueFalse);
+        if (Array.isArray(generatedData.essays)) finalEssays.push(...generatedData.essays);
       } catch (aiErr) {
         console.warn("AI exam expansion notice:", aiErr);
       }
     }
 
-    // Ensure exact requested counts
+    // Ensure exact requested counts with language-matched fallback
     if (finalMCQs.length < mcqCount) {
-      // Repeat/Synthesize formatted questions to meet exact count
       const initialLen = finalMCQs.length || 1;
       while (finalMCQs.length < mcqCount) {
-        const base = finalMCQs[finalMCQs.length % initialLen] || {
-          question: `سؤال تطبيقي هام على المقرر`,
-          options: ['الاختيار الأول (أ)', 'الاختيار الثاني (ب)', 'الاختيار الثالث (ج)', 'الاختيار الرابع (د)'],
-          correctOptionIndex: 0
-        };
+        const chRef = selectedChapters[finalMCQs.length % Math.max(1, selectedChapters.length)]?.title || targetBook.title;
+        const base = finalMCQs[finalMCQs.length % initialLen] || (isArabic
+          ? {
+              question: `سؤال تطبيقي هام حول مفاهيم "${chRef}"`,
+              options: ["التطبيق العلمي الصحيح للقاعدة", "الاعتماد على الحفظ دون فهم", "إهمال المعطيات الأساسية", "الربط العشوائي بين المفاهيم"],
+              correctOptionIndex: 0,
+              explanation: `الإجابة الأولى تمثل التحليل الصحيح المرتبط بدرس ${chRef}.`
+            }
+          : {
+              question: `Key conceptual question on "${chRef}"`,
+              options: ["Accurate application of the core principle", "Rote memorization without context", "Ignoring primary constraints", "Unrelated assumption"],
+              correctOptionIndex: 0,
+              explanation: `The first choice accurately reflects the core principle covered in ${chRef}.`
+            });
         finalMCQs.push({
           ...base,
           id: `mcq-synth-${finalMCQs.length + 1}`,
-          question: `${base.question} (تطبيق ${finalMCQs.length + 1})`
+          question: finalMCQs.length < initialLen ? base.question : `${base.question} (${isArabic ? `نموذج ${finalMCQs.length + 1}` : `Q${finalMCQs.length + 1}`})`
+        });
+      }
+    }
+
+    if (finalTF.length < trueFalseCount) {
+      while (finalTF.length < trueFalseCount) {
+        const chRef = selectedChapters[finalTF.length % Math.max(1, selectedChapters.length)]?.title || targetBook.title;
+        finalTF.push({
+          id: `tf-synth-${finalTF.length + 1}`,
+          questionType: "true_false",
+          question: isArabic
+            ? `تطبيق المفهوم الأساسي في "${chRef}" يتطلب فهم العلاقة بين السبب والنتيجة.`
+            : `Applying the core concept in "${chRef}" requires understanding the underlying cause-and-effect relationship.`,
+          options: isArabic ? ["صواب", "خطأ"] : ["True", "False"],
+          correctOptionIndex: 0,
+          explanation: isArabic
+            ? "العبارة صحيحة لأن الفهم التحليلي هو أساس التطبيق الصحيح."
+            : "True — analytical understanding of cause and effect is essential for accurate application."
+        });
+      }
+    }
+
+    if (finalEssays.length < essayCount) {
+      while (finalEssays.length < essayCount) {
+        const chRef = selectedChapters[finalEssays.length % Math.max(1, selectedChapters.length)]?.title || targetBook.title;
+        finalEssays.push({
+          id: `essay-synth-${finalEssays.length + 1}`,
+          question: isArabic
+            ? `اشرح باختصار الفكرة الرئيسية وتطبيقاتها العملية في درس "${chRef}".`
+            : `Briefly explain the core principle and its practical application in "${chRef}".`,
+          modelAnswer: isArabic
+            ? `يذكر الطالب المفهوم الأساسي في "${chRef}" مع مثال تطبيقي واضح.`
+            : `The student should state the core principle from "${chRef}" and support it with a clear practical example.`
         });
       }
     }
 
     const generatedMCQs = finalMCQs.slice(0, mcqCount);
+    const generatedTF = finalTF.slice(0, trueFalseCount);
     const generatedEssays = finalEssays.slice(0, essayCount);
 
-    // 🌟 PERSIST IN BOOK EXAMS REPOSITORY SO IT AUTOMATICALLY APPEARS IN BOOK DETAILS & PRACTICE TABS
+    const combinedInteractiveQuestions = [
+      ...generatedMCQs.map((m: any, idx: number) => ({
+        id: m.id || `q-mcq-${idx + 1}`,
+        questionType: "mcq",
+        question: m.question,
+        options: m.options,
+        correctOptionIndex: typeof m.correctOptionIndex === "number" ? m.correctOptionIndex : 0,
+        explanation: m.explanation || (isArabic ? "الإجابة النموذجية المعتمدة وفقاً لمنهج المقرر." : "Verified model answer aligned with the course material."),
+        points: 2
+      })),
+      ...generatedTF.map((tf: any, idx: number) => ({
+        id: tf.id || `q-tf-${idx + 1}`,
+        questionType: "true_false",
+        question: tf.question,
+        options: Array.isArray(tf.options) && tf.options.length === 2 ? tf.options : (isArabic ? ["صواب", "خطأ"] : ["True", "False"]),
+        correctOptionIndex: typeof tf.correctOptionIndex === "number" ? tf.correctOptionIndex : 0,
+        explanation: tf.explanation || (isArabic ? "التعليل النموذجي المعتمد." : "Verified model justification."),
+        points: 2
+      }))
+    ];
+
+    const totalMarks = (combinedInteractiveQuestions.length * 2) + (generatedEssays.length * 5);
+    const effectiveDuration = Number(durationMinutes) || (combinedInteractiveQuestions.length <= 5 ? 15 : combinedInteractiveQuestions.length <= 15 ? 30 : 45);
+
+    // 🌟 PERSIST IN BOOK EXAMS REPOSITORY SO IT AUTOMATICALLY APPEARS IN BOOK DETAILS & CHAPTERS
     const newExamRecord = {
       id: `exam-${Date.now()}`,
       book_id: targetBook.id,
-      title: examTitle || "امتحان المراجعة والتكليف المعتمد",
-      scope: chapterIds.length === 1 ? 'lesson' : (chapterIds.length > 1 ? 'unit' : 'full_curriculum'),
-      target_title: selectedChapters.length === 1 ? selectedChapters[0].title : (selectedChapters.length > 1 ? selectedChapters.map((c) => c.title).join('، ') : targetBook.title),
+      title: effectiveTitle,
+      language: isArabic ? "ar" : "en",
+      scope: chapterIds.length === 1 ? "lesson" : (chapterIds.length > 1 ? "unit" : "full_curriculum"),
+      target_title: selectedChapters.length === 1
+        ? selectedChapters[0].title
+        : (selectedChapters.length > 1 ? selectedChapters.map((c: any) => c.title).join(isArabic ? "، " : ", ") : targetBook.title),
       target_chapter_ids: chapterIds,
-      teacher_name: teacherName || targetBook.author_name || "معلم المادة المعتمد",
-      duration_minutes: mcqCount <= 5 ? 15 : mcqCount <= 10 ? 30 : 45,
-      total_marks: (generatedMCQs.length * 2) + (generatedEssays.length * 5),
-      passing_marks: Math.round(((generatedMCQs.length * 2) + (generatedEssays.length * 5)) * 0.6),
-      questions: generatedMCQs.map((m, idx) => ({
-        id: m.id || `q-${idx + 1}`,
-        question: m.question,
-        options: m.options,
-        correctOptionIndex: typeof m.correctOptionIndex === 'number' ? m.correctOptionIndex : 0,
-        explanation: m.explanation || 'الإجابة النموذجية المعتمدة وفقاً لمنهج المقرر والتطبيق العملي.'
-      })),
+      teacher_name: effectiveTeacher,
+      duration_minutes: effectiveDuration,
+      total_marks: totalMarks,
+      passing_marks: Math.round(totalMarks * 0.6),
+      questions: combinedInteractiveQuestions,
       essay_questions: generatedEssays,
-      instructions: [
-        "اقرأ الأسئلة بعناية وتأكد من تحديد الإجابة الدقيقة قبل التسليم.",
-        "الامتحان مؤقت بزمن محدد ويتم تصحيحه آلياً فور الانتهاء.",
-        "راجع تحليل الذكاء الاصطناعي لنقاط القوة والضعف بعد ظهور النتيجة."
-      ],
+      instructions: isArabic
+        ? [
+            "اقرأ الأسئلة بعناية وتأكد من تحديد الإجابة الدقيقة قبل التسليم.",
+            "الامتحان مؤقت بزمن محدد ويتم تصحيحه آلياً فور الانتهاء مع عرض نموذج الإجابة.",
+            "تُرسل نتيجتك تلقائياً لصاحب الكتاب لمتابعة مستواك الدراسي."
+          ]
+        : [
+            "Read each question carefully before selecting your final answer.",
+            "This exam is timed and automatically graded upon submission with model answers.",
+            "Your score is automatically shared with the course owner for progress tracking."
+          ],
+      submissions: [],
       created_at: new Date().toISOString()
     };
 
@@ -15531,7 +15820,7 @@ ${chaptersContext}
 
     if (isUuid(targetBook.id)) {
       try {
-        const { error: examSyncErr } = await supabase.from('books').update({ exams: targetBook.exams }).eq('id', targetBook.id);
+        const { error: examSyncErr } = await supabase.from("books").update({ exams: targetBook.exams }).eq("id", targetBook.id);
         logSupabaseError("Custom Exam books.update", examSyncErr);
       } catch (dbErr) {
         console.warn("Supabase exam sync warning:", dbErr);
@@ -15541,16 +15830,117 @@ ${chaptersContext}
     res.json({
       success: true,
       bookTitle: targetBook.title,
-      examTitle,
-      teacherName,
+      examTitle: effectiveTitle,
+      teacherName: effectiveTeacher,
       exam: newExamRecord,
       exams: targetBook.exams,
       mcq: generatedMCQs,
+      trueFalse: generatedTF,
       essay: generatedEssays
     });
   } catch (err: any) {
     console.error("Exam generator error:", err);
     res.status(500).json({ error: "Failed to generate custom exam: " + err.message });
+  }
+});
+
+// Submit interactive exam attempt & notify book owner via telemetry + exam submissions
+app.post("/api/ebooks/:id/exams/:examId/submit", async (req, res) => {
+  try {
+    const { id, examId } = req.params;
+    const {
+      studentId = `guest-${Date.now()}`,
+      studentName = "Student",
+      studentEmail = "",
+      chapterId = "",
+      chapterTitle = "",
+      score = 0,
+      totalMarks = 0,
+      percentage = 0,
+      answers = {},
+      essayAnswers = {}
+    } = req.body;
+
+    const book = ebooks.find((e) => e.id === id);
+    if (!book) {
+      return res.status(404).json({ error: "Ebook not found" });
+    }
+
+    if (!book.exams) book.exams = [];
+    const examIndex = book.exams.findIndex((ex: any) => ex.id === examId);
+    const submission = {
+      id: `sub-${Date.now()}`,
+      examId,
+      studentId,
+      studentName,
+      studentEmail,
+      chapterId,
+      chapterTitle,
+      score,
+      totalMarks,
+      percentage,
+      answers,
+      essayAnswers,
+      submittedAt: new Date().toISOString()
+    };
+
+    if (examIndex !== -1) {
+      const targetExam = book.exams[examIndex];
+      if (!Array.isArray(targetExam.submissions)) targetExam.submissions = [];
+      targetExam.submissions.unshift(submission);
+      if (targetExam.submissions.length > 200) targetExam.submissions = targetExam.submissions.slice(0, 200);
+      saveEbooks(ebooks);
+
+      if (isUuid(id)) {
+        try {
+          await supabase.from("books").update({ exams: book.exams }).eq("id", id);
+        } catch (dbErr) {
+          console.warn("[Exam Submit] Supabase sync notice:", dbErr);
+        }
+      }
+    }
+
+    // Also record in student_telemetry so the book owner sees it in Instructor Dashboard
+    const records = readJsonFileSafe<any[]>(TELEMETRY_FILE, []);
+    records.push({
+      studentId,
+      studentName,
+      studentEmail,
+      bookId: id,
+      bookTitle: book.title || "",
+      chapterId: chapterId || examId,
+      chapterTitle: chapterTitle || (examIndex !== -1 ? book.exams[examIndex].title : "Exam"),
+      activeReadingSeconds: 0,
+      audioListenPercentage: 0,
+      quizScore: percentage,
+      quizAttempts: [{ examId, score, totalMarks, percentage, timestamp: submission.submittedAt }],
+      isCompleted: percentage >= 60,
+      lastActive: submission.submittedAt
+    });
+    writeJsonFileSafe(TELEMETRY_FILE, records);
+
+    if (supabase) {
+      try {
+        await supabase.from("student_telemetry").insert({
+          student_id: String(studentId),
+          student_name: studentName || null,
+          student_email: studentEmail || null,
+          book_id: String(id),
+          book_title: book.title || null,
+          chapter_id: String(chapterId || examId),
+          chapter_title: chapterTitle || (examIndex !== -1 ? book.exams[examIndex].title : "Exam"),
+          active_reading_seconds: 0,
+          audio_listened_seconds: 0,
+          quiz_attempts: [{ examId, score, totalMarks, percentage, timestamp: submission.submittedAt }],
+          last_active: submission.submittedAt
+        });
+      } catch (e) {}
+    }
+
+    res.json({ success: true, submission, exam: examIndex !== -1 ? book.exams[examIndex] : null });
+  } catch (err: any) {
+    console.error("[Exam Submit Error]:", err);
+    res.status(500).json({ error: err.message });
   }
 });
 

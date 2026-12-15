@@ -1052,6 +1052,12 @@
     "next_chapter": "Leçon suivante",
     "read_chapter_btn": "Read Lesson",
     "loading_course": "Chargement du cours...",
-    "course_not_found": "Course not found"
+    "course_not_found": "Course not found",
+    "quizzes_tab": "Quiz et exercices",
+    "flashcards_tab": "Cartes mémoire",
+    "exams_tab": "Examens",
+    "exams_error_title": "Impossible de charger les examens",
+    "exams_error_msg": "Une erreur est survenue lors du chargement des examens.",
+    "exams_loading": "Chargement de la bibliothèque d’examens..."
   }
 }

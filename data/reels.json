@@ -430,5 +430,507 @@
     "completions_count": 45,
     "is_public_teaser": true,
     "created_at": "2026-12-07T23:48:41.738Z"
+  },
+  {
+    "id": "444eafb6-f882-4dbb-8b3e-ffd21054711f",
+    "book_id": "9d20a243-1e39-4e7b-85cc-3810b5322b3a",
+    "book_title": "Information and Communication Technology - Second Preparatory Grade",
+    "author_name": "خبير المادة",
+    "category": "academic_curriculum",
+    "subcategory": "الحاسب الآلي وتكنولوجيا المعلومات",
+    "thumbnail_url": "https://images.unsplash.com/photo-1631557676757-fcc7b1160be8?crop=entropy&cs=tinysrgb&fit=max&fm=jpg&ixid=M3w4NTI2Mzd8MHwxfHNlYXJjaHwzfHxzY2llbmNlJTIwbGFib3JhdG9yeSUyMGV4cGVyaW1lbnR8ZW58MHwwfHx8MTc5NzM1NjA4MXww&ixlib=rb-4.1.0&q=80&w=1080",
+    "chapter_id": "ch-9d20a243-1e39-4e7b-85cc-3810b5322b3a-4",
+    "chapter_title": "Lesson 4: Big Data and Its Relationship to Artificial Intelligence",
+    "style_type": "chalkboard",
+    "style": "chalkboard",
+    "voice": "en-US-Journey-F",
+    "language": "en",
+    "duration_seconds": 45,
+    "audio_url": "https://ydlzvuutjgelpxueufgn.supabase.co/storage/v1/object/public/book-audios/reel_9d20a243-1e39-4e7b-85cc-3810b5322b3a_ch-9d20a243-1e39-4e7b-85cc-3810b5322b3a-4_1797361495966.mp3",
+    "narration_script": "Ever wonder how AI knows exactly what you want? It’s not magic; it’s Big Data! Think of Big Data as raw, unrefined oil, and AI as the powerful engine that transforms it into pure gold. Without massive data, AI algorithms are just empty shells. But together? They create a feedback loop that drives innovation, predicts trends, and solves complex problems. From personalized shopping to cybersecurity, this duo is the heartbeat of our digital world. Let’s dive into how they change everything!",
+    "scenes": [
+      {
+        "id": "scene-1",
+        "act": "hook",
+        "title": "The AI-Data Connection",
+        "badgeText": "🔥 The Secret Sauce",
+        "visualType": "quote",
+        "visualData": {
+          "highlightQuote": "Think of Big Data as raw, unrefined oil, and AI as the powerful engine that transforms it into pure gold."
+        },
+        "startSec": 0,
+        "endSec": 10
+      },
+      {
+        "id": "scene-2",
+        "act": "concept",
+        "title": "The Symbiotic Duo",
+        "badgeText": "🧠 Deep Dive",
+        "visualType": "bullet_points",
+        "visualData": {
+          "bullets": [
+            "Big Data provides the necessary experience for AI to learn.",
+            "AI acts as the processing engine to extract value.",
+            "A feedback loop ensures models get smarter over time."
+          ],
+          "formulaLatex": "",
+          "codeSnippet": "",
+          "imagePrompt": "Abstract visualization of glowing data streams flowing into a digital AI brain, high-tech aesthetic, 4k"
+        },
+        "startSec": 10,
+        "endSec": 30
+      },
+      {
+        "id": "scene-3",
+        "act": "takeaway",
+        "title": "The Future is Data-Driven",
+        "badgeText": "🏆 Key Takeaway",
+        "visualType": "bullet_points",
+        "visualData": {
+          "highlightQuote": "Big Data is the fuel; AI is the engine driving our digital future."
+        },
+        "startSec": 30,
+        "endSec": 45
+      }
+    ],
+    "word_timings": [
+      {
+        "word": "Ever",
+        "startMs": 0,
+        "endMs": 494
+      },
+      {
+        "word": "wonder",
+        "startMs": 494,
+        "endMs": 988
+      },
+      {
+        "word": "how",
+        "startMs": 988,
+        "endMs": 1481
+      },
+      {
+        "word": "AI",
+        "startMs": 1481,
+        "endMs": 1975
+      },
+      {
+        "word": "knows",
+        "startMs": 1975,
+        "endMs": 2469
+      },
+      {
+        "word": "exactly",
+        "startMs": 2469,
+        "endMs": 2963
+      },
+      {
+        "word": "what",
+        "startMs": 2963,
+        "endMs": 3457
+      },
+      {
+        "word": "you",
+        "startMs": 3457,
+        "endMs": 3951
+      },
+      {
+        "word": "want?",
+        "startMs": 3951,
+        "endMs": 4444
+      },
+      {
+        "word": "It’s",
+        "startMs": 4444,
+        "endMs": 4938
+      },
+      {
+        "word": "not",
+        "startMs": 4938,
+        "endMs": 5432
+      },
+      {
+        "word": "magic;",
+        "startMs": 5432,
+        "endMs": 5926
+      },
+      {
+        "word": "it’s",
+        "startMs": 5926,
+        "endMs": 6420
+      },
+      {
+        "word": "Big",
+        "startMs": 6420,
+        "endMs": 6914
+      },
+      {
+        "word": "Data!",
+        "startMs": 6914,
+        "endMs": 7407
+      },
+      {
+        "word": "Think",
+        "startMs": 7407,
+        "endMs": 7901
+      },
+      {
+        "word": "of",
+        "startMs": 7901,
+        "endMs": 8395
+      },
+      {
+        "word": "Big",
+        "startMs": 8395,
+        "endMs": 8889
+      },
+      {
+        "word": "Data",
+        "startMs": 8889,
+        "endMs": 9383
+      },
+      {
+        "word": "as",
+        "startMs": 9383,
+        "endMs": 9877
+      },
+      {
+        "word": "raw,",
+        "startMs": 9877,
+        "endMs": 10370
+      },
+      {
+        "word": "unrefined",
+        "startMs": 10370,
+        "endMs": 10864
+      },
+      {
+        "word": "oil,",
+        "startMs": 10864,
+        "endMs": 11358
+      },
+      {
+        "word": "and",
+        "startMs": 11358,
+        "endMs": 11852
+      },
+      {
+        "word": "AI",
+        "startMs": 11852,
+        "endMs": 12346
+      },
+      {
+        "word": "as",
+        "startMs": 12346,
+        "endMs": 12840
+      },
+      {
+        "word": "the",
+        "startMs": 12840,
+        "endMs": 13333
+      },
+      {
+        "word": "powerful",
+        "startMs": 13333,
+        "endMs": 13827
+      },
+      {
+        "word": "engine",
+        "startMs": 13827,
+        "endMs": 14321
+      },
+      {
+        "word": "that",
+        "startMs": 14321,
+        "endMs": 14815
+      },
+      {
+        "word": "transforms",
+        "startMs": 14815,
+        "endMs": 15309
+      },
+      {
+        "word": "it",
+        "startMs": 15309,
+        "endMs": 15802
+      },
+      {
+        "word": "into",
+        "startMs": 15802,
+        "endMs": 16296
+      },
+      {
+        "word": "pure",
+        "startMs": 16296,
+        "endMs": 16790
+      },
+      {
+        "word": "gold.",
+        "startMs": 16790,
+        "endMs": 17284
+      },
+      {
+        "word": "Without",
+        "startMs": 17284,
+        "endMs": 17778
+      },
+      {
+        "word": "massive",
+        "startMs": 17778,
+        "endMs": 18272
+      },
+      {
+        "word": "data,",
+        "startMs": 18272,
+        "endMs": 18765
+      },
+      {
+        "word": "AI",
+        "startMs": 18765,
+        "endMs": 19259
+      },
+      {
+        "word": "algorithms",
+        "startMs": 19259,
+        "endMs": 19753
+      },
+      {
+        "word": "are",
+        "startMs": 19753,
+        "endMs": 20247
+      },
+      {
+        "word": "just",
+        "startMs": 20247,
+        "endMs": 20741
+      },
+      {
+        "word": "empty",
+        "startMs": 20741,
+        "endMs": 21235
+      },
+      {
+        "word": "shells.",
+        "startMs": 21235,
+        "endMs": 21728
+      },
+      {
+        "word": "But",
+        "startMs": 21728,
+        "endMs": 22222
+      },
+      {
+        "word": "together?",
+        "startMs": 22222,
+        "endMs": 22716
+      },
+      {
+        "word": "They",
+        "startMs": 22716,
+        "endMs": 23210
+      },
+      {
+        "word": "create",
+        "startMs": 23210,
+        "endMs": 23704
+      },
+      {
+        "word": "a",
+        "startMs": 23704,
+        "endMs": 24198
+      },
+      {
+        "word": "feedback",
+        "startMs": 24198,
+        "endMs": 24691
+      },
+      {
+        "word": "loop",
+        "startMs": 24691,
+        "endMs": 25185
+      },
+      {
+        "word": "that",
+        "startMs": 25185,
+        "endMs": 25679
+      },
+      {
+        "word": "drives",
+        "startMs": 25679,
+        "endMs": 26173
+      },
+      {
+        "word": "innovation,",
+        "startMs": 26173,
+        "endMs": 26667
+      },
+      {
+        "word": "predicts",
+        "startMs": 26667,
+        "endMs": 27160
+      },
+      {
+        "word": "trends,",
+        "startMs": 27160,
+        "endMs": 27654
+      },
+      {
+        "word": "and",
+        "startMs": 27654,
+        "endMs": 28148
+      },
+      {
+        "word": "solves",
+        "startMs": 28148,
+        "endMs": 28642
+      },
+      {
+        "word": "complex",
+        "startMs": 28642,
+        "endMs": 29136
+      },
+      {
+        "word": "problems.",
+        "startMs": 29136,
+        "endMs": 29630
+      },
+      {
+        "word": "From",
+        "startMs": 29630,
+        "endMs": 30123
+      },
+      {
+        "word": "personalized",
+        "startMs": 30123,
+        "endMs": 30617
+      },
+      {
+        "word": "shopping",
+        "startMs": 30617,
+        "endMs": 31111
+      },
+      {
+        "word": "to",
+        "startMs": 31111,
+        "endMs": 31605
+      },
+      {
+        "word": "cybersecurity,",
+        "startMs": 31605,
+        "endMs": 32099
+      },
+      {
+        "word": "this",
+        "startMs": 32099,
+        "endMs": 32593
+      },
+      {
+        "word": "duo",
+        "startMs": 32593,
+        "endMs": 33086
+      },
+      {
+        "word": "is",
+        "startMs": 33086,
+        "endMs": 33580
+      },
+      {
+        "word": "the",
+        "startMs": 33580,
+        "endMs": 34074
+      },
+      {
+        "word": "heartbeat",
+        "startMs": 34074,
+        "endMs": 34568
+      },
+      {
+        "word": "of",
+        "startMs": 34568,
+        "endMs": 35062
+      },
+      {
+        "word": "our",
+        "startMs": 35062,
+        "endMs": 35556
+      },
+      {
+        "word": "digital",
+        "startMs": 35556,
+        "endMs": 36049
+      },
+      {
+        "word": "world.",
+        "startMs": 36049,
+        "endMs": 36543
+      },
+      {
+        "word": "Let’s",
+        "startMs": 36543,
+        "endMs": 37037
+      },
+      {
+        "word": "dive",
+        "startMs": 37037,
+        "endMs": 37531
+      },
+      {
+        "word": "into",
+        "startMs": 37531,
+        "endMs": 38025
+      },
+      {
+        "word": "how",
+        "startMs": 38025,
+        "endMs": 38519
+      },
+      {
+        "word": "they",
+        "startMs": 38519,
+        "endMs": 39012
+      },
+      {
+        "word": "change",
+        "startMs": 39012,
+        "endMs": 39506
+      },
+      {
+        "word": "everything!",
+        "startMs": 39506,
+        "endMs": 40000
+      }
+    ],
+    "visual_cards": [
+      {
+        "title": "Fuel & Engine Analogy",
+        "content": "Big Data (Fuel) + AI (Engine) = Actionable Intelligence",
+        "type": "formula",
+        "startSec": 5,
+        "endSec": 20
+      },
+      {
+        "title": "The Feedback Loop",
+        "content": "More Data → Better AI Models → More Efficient Processing",
+        "type": "diagram",
+        "startSec": 21,
+        "endSec": 35
+      }
+    ],
+    "interactive_quiz": {
+      "question": "Why is Big Data essential for Artificial Intelligence?",
+      "options": [
+        "It makes AI models look better visually.",
+        "It provides the experience for AI to learn and predict accurately.",
+        "It completely replaces the need for complex algorithms."
+      ],
+      "correctIndex": 1,
+      "triggerSec": 32,
+      "explanation": "Correct! AI algorithms lack the 'experience' to make accurate predictions without the vast, diverse information provided by Big Data."
+    },
+    "likes_count": 32,
+    "views_count": 184,
+    "completions_count": 45,
+    "is_public_teaser": true,
+    "created_at": "2026-12-15T19:05:13.671Z"
   }
 ]

@@ -1052,6 +1052,12 @@
     "next_chapter": "Nächste Lektion",
     "read_chapter_btn": "Read Lesson",
     "loading_course": "Kursinhalte werden geladen...",
-    "course_not_found": "Course not found"
+    "course_not_found": "Course not found",
+    "quizzes_tab": "Quiz & Übungen",
+    "flashcards_tab": "Lernkarten",
+    "exams_tab": "Prüfungen",
+    "exams_error_title": "Prüfungszentrum konnte nicht geladen werden",
+    "exams_error_msg": "Beim Laden der Prüfungen ist ein Fehler aufgetreten.",
+    "exams_loading": "Prüfungsbibliothek wird geladen..."
   }
 }

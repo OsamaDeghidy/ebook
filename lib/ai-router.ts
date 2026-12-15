@@ -28,21 +28,23 @@ export interface RouterResponse {
 // Prioritizes ultra-fast low-latency models (gemini-3.8-flash at 250+ t/s) across all tiers.
 export const TASK_MODEL_CHAINS: Record<TaskType, string[]> = {
   heavy: [
-    "gemini-3.8-flash",
+    "gemini-3-flash-preview",
     "gemini-3.5-flash",
-    "gemini-3.1-pro-preview",
+    "gemini-3.5-flash-lite",
   ],
-  creative: ["gemini-3.8-flash", "gemini-3.5-flash"],
+  creative: ["gemini-3-flash-preview", "gemini-3.5-flash"],
   fast: [
-    "gemini-3.8-flash",
     "gemini-3.1-flash-lite",
-    "gemini-3.5-flash",
+    "gemini-3.5-flash-lite",
+    "gemini-3-flash-preview",
   ],
-  voice_video: ["gemini-3.8-flash", "gemini-3.5-flash"],
+  voice_video: ["gemini-3.5-flash", "gemini-3-flash-preview"],
 };
 
-const DEFAULT_TIMEOUT_MS = 60000;
+const DEFAULT_TIMEOUT_MS = 35000;
 const disabledKeysMap = new Map<string, number>();
+const overloadedModelsMap = new Map<string, number>();
+const MODEL_503_COOLDOWN_MS = 15 * 60 * 1000;
 let currentKeyIndex = 0;
 
 /**
@@ -57,7 +59,8 @@ const VERTEX_PROBE_TTL_MS = 5 * 60 * 1000;
 
 async function isVertexAvailable(timeoutMs: number): Promise<{ ok: boolean; reason?: string }> {
   const now = Date.now();
-  if (vertexProbe && now - vertexProbe.probedAt < VERTEX_PROBE_TTL_MS) {
+  const vertexProbeTtl = vertexProbe?.reason?.includes("403") ? 60 * 60 * 1000 : VERTEX_PROBE_TTL_MS;
+  if (vertexProbe && now - vertexProbe.probedAt < vertexProbeTtl) {
     return { ok: vertexProbe.ok, reason: vertexProbe.reason };
   }
 
@@ -325,6 +328,7 @@ async function generateWithGoogleAPI(options: {
   responseMimeType?: string;
   systemInstruction?: string;
   temperature?: number;
+  timeoutMs?: number;
   config?: any;
   taskType?: TaskType;
 }): Promise<RouterResponse> {
@@ -417,10 +421,22 @@ async function generateWithGoogleAPI(options: {
     }
 
     try {
-      const resp = await aiClient.models.generateContent({
-        model: options.model,
-        contents: options.normalizedContents,
-        config: Object.keys(cfg).length > 0 ? cfg : undefined,
+      const effectiveTimeout = options.timeoutMs || DEFAULT_TIMEOUT_MS;
+      let timerId: ReturnType<typeof setTimeout> | undefined;
+      const resp = await Promise.race([
+        aiClient.models.generateContent({
+          model: options.model,
+          contents: options.normalizedContents,
+          config: Object.keys(cfg).length > 0 ? cfg : undefined,
+        }),
+        new Promise<never>((_, reject) => {
+          timerId = setTimeout(
+            () => reject(new Error(`GoogleAPI request timeout after ${effectiveTimeout}ms on ${options.model}`)),
+            effectiveTimeout
+          );
+        }),
+      ]).finally(() => {
+        if (timerId) clearTimeout(timerId);
       });
 
       currentKeyIndex = (keyIdx + 1) % totalKeys;
@@ -445,7 +461,12 @@ async function generateWithGoogleAPI(options: {
       if (errStr.includes("404") || errStr.includes("not found")) {
         throw err; // Try next model in chain
       }
-      if (errStr.includes("503") || errStr.includes("fetch failed") || errStr.includes("socket")) {
+      if (errStr.includes("503") || errStr.includes("unavailable") || errStr.includes("high demand") || errStr.includes("timeout")) {
+        // Model-wide overload or hang: put model on cooldown and move immediately to fallback model
+        overloadedModelsMap.set(options.model, Date.now() + MODEL_503_COOLDOWN_MS);
+        throw err;
+      }
+      if (errStr.includes("fetch failed") || errStr.includes("socket")) {
         await new Promise((resolve) => setTimeout(resolve, 400));
         try {
           const retryRes = await aiClient.models.generateContent({
@@ -517,7 +538,18 @@ export async function generateWithRouter(options: GenerateWithRouterOptions): Pr
 
   // Google API key pool across candidate models (primary if google_api, fallback if vertex failed)
   const isFallback = primaryProvider === "vertex";
-  for (const model of candidateModels) {
+  const nowTs = Date.now();
+  const activeModels = candidateModels.filter((m) => {
+    const until = overloadedModelsMap.get(m);
+    if (!until) return true;
+    if (nowTs >= until) {
+      overloadedModelsMap.delete(m);
+      return true;
+    }
+    return false;
+  });
+  const modelsToTry = activeModels.length > 0 ? activeModels : candidateModels;
+  for (const model of modelsToTry) {
     try {
       const response = await generateWithGoogleAPI({
         model,
@@ -526,6 +558,7 @@ export async function generateWithRouter(options: GenerateWithRouterOptions): Pr
         responseMimeType: options.responseMimeType,
         systemInstruction: options.systemInstruction,
         temperature: options.temperature,
+        timeoutMs,
         config: options.config,
         taskType,
       });

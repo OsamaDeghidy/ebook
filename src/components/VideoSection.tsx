@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Play, Plus, Trash2, Edit3, Youtube, Check, X, ExternalLink } from 'lucide-react';
 import { VideoLink } from '../types';
+import { useLanguage } from '../i18n/LanguageContext';
 
 interface VideoSectionProps {
   videos: VideoLink[];
@@ -8,7 +9,9 @@ interface VideoSectionProps {
 }
 
 export default function VideoSection({ videos, onUpdateVideos }: VideoSectionProps) {
-  const [activeVideoId, setActiveVideoId] = useState<string | null>(null);
+  const { language, dir } = useLanguage();
+  const isAr = language === 'ar';
+  const [activeVideoId, setActiveVideoId] = useState<string | null>(() => videos[0]?.id || null);
   const [showEditor, setShowEditor] = useState(false);
 
   // Edit/Add State
@@ -17,7 +20,7 @@ export default function VideoSection({ videos, onUpdateVideos }: VideoSectionPro
   const [editUrl, setEditUrl] = useState('');
   const [editDescription, setEditDescription] = useState('');
 
-  const activeVideo = videos.find(v => v.id === activeVideoId);
+  const activeVideo = videos.find(v => v.id === activeVideoId) || videos[0];
 
   // Parse embeddable URL or fallback to high-quality educational matches
   const getEmbedUrl = (url: string, title?: string, description?: string) => {
@@ -123,26 +126,28 @@ export default function VideoSection({ videos, onUpdateVideos }: VideoSectionPro
   };
 
   return (
-    <div className="space-y-6 max-w-4xl mx-auto">
+    <div className="space-y-6 max-w-5xl mx-auto text-start" dir={dir}>
       
       {/* Header controls */}
-      <div className="flex justify-between items-center bg-slate-50 p-3 rounded-lg border border-slate-200">
-        <div className="text-xs font-medium text-slate-600">
-          <span className="font-bold">{videos.length}</span> Curated Video Explanations on this Chapter
+      <div className="flex flex-wrap justify-between items-center gap-3 bg-white p-4 rounded-2xl border border-[#DDD6FE] shadow-2xs">
+        <div className="text-xs font-bold text-[#475569]">
+          <span className="font-black text-[#1E1B4B]">{videos.length}</span>{' '}
+          {isAr ? 'فيديو شرح مضاف لهذا الدرس' : 'Explanatory Videos on this Lesson'}
         </div>
         <div className="flex gap-2">
           <button
             onClick={() => setShowEditor(!showEditor)}
-            className="px-2.5 py-1 bg-slate-100 hover:bg-slate-200 text-slate-700 border rounded text-xs font-semibold flex items-center gap-1 transition-all"
+            className="min-h-[36px] px-3 py-1.5 bg-[#FAF5FF] hover:bg-purple-100 text-[#1E1B4B] border border-[#DDD6FE] rounded-xl text-xs font-bold flex items-center gap-1.5 transition cursor-pointer"
           >
-            <Edit3 className="w-3.5 h-3.5" />
-            {showEditor ? "Hide Video Editor" : "Manage Videos"}
+            <Edit3 className="w-3.5 h-3.5 text-[#7C3AED]" />
+            <span>{showEditor ? (isAr ? 'إخفاء المحرر' : 'Hide Editor') : (isAr ? 'إدارة الفيديوهات' : 'Manage Videos')}</span>
           </button>
           <button
             onClick={handleStartAdd}
-            className="px-2.5 py-1 bg-indigo-600 hover:bg-indigo-700 text-gray-900 rounded text-xs font-semibold flex items-center gap-1 transition-all"
+            className="min-h-[36px] px-3.5 py-1.5 bg-gradient-to-r from-[#7C3AED] to-[#0891B2] hover:opacity-95 text-white rounded-xl text-xs font-black flex items-center gap-1.5 transition cursor-pointer shadow-xs"
           >
-            <Plus className="w-3.5 h-3.5" /> Add Video Link
+            <Plus className="w-3.5 h-3.5" />
+            <span>{isAr ? 'إضافة رابط فيديو' : 'Add Video Link'}</span>
           </button>
         </div>
       </div>
@@ -249,29 +254,56 @@ export default function VideoSection({ videos, onUpdateVideos }: VideoSectionPro
 
       {/* VIDEO VIEWER DISPLAY */}
       {!showEditor && (
+        videos.length === 0 ? (
+          <div className="bg-white border border-[#DDD6FE] rounded-3xl p-8 sm:p-12 text-center space-y-4 shadow-2xs">
+            <div className="w-14 h-14 rounded-2xl bg-[#FAF5FF] border border-[#DDD6FE] text-[#7C3AED] flex items-center justify-center mx-auto">
+              <Youtube className="w-7 h-7" />
+            </div>
+            <div className="space-y-1.5 max-w-md mx-auto">
+              <h4 className="font-black text-[#1E1B4B] text-base">
+                {isAr ? 'لا توجد فيديوهات شرح مضافة لهذا الدرس بعد' : 'No Explanatory Videos Added Yet'}
+              </h4>
+              <p className="text-xs text-[#475569] leading-relaxed">
+                {isAr
+                  ? 'يمكنك إضافة روابط فيديوهات شرح تعليمية من يوتيوب أو منصات أخرى لتسهيل فهم الدرس.'
+                  : 'Add curated YouTube or external video explanations to help students master this lesson.'}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={handleStartAdd}
+              className="min-h-[40px] px-5 py-2.5 bg-gradient-to-r from-[#7C3AED] to-[#0891B2] hover:opacity-95 text-white font-black text-xs rounded-xl inline-flex items-center gap-1.5 cursor-pointer shadow-sm"
+            >
+              <Plus className="w-4 h-4" />
+              <span>{isAr ? 'إضافة أول فيديو شرح' : 'Add First Video Link'}</span>
+            </button>
+          </div>
+        ) : (
         <div className="grid grid-cols-1 md:grid-cols-5 gap-6">
           {/* Curated List Sidebar */}
-          <div className="md:col-span-2 space-y-3">
-            <h4 className="text-xs font-bold text-slate-500 uppercase tracking-wider mb-2">Select Explanatory Video</h4>
+          <div className="md:col-span-2 space-y-2.5">
+            <h4 className="text-xs font-black text-[#475569] uppercase tracking-wider mb-2">
+              {isAr ? 'اختر فيديو الشرح' : 'Select Explanatory Video'}
+            </h4>
             {videos.map((v) => {
-              const isActive = activeVideoId === v.id;
+              const isActive = activeVideo?.id === v.id;
               return (
                 <button
                   key={v.id}
                   onClick={() => setActiveVideoId(v.id)}
-                  className={`w-full p-3.5 text-left border rounded-xl flex items-start gap-3 transition-all ${
+                  className={`w-full p-3.5 text-start border rounded-2xl flex items-start gap-3 transition-all cursor-pointer ${
                     isActive
-                      ? 'bg-white border-slate-900 text-gray-900 shadow-md'
-                      : 'bg-white border-slate-200 hover:border-slate-300 hover:bg-slate-50/50 text-slate-700'
+                      ? 'bg-[#FAF5FF] border-[#7C3AED] text-[#1E1B4B] shadow-xs'
+                      : 'bg-white border-slate-200 hover:border-[#7C3AED]/40 hover:bg-slate-50/50 text-slate-700'
                   }`}
                 >
-                  <div className={`p-2 rounded-lg shrink-0 ${isActive ? 'bg-indigo-600 text-white' : 'bg-rose-50 text-rose-600'}`}>
+                  <div className={`p-2 rounded-xl shrink-0 ${isActive ? 'bg-[#7C3AED] text-white' : 'bg-rose-50 text-rose-600'}`}>
                     <Play className="w-4 h-4 fill-current" />
                   </div>
-                  <div className="space-y-1.5 min-w-0">
-                    <h5 className="font-semibold text-xs leading-snug truncate">{v.title}</h5>
-                    <p className={`text-[10px] line-clamp-2 ${isActive ? 'text-gray-600' : 'text-slate-500'}`}>
-                      {v.description || "Click to play supplementary video content."}
+                  <div className="space-y-1 min-w-0">
+                    <h5 className="font-bold text-xs leading-snug truncate" dir="auto">{v.title}</h5>
+                    <p className={`text-[11px] line-clamp-2 ${isActive ? 'text-[#475569]' : 'text-slate-500'}`} dir="auto">
+                      {v.description || (isAr ? 'اضغط لتشغيل فيديو الشرح' : 'Click to play video explanation.')}
                     </p>
                   </div>
                 </button>
@@ -282,7 +314,7 @@ export default function VideoSection({ videos, onUpdateVideos }: VideoSectionPro
           {/* Interactive Player Screen */}
           <div className="md:col-span-3">
             {activeVideo ? (
-              <div className="bg-white border border-slate-200 rounded-xl overflow-hidden shadow-sm flex flex-col h-full">
+              <div className="bg-white border border-[#DDD6FE] rounded-2xl overflow-hidden shadow-sm flex flex-col h-full">
                 {/* Embed Screen Container */}
                 <div className="bg-gray-50 aspect-video relative flex items-center justify-center">
                   {getEmbedUrl(activeVideo.url, activeVideo.title, activeVideo.description) ? (
@@ -355,6 +387,7 @@ export default function VideoSection({ videos, onUpdateVideos }: VideoSectionPro
             )}
           </div>
         </div>
+        )
       )}
 
     </div>

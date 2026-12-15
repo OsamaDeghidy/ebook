@@ -779,22 +779,50 @@ export default function ContentUploader({
               </button>
             </div>
 
-            {/* EDITABLE TITLE FIELD */}
-            <div className="space-y-1">
-              <label className="text-xs font-black text-slate-700 flex items-center gap-1.5">
-                <BookOpen className="w-3.5 h-3.5 text-indigo-600 shrink-0" aria-hidden="true" />
-                <span>{t('modals.uploader.suggested_title_label', 'Suggested Course Title (editable):')}</span>
-              </label>
-              <input
-                type="text"
-                value={customTitle}
-                onChange={(e) => setCustomTitle(e.target.value)}
-                placeholder={t(
-                  'modals.uploader.suggested_title_placeholder',
-                  'e.g. High School Biology Notes — Term 1'
-                )}
-                className="w-full p-2.5 bg-white border border-indigo-200 rounded-xl text-xs font-bold text-slate-900 focus:outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/10 shadow-2xs"
-              />
+            {/* EDITABLE TITLE & GENERATION LANGUAGE CONTROLS */}
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div className="sm:col-span-2 space-y-1">
+                <label className="text-xs font-black text-slate-700 flex items-center gap-1.5">
+                  <BookOpen className="w-3.5 h-3.5 text-indigo-600 shrink-0" aria-hidden="true" />
+                  <span>{t('modals.uploader.suggested_title_label', 'Suggested Course Title (editable):')}</span>
+                </label>
+                <input
+                  type="text"
+                  value={customTitle}
+                  onChange={(e) => setCustomTitle(e.target.value)}
+                  placeholder={t(
+                    'modals.uploader.suggested_title_placeholder',
+                    'e.g. High School Biology Notes — Term 1'
+                  )}
+                  className="w-full p-2.5 bg-white border border-indigo-200 rounded-xl text-xs font-bold text-slate-900 focus:outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/10 shadow-2xs"
+                />
+              </div>
+
+              <div className="space-y-1">
+                <label className="text-xs font-black text-slate-700 flex items-center gap-1.5">
+                  <Globe className="w-3.5 h-3.5 text-indigo-600 shrink-0" aria-hidden="true" />
+                  <span>{t('modals.uploader.generation_language_label', uiLanguage === 'ar' ? 'لغة توليد المذكرة:' : 'Generation Language:')}</span>
+                </label>
+                <select
+                  value={bookLanguage}
+                  onChange={(e) => {
+                    const nextLang = e.target.value;
+                    setBookLanguage(nextLang);
+                    if (nextLang !== 'ar' && (academicSystem === 'general_arabic' || academicSystem === 'technical')) {
+                      setAcademicSystem('general_languages');
+                    } else if (nextLang === 'ar' && academicSystem === 'general_languages') {
+                      setAcademicSystem('general_arabic');
+                    }
+                  }}
+                  className="w-full p-2.5 bg-white border border-indigo-200 rounded-xl text-xs font-black text-slate-900 focus:outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/10 shadow-2xs cursor-pointer"
+                >
+                  {COURSE_LANGUAGES.map((l) => (
+                    <option key={l.code} value={l.code}>
+                      {t(l.labelKey, l.fallback)}
+                    </option>
+                  ))}
+                </select>
+              </div>
             </div>
 
             {/* SMART TAXONOMY BADGES */}

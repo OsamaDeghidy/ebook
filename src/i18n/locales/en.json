@@ -1052,6 +1052,12 @@
     "next_chapter": "Next Lesson",
     "read_chapter_btn": "Read Lesson",
     "loading_course": "Loading course content...",
-    "course_not_found": "Course not found"
+    "course_not_found": "Course not found",
+    "quizzes_tab": "Quizzes & Practice",
+    "flashcards_tab": "Flashcards",
+    "exams_tab": "Exams",
+    "exams_error_title": "Failed to load Exams Center",
+    "exams_error_msg": "An error occurred while loading exams. Please retry.",
+    "exams_loading": "Loading Exams Library..."
   }
 }

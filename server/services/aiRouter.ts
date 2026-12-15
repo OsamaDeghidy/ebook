@@ -12,16 +12,16 @@ export const LITE_MODELS = [
 ];
 
 export const REASONING_STRUCTURED_MODELS = [
-  "gemini-3.8-flash",
-  "gemini-4-hydrogen",
+  "gemini-3.5-flash-lite",
   "gemini-3-flash-preview",
-  "gemini-3.5-flash-lite"
+  "gemini-3.8-flash",
+  "gemini-4-hydrogen"
 ];
 
 export const VISION_MODELS = [
-  "gemini-3.8-flash",
+  "gemini-3.5-flash-lite",
   "gemini-3-flash-preview",
-  "gemini-3.5-flash-lite"
+  "gemini-3.8-flash"
 ];
 
 export const TTS_MODELS = [
@@ -163,10 +163,21 @@ export async function aiRouter(params: AiRouterParams): Promise<AiRouterResponse
           }
         }
 
-        const res = await client.models.generateContent({
-          model,
-          contents,
-          config: reqConfig
+        let timerId: ReturnType<typeof setTimeout> | undefined;
+        const res = await Promise.race([
+          client.models.generateContent({
+            model,
+            contents,
+            config: reqConfig
+          }),
+          new Promise<never>((_, reject) => {
+            timerId = setTimeout(
+              () => reject(new Error(`aiRouter timeout after 60000ms on ${model}`)),
+              60000
+            );
+          })
+        ]).finally(() => {
+          if (timerId) clearTimeout(timerId);
         });
 
         keyIndex = (kIdx + 1) % totalKeys;

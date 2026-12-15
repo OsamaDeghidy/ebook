@@ -29,7 +29,7 @@ import {
 } from 'lucide-react';
 import { QuizQuestion, QuestionType } from '../types';
 import { supabase } from '../lib/supabase';
-import { useLanguage } from '../i18n/LanguageContext';
+import { useLanguage, AppLanguage } from '../i18n/LanguageContext';
 import { sanitizeMathText } from '../utils/sanitizeMathText';
 import MathRenderer from './MathRenderer';
 
@@ -59,52 +59,420 @@ interface QuizSectionProps {
   isGeneratingAiQuestions?: boolean;
 }
 
+function isArabicQuestion(q: QuizQuestion | undefined): boolean {
+  if (!q) return false;
+  if (/[\u0600-\u06FF]/.test(q.question || '')) return true;
+  // Ignore bare 1-letter placeholders like 'أ', 'ب', 'ج', 'د' when detecting question language
+  if (/[a-zA-Z]{3,}/.test(q.question || '')) return false;
+  return (q.options || []).some(o => String(o || '').trim().length > 2 && /[\u0600-\u06FF]/.test(o));
+}
+
 function getSanitizedOptions(q: QuizQuestion | undefined): string[] {
   if (!q) return [];
+  const isAr = isArabicQuestion(q);
   if (q.questionType === 'true_false') {
-    return ['العبارة صحيحة تماماً', 'العبارة غير صحيحة وتحتاج لتصويب'];
+    return isAr
+      ? ['العبارة صحيحة تماماً', 'العبارة غير صحيحة وتحتاج لتصويب']
+      : ['True — Statement is accurate', 'False — Statement is inaccurate'];
   }
   if (!q.options || q.options.length === 0) {
-    return [
-      'الاستنتاج العلمي الأول المرتبط بمحور السؤال',
-      'الاستنتاج العلمي الثاني (فخ معرفي محتمل)',
-      'الاستنتاج العلمي الثالث',
-      'الاستنتاج العلمي الرابع'
-    ];
+    return isAr
+      ? [
+          'الاستنتاج العلمي الأول المرتبط بمحور السؤال',
+          'الاستنتاج العلمي الثاني (فخ معرفي محتمل)',
+          'الاستنتاج العلمي الثالث',
+          'الاستنتاج العلمي الرابع'
+        ]
+      : [
+          'Primary analytical conclusion aligned with the lesson',
+          'Secondary interpretation (potential distractor)',
+          'Alternative hypothesis not supported by the text',
+          'Unrelated assumption'
+        ];
   }
   // Check if options are generic placeholders like "Option A", "Option 1"
   const isGeneric = q.options.every(opt => /^(option\s*[a-d1-4]|الخيار\s*(الأول|الثاني|الثالث|الرابع|[أ-د]))$/i.test(opt.trim()));
   if (isGeneric) {
-    if (/صح|خطأ|صواب/i.test(q.question)) {
-      return ['العبارة صحيحة تماماً', 'العبارة غير صحيحة وتحتاج لتصويب'];
+    if (/صح|خطأ|صواب|true|false/i.test(q.question)) {
+      return isAr
+        ? ['العبارة صحيحة تماماً', 'العبارة غير صحيحة وتحتاج لتصويب']
+        : ['True — Statement is accurate', 'False — Statement is inaccurate'];
     }
   }
 
   return q.options.map((opt, i) => {
     let clean = (opt || '').trim();
-    // Strip leading prefix like "Option A:", "أ.", "ب)", "A."
     clean = clean.replace(/^(option\s*[a-d1-4]|الخيار\s*(الأول|الثاني|الثالث|الرابع|[أ-د]))[\:\-\.\)]\s*/i, '');
     const withoutPrefix = clean.replace(/^([A-D]|[\u0623\u0628\u062C\u062F])[\.\:\-\)]\s*/, '').trim();
     if (withoutPrefix.length > 0) {
       clean = withoutPrefix;
     }
-    // If stripped down to empty or single letter
     if (!clean || /^(أ|ب|ج|د|a|b|c|d)$/i.test(clean)) {
       if (q.explanation && i === q.correctOptionIndex) {
-        const core = q.explanation.replace(/^(التحليل البيداغوجي|نموذج الإجابة|التفسير العلمي)[\:\-]\s*/i, '').trim();
+        const core = q.explanation.replace(/^(التحليل البيداغوجي|نموذج الإجابة|التفسير العلمي|Pedagogical Breakdown|Explanation)[\:\-]\s*/i, '').trim();
         return core.split('.')[0] || core.substring(0, 80);
       }
-      const contextualDistractors = [
-        'قيمة عددية مغايرة لا تحقق شروط المعادلة',
-        'استنتاج بديل يتناقض مع خواص المسألة الرياضية',
-        'حل تقريبي لا ينتمي لمجموعة التعويض المحددة',
-        'علاقة عكسية لا تطابق القانون الحاكم للمسألة'
-      ];
+      const contextualDistractors = isAr
+        ? [
+            'قيمة عددية مغايرة لا تحقق شروط المعادلة',
+            'استنتاج بديل يتناقض مع خواص المسألة الرياضية',
+            'حل تقريبي لا ينتمي لمجموعة التعويض المحددة',
+            'علاقة عكسية لا تطابق القانون الحاكم للمسألة'
+          ]
+        : [
+            'An alternative value that does not satisfy the condition',
+            'A conflicting interpretation outside the core rule',
+            'An approximate result outside the valid domain',
+            'An inverse relation inconsistent with the governing principle'
+          ];
       return contextualDistractors[i % contextualDistractors.length];
     }
     return sanitizeMathText(clean);
   });
 }
+
+const QZ_COPY: Record<AppLanguage, Record<string, string>> = {
+  ar: {
+    badge: 'بنك الأسئلة والاختبارات التفاعلية المتقدم',
+    quizPrefix: 'اختبار:',
+    smartQuiz: 'الاختبار التفاعلي الذكي',
+    subtitle: 'اختبر مدى استيعابك للمفاهيم عبر أسئلة الاختيار، الصواب والخطأ، وتحليلات الـ AI.',
+    practiceBtn: 'تدريب ومراجعة الدرس',
+    quickExamBtn: 'اختبار سريع للدرس',
+    archiveBtn: 'سجل وبنك الامتحانات',
+    generating: 'جاري التوليد...',
+    genAiBtn: 'توليد أسئلة الدرس بالـ AI',
+    manageBtn: 'إدارة الأسئلة',
+    manageBank: 'إدارة بنك الأسئلة',
+    questionUnit: 'سؤال',
+    addManual: 'إضافة سؤال يدوي',
+    addNewTitle: 'إضافة سؤال جديد',
+    editTitle: 'تعديل السؤال رقم',
+    qTextLabel: 'نص السؤال',
+    qTextPlaceholder: 'اكتب نص السؤال هنا...',
+    qTypeLabel: 'نوع السؤال',
+    typeMcq: 'اختيار من متعدد (4 خيارات)',
+    typeTf: 'صح أم خطأ',
+    typeCase: 'دراسة حالة / تحليلي',
+    correctAnsLabel: 'الإجابة الصحيحة',
+    tfTrueOpt: 'الخيار الأول: صح (صواب)',
+    tfFalseOpt: 'الخيار الثاني: خطأ (غير صحيح)',
+    optNum: 'الخيار رقم',
+    bloomLabel: 'المستوى المعرفي (هرم بلوم)',
+    diffLabel: 'مستوى الصعوبة',
+    diffEasy: 'سهل ومباشر',
+    diffMed: 'متوسط وتطبيقي',
+    diffHard: 'متقدم / للطلبة المتميزين',
+    optionsLabel: 'خيارات الإجابة',
+    optPlaceholder: 'الخيار',
+    explLabel: 'التوضيح والتعليل التعليمي (AI Explanation)',
+    explPlaceholder: 'اكتب التوضيح التعليمي لسبب صحة الإجابة...',
+    cancel: 'إلغاء',
+    saveQ: 'حفظ السؤال',
+    editAction: 'تعديل',
+    deleteAction: 'حذف',
+    noQTitle: 'لا توجد أسئلة مخصصة لهذا الفصل حالياً',
+    noQDesc: 'يمكنك الضغط على زر التوليد بالذكاء الاصطناعي لإنشاء بنك أسئلة متكامل فوراً.',
+    genChapterBank: 'توليد بنك أسئلة لهذا الفصل',
+    tfBadge: 'ميزان الصواب والخطأ',
+    mcqBadge: 'سؤال اختيار من متعدد',
+    ptsBadge: 'درجات معتمدة',
+    trapBadge: 'فخ امتحانات',
+    analyticalBadge: 'استنتاجي تحليلي',
+    foundationalBadge: 'مستوى تأسيسي',
+    correctMsg: 'إجابة نموذجية دقيقة! درجة كاملة',
+    wrongMsg: 'إجابة غير صحيحة - راجع التعليل النموذجي!',
+    trapAlert: 'فخ الامتحان المرصود:',
+    pedagogicalTitle: 'التحليل البيداغوجي والتعليل النموذجي:',
+    answered: 'أجبت',
+    of: 'من',
+    scoreLabel: 'النتيجة:',
+    retry: 'إعادة المحاولة',
+    timeLeft: 'الوقت المتبقي للامتحان',
+    submitNow: 'تسليم الامتحان الآن',
+    prev: 'السابق',
+    next: 'التالي',
+    finishExam: 'إنهاء وتسليم الاختبار',
+    correctCount: 'الإجابات الصحيحة',
+    wrongCount: 'الإجابات الخاطئة',
+    gradeLabel: 'التقدير العام',
+    restartExam: 'إعادة الاختبار من البداية',
+    backArchive: 'العودة لسجل الامتحانات',
+    printResult: 'طباعة النتيجة'
+  },
+  en: {
+    badge: 'Advanced Question Bank & Interactive Quizzes',
+    quizPrefix: 'Quiz:',
+    smartQuiz: 'Smart Interactive Quiz',
+    subtitle: 'Test your understanding with multiple-choice, true/false, and AI-powered explanations.',
+    practiceBtn: 'Lesson Practice & Review',
+    quickExamBtn: 'Quick Timed Quiz',
+    archiveBtn: 'Exams Archive',
+    generating: 'Generating...',
+    genAiBtn: 'Generate AI Questions',
+    manageBtn: 'Manage Questions',
+    manageBank: 'Manage Question Bank',
+    questionUnit: 'questions',
+    addManual: 'Add Question',
+    addNewTitle: 'Add New Question',
+    editTitle: 'Edit Question #',
+    qTextLabel: 'Question Text',
+    qTextPlaceholder: 'Enter question text...',
+    qTypeLabel: 'Question Type',
+    typeMcq: 'Multiple Choice (4 options)',
+    typeTf: 'True / False',
+    typeCase: 'Case Study / Analytical',
+    correctAnsLabel: 'Correct Answer',
+    tfTrueOpt: 'Option 1: True',
+    tfFalseOpt: 'Option 2: False',
+    optNum: 'Option',
+    bloomLabel: 'Cognitive Level (Bloom)',
+    diffLabel: 'Difficulty Level',
+    diffEasy: 'Easy & Direct',
+    diffMed: 'Medium & Applied',
+    diffHard: 'Advanced / Exam Trap',
+    optionsLabel: 'Answer Options',
+    optPlaceholder: 'Option',
+    explLabel: 'Pedagogical Explanation (AI)',
+    explPlaceholder: 'Explain why the correct answer is right...',
+    cancel: 'Cancel',
+    saveQ: 'Save Question',
+    editAction: 'Edit',
+    deleteAction: 'Delete',
+    noQTitle: 'No questions for this chapter yet',
+    noQDesc: 'Click the AI Generate button to build a complete question bank instantly.',
+    genChapterBank: 'Generate Chapter Questions',
+    tfBadge: 'True / False',
+    mcqBadge: 'Multiple Choice',
+    ptsBadge: 'Marks',
+    trapBadge: 'Exam Trap',
+    analyticalBadge: 'Analytical',
+    foundationalBadge: 'Foundational',
+    correctMsg: 'Spot on! Full marks',
+    wrongMsg: 'Incorrect — review the explanation below',
+    trapAlert: 'Exam Trap Alert:',
+    pedagogicalTitle: 'Pedagogical Explanation:',
+    answered: 'Answered',
+    of: 'of',
+    scoreLabel: 'Score:',
+    retry: 'Try Again',
+    timeLeft: 'Time Remaining',
+    submitNow: 'Submit Exam Now',
+    prev: 'Previous',
+    next: 'Next',
+    finishExam: 'Finish & Submit',
+    correctCount: 'Correct Answers',
+    wrongCount: 'Incorrect Answers',
+    gradeLabel: 'Overall Grade',
+    restartExam: 'Retake Quiz',
+    backArchive: 'Back to Exams Archive',
+    printResult: 'Print Result'
+  },
+  fr: {
+    badge: 'Banque de questions et quiz interactifs',
+    quizPrefix: 'Quiz :',
+    smartQuiz: 'Quiz interactif intelligent',
+    subtitle: 'Testez votre compréhension avec des QCM, vrai/faux et explications IA.',
+    practiceBtn: 'Entraînement du chapitre',
+    quickExamBtn: 'Test rapide chronométré',
+    archiveBtn: 'Archives des examens',
+    generating: 'Génération...',
+    genAiBtn: 'Générer des questions IA',
+    manageBtn: 'Gérer les questions',
+    manageBank: 'Gérer la banque de questions',
+    questionUnit: 'questions',
+    addManual: 'Ajouter une question',
+    addNewTitle: 'Nouvelle question',
+    editTitle: 'Modifier la question #',
+    qTextLabel: 'Énoncé de la question',
+    qTextPlaceholder: 'Saisissez la question...',
+    qTypeLabel: 'Type de question',
+    typeMcq: 'Choix multiple (4 options)',
+    typeTf: 'Vrai / Faux',
+    typeCase: 'Étude de cas / Analytique',
+    correctAnsLabel: 'Bonne réponse',
+    tfTrueOpt: 'Option 1 : Vrai',
+    tfFalseOpt: 'Option 2 : Faux',
+    optNum: 'Option',
+    bloomLabel: 'Niveau cognitif (Bloom)',
+    diffLabel: 'Difficulté',
+    diffEasy: 'Facile',
+    diffMed: 'Moyen',
+    diffHard: 'Avancé',
+    optionsLabel: 'Options de réponse',
+    optPlaceholder: 'Option',
+    explLabel: 'Explication pédagogique',
+    explPlaceholder: 'Expliquez pourquoi cette réponse est correcte...',
+    cancel: 'Annuler',
+    saveQ: 'Enregistrer',
+    editAction: 'Modifier',
+    deleteAction: 'Supprimer',
+    noQTitle: 'Aucune question pour ce chapitre',
+    noQDesc: 'Cliquez sur Générer avec l’IA pour créer des exercices instantanément.',
+    genChapterBank: 'Générer des questions IA',
+    tfBadge: 'Vrai / Faux',
+    mcqBadge: 'QCM',
+    ptsBadge: 'Points',
+    trapBadge: 'Piège d’examen',
+    analyticalBadge: 'Analytique',
+    foundationalBadge: 'Fondamental',
+    correctMsg: 'Exact ! Points complets',
+    wrongMsg: 'Incorrect — consultez l’explication',
+    trapAlert: 'Piège d’examen :',
+    pedagogicalTitle: 'Explication pédagogique :',
+    answered: 'Répondu',
+    of: 'sur',
+    scoreLabel: 'Score :',
+    retry: 'Réessayer',
+    timeLeft: 'Temps restant',
+    submitNow: 'Soumettre l’examen',
+    prev: 'Précédent',
+    next: 'Suivant',
+    finishExam: 'Terminer',
+    correctCount: 'Bonnes réponses',
+    wrongCount: 'Erreurs',
+    gradeLabel: 'Mention',
+    restartExam: 'Recommencer',
+    backArchive: 'Retour aux examens',
+    printResult: 'Imprimer'
+  },
+  de: {
+    badge: 'Interaktive Fragendatenbank & Tests',
+    quizPrefix: 'Quiz:',
+    smartQuiz: 'Intelligentes Quiz',
+    subtitle: 'Prüfe dein Wissen mit Multiple-Choice, Wahr/Falsch und KI-Erklärungen.',
+    practiceBtn: 'Kapitel-Übung',
+    quickExamBtn: 'Schnelltest mit Timer',
+    archiveBtn: 'Prüfungsarchiv',
+    generating: 'Wird erstellt...',
+    genAiBtn: 'KI-Fragen generieren',
+    manageBtn: 'Fragen verwalten',
+    manageBank: 'Fragendatenbank verwalten',
+    questionUnit: 'Fragen',
+    addManual: 'Frage hinzufügen',
+    addNewTitle: 'Neue Frage',
+    editTitle: 'Frage bearbeiten #',
+    qTextLabel: 'Fragetext',
+    qTextPlaceholder: 'Fragetext eingeben...',
+    qTypeLabel: 'Fragetyp',
+    typeMcq: 'Multiple Choice (4 Optionen)',
+    typeTf: 'Wahr / Falsch',
+    typeCase: 'Fallstudie / Analytisch',
+    correctAnsLabel: 'Richtige Antwort',
+    tfTrueOpt: 'Option 1: Wahr',
+    tfFalseOpt: 'Option 2: Falsch',
+    optNum: 'Option',
+    bloomLabel: 'Kognitive Stufe (Bloom)',
+    diffLabel: 'Schwierigkeit',
+    diffEasy: 'Einfach',
+    diffMed: 'Mittel',
+    diffHard: 'Schwer',
+    optionsLabel: 'Antwortoptionen',
+    optPlaceholder: 'Option',
+    explLabel: 'Pädagogische Erklärung',
+    explPlaceholder: 'Erkläre, warum die Antwort richtig ist...',
+    cancel: 'Abbrechen',
+    saveQ: 'Frage speichern',
+    editAction: 'Bearbeiten',
+    deleteAction: 'Löschen',
+    noQTitle: 'Noch keine Fragen für dieses Kapitel',
+    noQDesc: 'Klicke auf KI-Fragen generieren, um sofort Übungen zu erstellen.',
+    genChapterBank: 'Kapitelfragen generieren',
+    tfBadge: 'Wahr / Falsch',
+    mcqBadge: 'Multiple Choice',
+    ptsBadge: 'Punkte',
+    trapBadge: 'Prüfungsfalle',
+    analyticalBadge: 'Analytisch',
+    foundationalBadge: 'Basiswissen',
+    correctMsg: 'Richtig! Volle Punktzahl',
+    wrongMsg: 'Falsch — Erklärung ansehen',
+    trapAlert: 'Prüfungsfalle:',
+    pedagogicalTitle: 'Pädagogische Erklärung:',
+    answered: 'Beantwortet',
+    of: 'von',
+    scoreLabel: 'Ergebnis:',
+    retry: 'Erneut versuchen',
+    timeLeft: 'Verbleibende Zeit',
+    submitNow: 'Test abgeben',
+    prev: 'Zurück',
+    next: 'Weiter',
+    finishExam: 'Abschließen',
+    correctCount: 'Richtige Antworten',
+    wrongCount: 'Falsche Antworten',
+    gradeLabel: 'Bewertung',
+    restartExam: 'Neu starten',
+    backArchive: 'Zurück zum Archiv',
+    printResult: 'Drucken'
+  },
+  it: {
+    badge: 'Banca domande e quiz interattivi',
+    quizPrefix: 'Quiz:',
+    smartQuiz: 'Quiz interattivo intelligente',
+    subtitle: 'Metti alla prova le tue conoscenze con scelte multiple, vero/falso e spiegazioni IA.',
+    practiceBtn: 'Pratica del capitolo',
+    quickExamBtn: 'Test rapido a tempo',
+    archiveBtn: 'Archivio esami',
+    generating: 'Generazione...',
+    genAiBtn: 'Genera domande IA',
+    manageBtn: 'Gestisci domande',
+    manageBank: 'Gestisci banca domande',
+    questionUnit: 'domande',
+    addManual: 'Aggiungi domanda',
+    addNewTitle: 'Nuova domanda',
+    editTitle: 'Modifica domanda #',
+    qTextLabel: 'Testo della domanda',
+    qTextPlaceholder: 'Inserisci il testo della domanda...',
+    qTypeLabel: 'Tipo di domanda',
+    typeMcq: 'Scelta multipla (4 opzioni)',
+    typeTf: 'Vero / Falso',
+    typeCase: 'Studio di caso / Analitico',
+    correctAnsLabel: 'Risposta corretta',
+    tfTrueOpt: 'Opzione 1: Vero',
+    tfFalseOpt: 'Opzione 2: Falso',
+    optNum: 'Opzione',
+    bloomLabel: 'Livello cognitivo (Bloom)',
+    diffLabel: 'Difficoltà',
+    diffEasy: 'Facile',
+    diffMed: 'Medio',
+    diffHard: 'Avanzato',
+    optionsLabel: 'Opzioni di risposta',
+    optPlaceholder: 'Opzione',
+    explLabel: 'Spiegazione pedagogica',
+    explPlaceholder: 'Spiega perché la risposta è corretta...',
+    cancel: 'Annulla',
+    saveQ: 'Salva domanda',
+    editAction: 'Modifica',
+    deleteAction: 'Elimina',
+    noQTitle: 'Nessuna domanda per questo capitolo',
+    noQDesc: 'Clicca su Genera domande IA per creare esercizi all’istante.',
+    genChapterBank: 'Genera domande capitolo',
+    tfBadge: 'Vero / Falso',
+    mcqBadge: 'Scelta multipla',
+    ptsBadge: 'Punti',
+    trapBadge: 'Trappola d’esame',
+    analyticalBadge: 'Analitico',
+    foundationalBadge: 'Base',
+    correctMsg: 'Esatto! Punteggio pieno',
+    wrongMsg: 'Errato — controlla la spiegazione',
+    trapAlert: 'Trappola d’esame:',
+    pedagogicalTitle: 'Spiegazione pedagogica:',
+    answered: 'Risposte',
+    of: 'di',
+    scoreLabel: 'Punteggio:',
+    retry: 'Riprova',
+    timeLeft: 'Tempo rimanente',
+    submitNow: 'Consegna esame',
+    prev: 'Precedente',
+    next: 'Successiva',
+    finishExam: 'Termina',
+    correctCount: 'Risposte corrette',
+    wrongCount: 'Risposte errate',
+    gradeLabel: 'Valutazione',
+    restartExam: 'Ricomincia',
+    backArchive: 'Torna all’archivio',
+    printResult: 'Stampa'
+  }
+};
 
 export default function QuizSection({
   bookId,
@@ -118,6 +486,7 @@ export default function QuizSection({
   isGeneratingAiQuestions = false
 }: QuizSectionProps) {
   const { t, language, dir } = useLanguage();
+  const qz = QZ_COPY[language] || QZ_COPY.en;
   // Mode: 'practice' (instant feedback) vs 'exam' (timed mock test) vs 'archive' (exams repository)
   const [examMode, setExamMode] = useState<'practice' | 'exam' | 'archive'>('practice');
 
@@ -433,12 +802,12 @@ export default function QuizSection({
         <div>
           <div className="flex items-center gap-2 text-indigo-600 mb-1">
             <Brain className="w-5 h-5" />
-            <span className="text-xs font-black uppercase tracking-wider">بنك الأسئلة والاختبارات التفاعلية المتقدم</span>
+            <span className="text-xs font-black uppercase tracking-wider">{qz.badge}</span>
           </div>
           <h3 className="text-xl font-black text-gray-900">
-            {chapterTitle ? `اختبار: ${chapterTitle}` : 'الاختبار التفاعلي الذكي'}
+            {chapterTitle ? `${qz.quizPrefix} ${chapterTitle}` : qz.smartQuiz}
           </h3>
-          <p className="text-xs text-gray-500 mt-1">اختبر مدى استيعابك للمفاهيم عبر أسئلة الاختيار، الصواب والخطأ، وتحليلات الـ AI.</p>
+          <p className="text-xs text-gray-500 mt-1">{qz.subtitle}</p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
@@ -449,13 +818,13 @@ export default function QuizSection({
               setExamMode('practice');
               handleReset();
             }}
-            className={`px-4 py-2.5 rounded-xl text-xs font-black transition ${
+            className={`px-4 py-2.5 rounded-xl text-xs font-black transition cursor-pointer ${
               examMode === 'practice'
                 ? 'bg-indigo-600 text-white shadow-sm'
                 : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
             }`}
           >
-            🎯 تدريب ومراجعة الدرس
+            {qz.practiceBtn}
           </button>
 
           <button
@@ -463,14 +832,14 @@ export default function QuizSection({
               setActiveStoredExam(null);
               startExamMode();
             }}
-            className={`px-4 py-2.5 rounded-xl text-xs font-black transition flex items-center gap-1.5 ${
+            className={`px-4 py-2.5 rounded-xl text-xs font-black transition flex items-center gap-1.5 cursor-pointer ${
               examMode === 'exam' && !activeStoredExam
                 ? 'bg-rose-600 text-white shadow-sm'
                 : 'bg-rose-50 text-rose-700 hover:bg-rose-100 border border-rose-200'
             }`}
           >
             <Clock className="w-3.5 h-3.5" />
-            <span>⏱️ اختبار سريع للدرس</span>
+            <span>{qz.quickExamBtn}</span>
           </button>
 
           <button
@@ -478,34 +847,34 @@ export default function QuizSection({
               setExamMode('archive');
               fetchExams();
             }}
-            className={`px-4 py-2.5 rounded-xl text-xs font-black transition flex items-center gap-1.5 ${
+            className={`px-4 py-2.5 rounded-xl text-xs font-black transition flex items-center gap-1.5 cursor-pointer ${
               examMode === 'archive'
                 ? 'bg-purple-600 text-white shadow-sm'
                 : 'bg-purple-50 text-purple-700 hover:bg-purple-100 border border-purple-200'
             }`}
           >
-            <BookMarked className="w-3.5 h-3.5 text-purple-600" />
-            <span>📋 سجل وبنك الامتحانات ({storedExams.length})</span>
+            <BookMarked className={`w-3.5 h-3.5 ${examMode === 'archive' ? 'text-white' : 'text-purple-600'}`} />
+            <span>{qz.archiveBtn} ({storedExams.length})</span>
           </button>
 
           {examMode !== 'archive' && onGenerateAiQuestions && (
             <button
               onClick={onGenerateAiQuestions}
               disabled={isGeneratingAiQuestions}
-              className="px-3.5 py-2.5 bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-600 hover:to-orange-600 text-white text-xs font-black rounded-xl flex items-center gap-1.5 transition shadow-sm disabled:opacity-60"
+              className="px-3.5 py-2.5 bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-600 hover:to-orange-600 text-white text-xs font-black rounded-xl flex items-center gap-1.5 transition shadow-sm disabled:opacity-60 cursor-pointer"
             >
               <Sparkles className="w-3.5 h-3.5" />
-              <span>{isGeneratingAiQuestions ? 'جاري التوليد...' : 'توليد أسئلة الدرس بالـ AI'}</span>
+              <span>{isGeneratingAiQuestions ? qz.generating : qz.genAiBtn}</span>
             </button>
           )}
 
           {examMode !== 'archive' && (
             <button
               onClick={() => setShowEditor(!showEditor)}
-              className="px-3.5 py-2.5 border border-gray-200 hover:bg-gray-50 text-gray-700 text-xs font-bold rounded-xl flex items-center gap-1.5 transition"
+              className="px-3.5 py-2.5 border border-gray-200 hover:bg-gray-50 text-gray-700 text-xs font-bold rounded-xl flex items-center gap-1.5 transition cursor-pointer"
             >
               <Edit3 className="w-3.5 h-3.5 text-indigo-600" />
-              <span>إدارة الأسئلة</span>
+              <span>{qz.manageBtn}</span>
             </button>
           )}
         </div>
@@ -517,14 +886,14 @@ export default function QuizSection({
           <div className="flex items-center justify-between border-b border-gray-200 pb-3">
             <h4 className="font-black text-sm text-gray-900 flex items-center gap-2">
               <Layers className="w-4 h-4 text-indigo-600" />
-              <span>إدارة بنك الأسئلة ({questions.length} سؤال)</span>
+              <span>{qz.manageBank} ({questions.length} {qz.questionUnit})</span>
             </h4>
             <button
               onClick={startAddQuestion}
-              className="px-3.5 py-1.5 bg-indigo-600 text-white text-xs font-bold rounded-xl flex items-center gap-1 shadow-sm"
+              className="px-3.5 py-1.5 bg-indigo-600 text-white text-xs font-bold rounded-xl flex items-center gap-1 shadow-sm cursor-pointer"
             >
               <Plus className="w-3.5 h-3.5" />
-              <span>إضافة سؤال يدوي</span>
+              <span>{qz.addManual}</span>
             </button>
           </div>
 
@@ -908,16 +1277,16 @@ export default function QuizSection({
           {(!effectiveQuestions || effectiveQuestions.length === 0) ? (
             <div className="p-8 text-center bg-white border border-slate-200 rounded-3xl space-y-3">
               <HelpCircle className="w-8 h-8 text-slate-300 mx-auto" />
-              <h4 className="text-sm font-black text-slate-800">لا توجد أسئلة مخصصة لهذا الفصل حالياً</h4>
-              <p className="text-xs text-slate-500">يمكنك الضغط على زر التوليد بالذكاء الاصطناعي لإنشاء بنك أسئلة متكامل فوراً.</p>
+              <h4 className="text-sm font-black text-slate-800">{qz.noQTitle}</h4>
+              <p className="text-xs text-slate-500">{qz.noQDesc}</p>
               {onGenerateAiQuestions && (
                 <button
                   onClick={onGenerateAiQuestions}
                   disabled={isGeneratingAiQuestions}
-                  className="px-4 py-2 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-xs font-bold transition shadow-xs inline-flex items-center gap-1.5"
+                  className="px-4 py-2 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-xs font-bold transition shadow-xs inline-flex items-center gap-1.5 cursor-pointer"
                 >
                   <Sparkles className="w-3.5 h-3.5 text-amber-300" />
-                  <span>{isGeneratingAiQuestions ? 'جاري التوليد...' : 'توليد بنك أسئلة لهذا الفصل ⚡'}</span>
+                  <span>{isGeneratingAiQuestions ? qz.generating : qz.genChapterBank}</span>
                 </button>
               )}
             </div>
@@ -933,7 +1302,7 @@ export default function QuizSection({
                 return (
                   <div
                     key={qIdx}
-                    className={`p-6 sm:p-7 bg-white border-2 rounded-3xl shadow-sm hover:shadow-md transition-all duration-300 space-y-5 text-right relative overflow-hidden ${
+                    className={`p-6 sm:p-7 bg-white border-2 rounded-3xl shadow-sm hover:shadow-md transition-all duration-300 space-y-5 ${dir === 'rtl' ? 'text-right' : 'text-left'} relative overflow-hidden ${
                       isAnsweredThis
                         ? isCorrect
                           ? 'border-emerald-400 bg-emerald-50/20 ring-2 ring-emerald-500/20'
@@ -949,42 +1318,40 @@ export default function QuizSection({
                         </span>
                         <div>
                           <span className="text-xs font-black text-slate-900 block">
-                            {q.questionType === 'true_false' ? 'ميزان الصواب والخطأ ⚖️' : 'سؤال اختيار من متعدد 🔘'}
+                            {q.questionType === 'true_false' ? qz.tfBadge : qz.mcqBadge}
                           </span>
                           <span className="text-[10px] text-slate-500 font-bold">
-                            {q.points || 2} درجات معتمدة
+                            {q.points || 2} {qz.ptsBadge}
                           </span>
                         </div>
                       </div>
 
                       <div className="flex items-center gap-2">
-                        {/* Cognitive Level */}
                         {q.cognitiveLevel && (
                           <span className="px-3 py-1 rounded-xl text-[11px] font-black bg-slate-100 text-slate-700 border border-slate-200">
                             {q.cognitiveLevel}
                           </span>
                         )}
-                        {/* Difficulty Level with Dynamic Theme */}
                         {(() => {
                           const isTrap = (q.difficulty as string) === 'hard' || (q.difficulty as string) === 'exam_trap' || /فخ|صعب|متقدم/i.test(q.difficulty || '');
                           const isAnalytical = q.difficulty === 'medium' || /متوسط|تحليل/i.test(q.difficulty || '');
                           if (isTrap) {
                             return (
                               <span className="px-3 py-1 rounded-xl text-[11px] font-black bg-rose-100 text-rose-800 border border-rose-300 flex items-center gap-1 shadow-xs">
-                                <span>🔥 فخ امتحانات</span>
+                                <span>{qz.trapBadge}</span>
                               </span>
                             );
                           }
                           if (isAnalytical) {
                             return (
                               <span className="px-3 py-1 rounded-xl text-[11px] font-black bg-amber-100 text-amber-800 border border-amber-300 flex items-center gap-1 shadow-xs">
-                                <span>⚡ استنتاجي تحليلي</span>
+                                <span>{qz.analyticalBadge}</span>
                               </span>
                             );
                           }
                           return (
                             <span className="px-3 py-1 rounded-xl text-[11px] font-black bg-emerald-100 text-emerald-800 border border-emerald-300 flex items-center gap-1 shadow-xs">
-                              <span>🟢 مستوى تأسيسي</span>
+                              <span>{qz.foundationalBadge}</span>
                             </span>
                           );
                         })()}
@@ -1001,9 +1368,9 @@ export default function QuizSection({
                       {options.map((opt, optIdx) => {
                         const isSelected = userAnswer === optIdx;
                         const isThisCorrect = optIdx === q.correctOptionIndex;
-                        const optionLetters = ['أ', 'ب', 'ج', 'د', 'هـ'];
+                        const optionLetters = isArabicQuestion(q) ? ['أ', 'ب', 'ج', 'د', 'هـ'] : ['A', 'B', 'C', 'D', 'E'];
 
-                        let optClass = "bg-slate-50/80 hover:bg-indigo-50/50 border-slate-200 text-slate-800 hover:border-indigo-300 hover:translate-x-[-2px]";
+                        let optClass = "bg-slate-50/80 hover:bg-indigo-50/50 border-slate-200 text-slate-800 hover:border-indigo-300";
                         let badgeClass = "bg-white border-slate-300 text-slate-600";
 
                         if (isAnsweredThis) {
@@ -1029,7 +1396,7 @@ export default function QuizSection({
                                 setScore(s => s + 1);
                               }
                             }}
-                            className={`w-full p-4 rounded-2xl border-2 text-right text-xs sm:text-sm font-bold transition-all duration-200 flex items-center justify-between gap-3 cursor-pointer active:scale-[0.99] ${optClass}`}
+                            className={`w-full p-4 rounded-2xl border-2 ${dir === 'rtl' ? 'text-right' : 'text-left'} text-xs sm:text-sm font-bold transition-all duration-200 flex items-center justify-between gap-3 cursor-pointer active:scale-[0.99] ${optClass}`}
                           >
                             <div className="flex items-center gap-3">
                               <span className={`w-7 h-7 rounded-xl border flex items-center justify-center text-xs font-black shrink-0 transition-colors ${badgeClass}`}>
@@ -1066,26 +1433,26 @@ export default function QuizSection({
                               <XCircle className="w-5 h-5 text-rose-600 shrink-0" />
                             )}
                             <span className="text-sm font-black">
-                              {isCorrect ? 'إجابة نموذجية دقيقة! 🎯 درجة كاملة' : 'إجابة غير صحيحة - وقعت في فخ هذا السؤال! ⚠️'}
+                              {isCorrect ? qz.correctMsg : qz.wrongMsg}
                             </span>
                           </div>
 
-                          {!isCorrect && (
+                          {!isCorrect && q.trapWarning && (
                             <div className="p-3.5 rounded-xl bg-rose-500/10 border border-rose-300/80 text-rose-950 font-bold space-y-1 shadow-xs">
                               <div className="flex items-center gap-1.5 text-xs text-rose-700 font-black">
                                 <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
-                                <span>فخ الامتحان المرصود 🚨:</span>
+                                <span>{qz.trapAlert}</span>
                               </div>
                               <p className="text-xs leading-relaxed">
-                                <MathRenderer text={q.trapWarning || 'تنبيه امتحاني: احذر من التعميم المتسرع أو استبدال المتغيرات دون التأكد من تحقق الشروط الرياضية والقانونية الحاكمة أولاً!'} />
+                                <MathRenderer text={q.trapWarning} />
                               </p>
                             </div>
                           )}
 
                           <div className="pt-1 space-y-1 text-slate-800">
-                            <span className="block font-black text-slate-900 text-xs">💡 التحليل البيداغوجي والتعليل النموذجي:</span>
+                            <span className="block font-black text-slate-900 text-xs">{qz.pedagogicalTitle}</span>
                             <p className="font-medium leading-relaxed text-xs sm:text-sm">
-                              <MathRenderer text={q.explanation || 'تم تأكيد الإجابة الصحيحة وتفكيك المشتتات الامتحانية وفقاً لنواتج تعلم هذا الفصل.'} />
+                              <MathRenderer text={q.explanation || (isArabicQuestion(q) ? 'تم تأكيد الإجابة الصحيحة وتفكيك المشتتات الامتحانية وفقاً لنواتج تعلم هذا الفصل.' : 'Verified correct answer aligned with the chapter learning outcomes.')} />
                             </p>
                           </div>
                         </div>
@@ -1101,17 +1468,17 @@ export default function QuizSection({
           {Object.keys(practiceAnswers).length > 0 && (
             <div className="fixed bottom-20 sm:bottom-6 left-1/2 -translate-x-1/2 z-40 bg-slate-900/95 backdrop-blur-md text-white px-5 py-2.5 rounded-2xl shadow-2xl border border-slate-800 flex items-center gap-4 text-xs font-bold animate-slide-up" dir={dir}>
               <span className="text-slate-300">
-                أجبت <strong className="text-white">{Object.keys(practiceAnswers).length}</strong> من <strong className="text-white">{effectiveQuestions.length}</strong>
+                {qz.answered} <strong className="text-white">{Object.keys(practiceAnswers).length}</strong> {qz.of} <strong className="text-white">{effectiveQuestions.length}</strong>
               </span>
               <span className="h-4 w-px bg-slate-700" />
               <span className="text-teal-400 font-black">
-                النتيجة: {Math.round((Object.entries(practiceAnswers).filter(([idxStr, optIdx]) => effectiveQuestions[Number(idxStr)]?.correctOptionIndex === optIdx).length / Object.keys(practiceAnswers).length) * 100)}%
+                {qz.scoreLabel} {Math.round((Object.entries(practiceAnswers).filter(([idxStr, optIdx]) => effectiveQuestions[Number(idxStr)]?.correctOptionIndex === optIdx).length / Object.keys(practiceAnswers).length) * 100)}%
               </span>
               <button
                 onClick={() => setPracticeAnswers({})}
                 className="text-slate-300 hover:text-white px-2.5 py-1 rounded-xl bg-white/10 hover:bg-white/20 transition cursor-pointer text-[11px] font-bold"
               >
-                إعادة المحاولة 🔄
+                {qz.retry}
               </button>
             </div>
           )}
@@ -1126,20 +1493,20 @@ export default function QuizSection({
             <div className="flex items-center gap-3">
               <Clock className="w-5 h-5 text-rose-400 animate-pulse" />
               <div>
-                <span className="text-[11px] text-slate-400 block font-bold">الوقت المتبقي للامتحان</span>
+                <span className="text-[11px] text-slate-400 block font-bold">{qz.timeLeft}</span>
                 <span className="text-xl font-black font-mono text-white">{formatTimer(timeLeft)}</span>
               </div>
             </div>
 
             <div className="flex items-center gap-2">
               <span className="text-xs text-slate-300 font-bold">
-                تمت الإجابة: {Object.keys(answersMap).length} من {questions.length}
+                {qz.answered}: {Object.keys(answersMap).length} {qz.of} {effectiveQuestions.length}
               </span>
               <button
                 onClick={handleExamSubmit}
-                className="px-5 py-2.5 bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-black rounded-xl transition shadow-md active:scale-95"
+                className="px-5 py-2.5 bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-black rounded-xl transition shadow-md active:scale-95 cursor-pointer"
               >
-                تسليم الامتحان الآن
+                {qz.submitNow}
               </button>
             </div>
           </div>
@@ -1215,7 +1582,7 @@ export default function QuizSection({
                   <button
                     key={idx}
                     onClick={() => handleOptionSelect(idx)}
-                    className={`w-full p-4 rounded-2xl border-2 text-right text-xs sm:text-sm transition flex items-center justify-between font-sans ${
+                    className={`w-full p-4 rounded-2xl border-2 ${dir === 'rtl' ? 'text-right' : 'text-left'} text-xs sm:text-sm transition flex items-center justify-between font-sans cursor-pointer ${
                       isSelected
                         ? 'bg-indigo-50 border-indigo-600 text-indigo-950 font-black shadow-sm'
                         : 'bg-gray-50 border-gray-200 text-gray-800 hover:bg-gray-100'
@@ -1239,24 +1606,24 @@ export default function QuizSection({
                 onClick={() => setCurrentQuestionIndex(prev => prev - 1)}
                 className="px-5 py-2.5 border border-gray-200 hover:bg-gray-50 disabled:opacity-30 text-gray-700 text-xs font-bold rounded-xl flex items-center gap-1.5 transition"
               >
-                <ChevronRight className="w-4 h-4" />
-                <span>السابق</span>
+                {dir === 'rtl' ? <ChevronRight className="w-4 h-4" /> : <ChevronLeft className="w-4 h-4" />}
+                <span>{qz.prev}</span>
               </button>
 
-              {currentQuestionIndex + 1 < questions.length ? (
+              {currentQuestionIndex + 1 < effectiveQuestions.length ? (
                 <button
                   onClick={() => setCurrentQuestionIndex(prev => prev + 1)}
-                  className="px-6 py-2.5 bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-black rounded-xl flex items-center gap-1.5 transition shadow-sm"
+                  className="px-6 py-2.5 bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-black rounded-xl flex items-center gap-1.5 transition shadow-sm cursor-pointer"
                 >
-                  <span>التالي</span>
-                  <ChevronLeft className="w-4 h-4" />
+                  <span>{qz.next}</span>
+                  {dir === 'rtl' ? <ChevronLeft className="w-4 h-4" /> : <ChevronRight className="w-4 h-4" />}
                 </button>
               ) : (
                 <button
                   onClick={handleExamSubmit}
-                  className="px-6 py-2.5 bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-black rounded-xl flex items-center gap-1.5 transition shadow-md"
+                  className="px-6 py-2.5 bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-black rounded-xl flex items-center gap-1.5 transition shadow-md cursor-pointer"
                 >
-                  <span>إنهاء وتسليم الاختبار</span>
+                  <span>{qz.finishExam}</span>
                   <FileCheck className="w-4 h-4" />
                 </button>
               )}
@@ -1619,7 +1986,7 @@ export default function QuizSection({
                         {opts.map((opt, oIdx) => (
                           <div key={oIdx} className="flex items-center gap-2">
                             <span className="w-5 h-5 rounded-full border border-black flex items-center justify-center text-[10px] font-bold shrink-0">
-                              {['أ', 'ب', 'ج', 'د'][oIdx] || oIdx + 1}
+                              {(isArabicQuestion(q) ? ['أ', 'ب', 'ج', 'د'] : ['A', 'B', 'C', 'D'])[oIdx] || oIdx + 1}
                             </span>
                             <span>{opt}</span>
                           </div>
@@ -1644,7 +2011,7 @@ export default function QuizSection({
                           <div>
                             <span className="font-bold">س{idx + 1}: </span>
                             <span className="font-black text-emerald-800">
-                              ({['أ', 'ب', 'ج', 'د'][q.correctOptionIndex]}) {opts[q.correctOptionIndex]}
+                              ({(isArabicQuestion(q) ? ['أ', 'ب', 'ج', 'د'] : ['A', 'B', 'C', 'D'])[q.correctOptionIndex]}) {opts[q.correctOptionIndex]}
                             </span>
                             {q.explanation && (
                               <div className="text-[10px] text-gray-600 mt-0.5">

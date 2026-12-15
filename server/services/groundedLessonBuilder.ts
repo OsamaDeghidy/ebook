@@ -20,16 +20,20 @@ export function buildGroundedBatchPrompt(params: {
 }): string {
   const { lessons, persona, bookTitle, grade_level, category, semester, language, academic_system, pedagogicalGuardrails, coveredTopicsOutline, nextLessonTitle } = params;
 
-  // Auto-detect language
-  const isExplicitArabic = language === 'ar' || academic_system === 'general_arabic' || academic_system === 'technical';
-  const isExplicitEnglish = language === 'en' || academic_system?.includes('international') || academic_system === 'general_languages';
+  // Auto-detect language (explicit user language ALWAYS wins over academic_system & ArabicChars)
+  const explicitLang = ['ar', 'en', 'fr', 'de', 'it'].includes(String(language || '').toLowerCase())
+    ? String(language).toLowerCase()
+    : '';
+  const isExplicitArabic = explicitLang ? explicitLang === 'ar' : (academic_system === 'general_arabic' || academic_system === 'technical');
+  const isExplicitEnglish = explicitLang ? explicitLang !== 'ar' : Boolean(academic_system?.includes('international') || academic_system === 'general_languages');
   const combinedText = `${bookTitle} ${lessons.map(l => `${l.lesson_title} ${l.raw_text_snippet}`).join(' ')}`;
   const hasArabicChar = /[\u0600-\u06FF]/.test(combinedText);
   const isArabic = isExplicitArabic || (!isExplicitEnglish && hasArabicChar);
 
+  const targetLangName = explicitLang === 'fr' ? 'French' : explicitLang === 'de' ? 'German' : explicitLang === 'it' ? 'Italian' : 'English';
   const langMandate = isArabic
     ? `TARGET LANGUAGE: Modern Standard Arabic (اللغة العربية الفصحى). All titles, headings, explanations, and audio scripts MUST be in Arabic. (Western digits 0-9 and LaTeX symbols are used for math formulas).`
-    : `TARGET LANGUAGE: English (or match source). All titles, content, and scripts must match source language.`;
+    : `TARGET LANGUAGE: ${targetLangName} ONLY. Translate and write ALL lesson titles, headings, explanations, examples, and audio scripts strictly in ${targetLangName}, even if the source excerpt contains Arabic text. ZERO Arabic output.`;
 
   const lessonsContext = lessons.map((l) => `
 ===================================================================

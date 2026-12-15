@@ -272,8 +272,11 @@ export async function extractDocumentBlueprint(
   },
   generateFn: (params: any) => Promise<any>
 ): Promise<DocumentSyllabusBlueprint> {
-  const isExplicitArabic = metadata.language === 'ar' || metadata.academic_system === 'general_arabic' || metadata.academic_system === 'technical';
-  const isExplicitEnglish = metadata.language === 'en' || metadata.academic_system?.includes('international') || metadata.academic_system === 'general_languages';
+  const explicitLang = ['ar', 'en', 'fr', 'de', 'it'].includes(String(metadata.language || '').toLowerCase())
+    ? String(metadata.language).toLowerCase()
+    : '';
+  const isExplicitArabic = explicitLang ? explicitLang === 'ar' : (metadata.academic_system === 'general_arabic' || metadata.academic_system === 'technical');
+  const isExplicitEnglish = explicitLang ? explicitLang !== 'ar' : Boolean(metadata.academic_system?.includes('international') || metadata.academic_system === 'general_languages');
   const hasArabicChar = /[\u0600-\u06FF]/.test(extractedText || metadata.fileName || '');
   const isArabic = isExplicitArabic || (!isExplicitEnglish && hasArabicChar);
 

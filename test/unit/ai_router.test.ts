@@ -6,6 +6,8 @@ import { generateWithRouter, getApiKeysPool } from '../../lib/ai-router';
 describe('AI Router Verification Suite (Phase 4)', () => {
   it('Test 1: Vertex AI Enabled -> Successfully calls Vertex and logs Provider: Vertex | Fallback: false', async () => {
     const originalFetch = globalThis.fetch;
+    const prevProvider = process.env.AI_PRIMARY_PROVIDER;
+    process.env.AI_PRIMARY_PROVIDER = 'vertex';
     let vertexCalled = false;
 
     // Intercept Vertex AI REST endpoint
@@ -45,6 +47,8 @@ describe('AI Router Verification Suite (Phase 4)', () => {
       assert.strictEqual(response.text, 'Vertex AI response successfully generated');
     } finally {
       globalThis.fetch = originalFetch;
+      if (prevProvider === undefined) delete process.env.AI_PRIMARY_PROVIDER;
+      else process.env.AI_PRIMARY_PROVIDER = prevProvider;
     }
   });
 

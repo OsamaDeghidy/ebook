@@ -224,7 +224,7 @@ export const ExplainrooStudioView: React.FC<ExplainrooStudioViewProps> = ({
   const [generatingChapterIds, setGeneratingChapterIds] = useState<Set<string>>(new Set());
   const activePollersRef = useRef<Map<string, ReturnType<typeof setInterval>>>(new Map());
 
-  // Initialize and keep chaptersVideoMap updated from book.chapters
+  // Initialize and keep chaptersVideoMap updated from book.chapters + fresh server book state
   useEffect(() => {
     if (Array.isArray(book?.chapters)) {
       const initMap: Record<string, any[]> = {};
@@ -234,6 +234,24 @@ export const ExplainrooStudioView: React.FC<ExplainrooStudioViewProps> = ({
         }
       }
       setChaptersVideoMap(prev => ({ ...initMap, ...prev }));
+    }
+    if (book?.id) {
+      fetch(`/api/ebooks/${book.id}`)
+        .then(r => (r.ok ? r.json() : null))
+        .then(data => {
+          const freshChapters = data?.ebook?.chapters || data?.chapters;
+          if (Array.isArray(freshChapters)) {
+            const freshMap: Record<string, any[]> = {};
+            for (const ch of freshChapters) {
+              const list = Array.isArray(ch.videos) ? ch.videos.filter(isRealVideoItem) : [];
+              if (list.length > 0) freshMap[ch.id] = list;
+            }
+            if (Object.keys(freshMap).length > 0) {
+              setChaptersVideoMap(prev => ({ ...prev, ...freshMap }));
+            }
+          }
+        })
+        .catch(() => {});
     }
   }, [book?.id, book?.chapters]);
 
@@ -587,6 +605,16 @@ export const ExplainrooStudioView: React.FC<ExplainrooStudioViewProps> = ({
             await handleJobComplete(chId, statusData.videoUrl, statusData.sizeMb);
           } else if (statusData.status === 'failed') {
             handleJobFailed(chId, statusData.error || statusData.step);
+          } else if (book?.id) {
+            // Also probe chapter videos endpoint in case Inngest finished and saved directly to disk/Supabase
+            const chVidRes = await fetch(`/api/ebooks/${book.id}/chapters/${chId}/videos`).catch(() => null);
+            if (chVidRes && chVidRes.ok) {
+              const chVidData = await chVidRes.json().catch(() => null);
+              const firstVid = Array.isArray(chVidData?.videos) ? chVidData.videos.find(isRealVideoItem) : null;
+              if (firstVid) {
+                await handleJobComplete(chId, firstVid.videoUrl || firstVid.url, firstVid.sizeMb);
+              }
+            }
           }
         } catch (pollErr) {
           // Transient network/proxy hiccup — keep polling, never crash
@@ -673,13 +701,14 @@ export const ExplainrooStudioView: React.FC<ExplainrooStudioViewProps> = ({
     const list = chaptersVideoMap[ch.id] || ch.videos || [];
     const realVideos = Array.isArray(list) ? list.filter(isRealVideoItem) : [];
     if (realVideos.length > 0) {
-      return realVideos[0].duration || (realVideos[0].aspectRatio === '9:16' ? '1:30 د' : '3:45 د');
+      const rawDur = realVideos[0].duration || (realVideos[0].aspectRatio === '9:16' ? '1:30' : '3:45');
+      return isAr ? rawDur : String(rawDur).replace(/\s*ثانية/g, 's').replace(/\s*د$/g, 'm');
     }
     const created = batchJob?.videosCreated?.find((v: any) => v.chapterId === ch.id);
     if (created?.sizeMb) {
       return `${created.sizeMb} MB`;
     }
-    return '3:45 د';
+    return isAr ? '3:45 د' : '3:45m';
   };
 
   // Filtered chapters for playlist
@@ -1046,7 +1075,7 @@ export const ExplainrooStudioView: React.FC<ExplainrooStudioViewProps> = ({
                   <div className="space-y-2.5">
                     <label className="text-xs font-black text-slate-800 flex items-center gap-1.5">
                       <Palette className="w-4 h-4 text-indigo-600" />
-                      <span>مظهر السبورة وطريقة العرض:</span>
+                      <span>{isAr ? 'مظهر السبورة وطريقة العرض:' : 'Whiteboard Theme & Visual Style:'}</span>
                     </label>
 
                     <div className="grid grid-cols-2 gap-2">
@@ -1061,8 +1090,8 @@ export const ExplainrooStudioView: React.FC<ExplainrooStudioViewProps> = ({
                       >
                         <span className="w-7 h-7 rounded-xl bg-amber-100 flex items-center justify-center text-sm shrink-0">📜</span>
                         <div>
-                          <div className="text-xs font-bold">كراسة مسطرة</div>
-                          <div className="text-[10px] text-amber-700/80 font-normal">دفتر مدرسي مريح ⭐</div>
+                          <div className="text-xs font-bold">{isAr ? 'كراسة مسطرة' : 'Lined Notebook'}</div>
+                          <div className="text-[10px] text-amber-700/80 font-normal">{isAr ? 'دفتر مدرسي مريح ⭐' : 'Warm study paper'}</div>
                         </div>
                       </button>
 
@@ -1077,8 +1106,8 @@ export const ExplainrooStudioView: React.FC<ExplainrooStudioViewProps> = ({
                       >
                         <span className="w-7 h-7 rounded-xl bg-emerald-800 text-emerald-100 flex items-center justify-center text-xs shrink-0 font-bold">✎</span>
                         <div>
-                          <div className="text-xs font-bold">سبورة خضراء</div>
-                          <div className="text-[10px] text-emerald-700 font-normal">طباشير كلاسيك</div>
+                          <div className="text-xs font-bold">{isAr ? 'سبورة خضراء' : 'Green Chalkboard'}</div>
+                          <div className="text-[10px] text-emerald-700 font-normal">{isAr ? 'طباشير كلاسيك' : 'Classic chalk'}</div>
                         </div>
                       </button>
 
@@ -1093,8 +1122,8 @@ export const ExplainrooStudioView: React.FC<ExplainrooStudioViewProps> = ({
                       >
                         <span className="w-7 h-7 rounded-xl bg-slate-800 text-cyan-300 flex items-center justify-center text-xs shrink-0 font-bold">⚡</span>
                         <div>
-                          <div className="text-xs font-bold">شاشة آيباد داكنة</div>
-                          <div className="text-[10px] opacity-80 font-normal">عصري ومضيء</div>
+                          <div className="text-xs font-bold">{isAr ? 'شاشة آيباد داكنة' : 'Dark iPad Screen'}</div>
+                          <div className="text-[10px] opacity-80 font-normal">{isAr ? 'عصري ومضيء' : 'Modern & crisp'}</div>
                         </div>
                       </button>
 
@@ -1109,8 +1138,8 @@ export const ExplainrooStudioView: React.FC<ExplainrooStudioViewProps> = ({
                       >
                         <span className="w-7 h-7 rounded-xl bg-blue-100 text-blue-700 flex items-center justify-center text-xs shrink-0 font-bold">💎</span>
                         <div>
-                          <div className="text-xs font-bold">رقمي ناصع</div>
-                          <div className="text-[10px] text-blue-600 font-normal">خلفية بيضاء نقية</div>
+                          <div className="text-xs font-bold">{isAr ? 'رقمي ناصع' : 'Crisp Digital'}</div>
+                          <div className="text-[10px] text-blue-600 font-normal">{isAr ? 'خلفية بيضاء نقية' : 'Pure white canvas'}</div>
                         </div>
                       </button>
                     </div>
@@ -1121,10 +1150,12 @@ export const ExplainrooStudioView: React.FC<ExplainrooStudioViewProps> = ({
                     <div className="flex items-center justify-between">
                       <label className="text-xs font-black text-slate-800 flex items-center gap-1.5">
                         <Layers className="w-4 h-4 text-purple-600" />
-                        <span>العمق التدريسي وعدد المشاهد:</span>
+                        <span>{isAr ? 'العمق التدريسي وعدد المشاهد:' : 'Teaching Depth & Scenes:'}</span>
                       </label>
                       <span className="text-[10px] text-purple-700 font-bold bg-purple-50 px-2 py-0.5 rounded-full border border-purple-200">
-                        {videoTopicOption === 'shakhbata' ? '🎨 15 - 20 مشهداً' : videoTopicOption === 'masterclass' ? '🔥 6 - 10 مشاهد' : videoTopicOption === 'exercises' ? '🎯 4 - 6 أسئلة' : videoTopicOption === 'concepts' ? '📺 6 - 8 مشاهد' : '⚡ 3 - 5 مشاهد'}
+                        {isAr
+                          ? (videoTopicOption === 'shakhbata' ? '🎨 15 - 20 مشهداً' : videoTopicOption === 'masterclass' ? '🔥 6 - 10 مشاهد' : videoTopicOption === 'exercises' ? '🎯 4 - 6 أسئلة' : videoTopicOption === 'concepts' ? '📺 6 - 8 مشاهد' : '⚡ 3 - 5 مشاهد')
+                          : (videoTopicOption === 'shakhbata' ? '15 - 20 scenes' : videoTopicOption === 'masterclass' ? '6 - 10 scenes' : videoTopicOption === 'exercises' ? '4 - 6 questions' : '6 - 8 scenes')}
                       </span>
                     </div>
 
@@ -1141,10 +1172,10 @@ export const ExplainrooStudioView: React.FC<ExplainrooStudioViewProps> = ({
                         <span className="text-xl shrink-0">🎨</span>
                         <div className="min-w-0">
                           <div className="flex items-center gap-2">
-                            <span className="text-xs font-black">أسلوب شخبطة والسبورة (Storytelling)</span>
-                            <span className={`text-[9px] px-1.5 py-0.5 rounded-full font-bold ${aspectRatio === '16:9' && videoTopicOption === 'shakhbata' ? 'bg-white/20 text-white' : 'bg-amber-200 text-amber-900'}`}>الأفضل ✨</span>
+                            <span className="text-xs font-black">{isAr ? 'أسلوب شخبطة والسبورة (Storytelling)' : 'Doodle & Whiteboard Storytelling'}</span>
+                            <span className={`text-[9px] px-1.5 py-0.5 rounded-full font-bold ${aspectRatio === '16:9' && videoTopicOption === 'shakhbata' ? 'bg-white/20 text-white' : 'bg-amber-200 text-amber-900'}`}>{isAr ? 'الأفضل ✨' : 'Best'}</span>
                           </div>
-                          <div className="text-[10px] opacity-90 font-normal">سرد قصصي ومخططات ورسم متحرك (15-20 مشهداً)</div>
+                          <div className="text-[10px] opacity-90 font-normal">{isAr ? 'سرد قصصي ومخططات ورسم متحرك (15-20 مشهداً)' : 'Visual storytelling, diagrams & animation (15-20 scenes)'}</div>
                         </div>
                       </button>
 
@@ -1159,8 +1190,8 @@ export const ExplainrooStudioView: React.FC<ExplainrooStudioViewProps> = ({
                       >
                         <span className="text-base shrink-0">🏆</span>
                         <div>
-                          <div className="text-xs font-black">حصة كاملة مركزة</div>
-                          <div className="text-[10px] opacity-85 font-normal">6 إلى 10 مشاهد أكاديمية</div>
+                          <div className="text-xs font-black">{isAr ? 'حصة كاملة مركزة' : 'Focused Masterclass'}</div>
+                          <div className="text-[10px] opacity-85 font-normal">{isAr ? '6 إلى 10 مشاهد أكاديمية' : '6 to 10 academic scenes'}</div>
                         </div>
                       </button>
 
@@ -1175,8 +1206,8 @@ export const ExplainrooStudioView: React.FC<ExplainrooStudioViewProps> = ({
                       >
                         <span className="text-base shrink-0">🎯</span>
                         <div>
-                          <div className="text-xs font-bold">حل بنك الأسئلة</div>
-                          <div className="text-[10px] opacity-85 font-normal">استبعاد ذكي وتظليل الإجابة</div>
+                          <div className="text-xs font-bold">{isAr ? 'حل بنك الأسئلة' : 'Question Bank Walkthrough'}</div>
+                          <div className="text-[10px] opacity-85 font-normal">{isAr ? 'استبعاد ذكي وتظليل الإجابة' : 'Smart elimination & highlights'}</div>
                         </div>
                       </button>
                     </div>
@@ -1188,17 +1219,17 @@ export const ExplainrooStudioView: React.FC<ExplainrooStudioViewProps> = ({
                   <div className="flex items-center justify-between">
                     <label className="text-xs font-black text-slate-800 flex items-center gap-1.5">
                       <Music className="w-4 h-4 text-amber-600" />
-                      <span>الموسيقى التصويرية المصاحبة:</span>
+                      <span>{isAr ? 'الموسيقى التصويرية المصاحبة:' : 'Background Soundtrack:'}</span>
                     </label>
                   </div>
 
                   <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
                     {[
-                      { id: 'warm', label: 'كلاسيكي دافئ', desc: 'كمان وبيانو', icon: '🎻' },
-                      { id: 'calm', label: 'هادئ تأملي', desc: 'استرخاء', icon: '🎹' },
-                      { id: 'upbeat', label: 'حماسي نشط', desc: 'إيقاع تحفيزي', icon: '⚡' },
-                      { id: 'tech', label: 'تقني عصري', desc: 'إلكتروني', icon: '💻' },
-                      { id: 'none', label: 'بدون موسيقى', desc: 'صوت الإلقاء فقط', icon: '🔇' },
+                      { id: 'warm', label: isAr ? 'كلاسيكي دافئ' : 'Warm Classic', desc: isAr ? 'كمان وبيانو' : 'Strings & Piano', icon: '🎻' },
+                      { id: 'calm', label: isAr ? 'هادئ تأملي' : 'Calm Focus', desc: isAr ? 'استرخاء' : 'Relaxing', icon: '🎹' },
+                      { id: 'upbeat', label: isAr ? 'حماسي نشط' : 'Upbeat Energy', desc: isAr ? 'إيقاع تحفيزي' : 'Motivating', icon: '⚡' },
+                      { id: 'tech', label: isAr ? 'تقني عصري' : 'Modern Tech', desc: isAr ? 'إلكتروني' : 'Electronic', icon: '💻' },
+                      { id: 'none', label: isAr ? 'بدون موسيقى' : 'No Music', desc: isAr ? 'صوت الإلقاء فقط' : 'Voice only', icon: '🔇' },
                     ].map((m) => (
                       <button
                         key={m.id}
@@ -1222,14 +1253,14 @@ export const ExplainrooStudioView: React.FC<ExplainrooStudioViewProps> = ({
                 <div className="pt-2 border-t border-slate-100 space-y-2">
                   <label className="text-xs font-black text-slate-800 flex items-center gap-1.5">
                     <Sparkles className="w-4 h-4 text-indigo-600" />
-                    <span>حيوية الحركة والخلفية (نبضة كل بضع ثوانٍ):</span>
+                    <span>{isAr ? 'حيوية الحركة والخلفية (نبضة كل بضع ثوانٍ):' : 'Motion Intensity:'}</span>
                   </label>
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                     {[
-                      { id: 'calm', label: 'هادئة', desc: 'نبضة كل 4ث', icon: '🌙' },
-                      { id: 'normal', label: 'متوازنة', desc: 'نبضة كل 3ث', icon: '✨' },
-                      { id: 'lively', label: 'حيوية', desc: 'نبضة كل 2ث', icon: '⚡' },
-                      { id: 'off', label: 'بدون', desc: 'حركة ثابتة', icon: '⏸️' },
+                      { id: 'calm', label: isAr ? 'هادئة' : 'Calm', desc: isAr ? 'نبضة كل 4ث' : '4s pulse', icon: '🌙' },
+                      { id: 'normal', label: isAr ? 'متوازنة' : 'Balanced', desc: isAr ? 'نبضة كل 3ث' : '3s pulse', icon: '✨' },
+                      { id: 'lively', label: isAr ? 'حيوية' : 'Lively', desc: isAr ? 'نبضة كل 2ث' : '2s pulse', icon: '⚡' },
+                      { id: 'off', label: isAr ? 'بدون' : 'Static', desc: isAr ? 'حركة ثابتة' : 'No pulse', icon: '⏸️' },
                     ].map((m) => (
                       <button
                         key={m.id}
@@ -1247,7 +1278,7 @@ export const ExplainrooStudioView: React.FC<ExplainrooStudioViewProps> = ({
                   <div className="pt-2 flex items-center justify-between gap-3">
                     <label className="text-xs font-black text-slate-800 flex items-center gap-1.5 shrink-0">
                       <Clock className="w-4 h-4 text-indigo-600" />
-                      <span>الطول المستهدف (اختياري):</span>
+                      <span>{isAr ? 'الطول المستهدف (اختياري):' : 'Target Duration (optional):'}</span>
                     </label>
                     <div className="flex items-center gap-2">
                       <select
@@ -1255,13 +1286,13 @@ export const ExplainrooStudioView: React.FC<ExplainrooStudioViewProps> = ({
                         onChange={(e) => setTargetDurationMin(Number(e.target.value))}
                         className="px-3 py-2 text-xs bg-white border border-slate-200 rounded-xl font-bold focus:ring-2 focus:ring-indigo-500"
                       >
-                        <option value={0}>تلقائي (حسب الدرس)</option>
-                        <option value={3}>٣ دقائق</option>
-                        <option value={5}>٥ دقائق</option>
-                        <option value={8}>٨ دقائق</option>
-                        <option value={10}>١٠ دقائق</option>
+                        <option value={0}>{isAr ? 'تلقائي (حسب الدرس)' : 'Auto (by lesson)'}</option>
+                        <option value={3}>{isAr ? '٣ دقائق' : '3 min'}</option>
+                        <option value={5}>{isAr ? '٥ دقائق' : '5 min'}</option>
+                        <option value={8}>{isAr ? '٨ دقائق' : '8 min'}</option>
+                        <option value={10}>{isAr ? '١٠ دقائق' : '10 min'}</option>
                       </select>
-                      <span className="text-[10px] text-slate-500 font-normal">يزيد كثافة المحتوى ولا يقطع الفيديو</span>
+                      <span className="text-[10px] text-slate-500 font-normal">{isAr ? 'يزيد كثافة المحتوى ولا يقطع الفيديو' : 'Adjusts content depth'}</span>
                     </div>
                   </div>
                 </div>
@@ -1274,36 +1305,36 @@ export const ExplainrooStudioView: React.FC<ExplainrooStudioViewProps> = ({
                     className="text-xs font-bold text-slate-600 hover:text-indigo-600 flex items-center gap-1.5 transition cursor-pointer"
                   >
                     <User className="w-3.5 h-3.5 text-indigo-500" />
-                    <span>إضافة هوية المعلم ورقم التواصل أسفل الفيديو (اختياري)</span>
+                    <span>{isAr ? 'إضافة هوية المعلم ورقم التواصل أسفل الفيديو (اختياري)' : 'Add Teacher Branding & Contact (optional)'}</span>
                     {showBranding ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
                   </button>
 
                   {showBranding && (
                     <div className="mt-3 p-4 rounded-2xl bg-slate-50 border border-slate-200/80 grid grid-cols-1 sm:grid-cols-3 gap-3 animate-fade-in">
                       <div>
-                        <label className="block text-[11px] font-bold text-slate-600 mb-1">اسم المعلم:</label>
+                        <label className="block text-[11px] font-bold text-slate-600 mb-1">{isAr ? 'اسم المعلم:' : 'Teacher Name:'}</label>
                         <input
                           type="text"
                           value={teacherName}
                           onChange={(e) => setTeacherName(e.target.value)}
-                          placeholder="مثال: أ/ أسامة مصطفى"
+                          placeholder={isAr ? 'مثال: أ/ أسامة مصطفى' : 'e.g. Mr. Osama'}
                           className="w-full px-3 py-2 text-xs bg-white border border-slate-200 rounded-xl font-bold focus:ring-2 focus:ring-indigo-500"
                         />
                       </div>
 
                       <div>
-                        <label className="block text-[11px] font-bold text-slate-600 mb-1">المادة أو المقرر:</label>
+                        <label className="block text-[11px] font-bold text-slate-600 mb-1">{isAr ? 'المادة أو المقرر:' : 'Subject / Course:'}</label>
                         <input
                           type="text"
                           value={subjectName}
                           onChange={(e) => setSubjectName(e.target.value)}
-                          placeholder={book?.title || 'رياضيات'}
+                          placeholder={book?.title || (isAr ? 'رياضيات' : 'ICT / Math')}
                           className="w-full px-3 py-2 text-xs bg-white border border-slate-200 rounded-xl font-bold focus:ring-2 focus:ring-indigo-500"
                         />
                       </div>
 
                       <div>
-                        <label className="block text-[11px] font-bold text-slate-600 mb-1">رقم التواصل / الحجز:</label>
+                        <label className="block text-[11px] font-bold text-slate-600 mb-1">{isAr ? 'رقم التواصل / الحجز:' : 'Contact Phone:'}</label>
                         <input
                           type="text"
                           value={teacherPhone}
@@ -1353,12 +1384,12 @@ export const ExplainrooStudioView: React.FC<ExplainrooStudioViewProps> = ({
                     {isGeneratingLesson ? (
                       <>
                         <RefreshCw className="w-5 h-5 animate-spin text-amber-300" />
-                        <span>{t('video_studio.generating_progress', 'جاري معالجة فيديو الحصة والريندر... يرجى الانتظار')}</span>
+                        <span>{isAr ? 'جاري معالجة فيديو الحصة والريندر... يرجى الانتظار' : 'Rendering lesson video... Please wait'}</span>
                       </>
                     ) : (
                       <>
                         <Sparkles className="w-5 h-5 text-amber-300" />
-                        <span>توليد فيديو هذا الفصل بالخيارات المحددة 🚀</span>
+                        <span>{isAr ? 'توليد فيديو هذا الفصل بالخيارات المحددة 🚀' : 'Generate Lesson Video with Selected Options'}</span>
                       </>
                     )}
                   </button>
@@ -1372,10 +1403,12 @@ export const ExplainrooStudioView: React.FC<ExplainrooStudioViewProps> = ({
                         <Sparkles className="w-5 h-5 text-amber-300 shrink-0" />
                         <div>
                           <h5 className="text-xs sm:text-sm font-black">
-                            توليد فيديوهات المنهج كاملاً في الخلفية (Batch Video Engine)
+                            {isAr ? 'توليد فيديوهات المنهج كاملاً في الخلفية (Batch Video Engine)' : 'Batch Video Engine — Generate All Lessons'}
                           </h5>
                           <p className="text-[10px] text-slate-300">
-                            معالجة متتابعة للفصول دون استهلاك موارد جهازك، جاهز: {chaptersWithVideoCount} من {totalChaptersCount || book?.chapters?.length || 0}
+                            {isAr
+                              ? `معالجة متتابعة للفصول دون استهلاك موارد جهازك، جاهز: ${chaptersWithVideoCount} من ${totalChaptersCount || book?.chapters?.length || 0}`
+                              : `Sequential cloud rendering • Ready: ${chaptersWithVideoCount} / ${totalChaptersCount || book?.chapters?.length || 0}`}
                           </p>
                         </div>
                       </div>
@@ -1391,14 +1424,14 @@ export const ExplainrooStudioView: React.FC<ExplainrooStudioViewProps> = ({
                         ) : (
                           <Play className="w-3.5 h-3.5 fill-current" />
                         )}
-                        <span>توليد باقي الفصول</span>
+                        <span>{isAr ? 'توليد باقي الفصول' : 'Generate Remaining'}</span>
                       </button>
                     </div>
 
                     {batchJob?.status === 'running' && (
                       <div className="p-3 rounded-xl bg-black/40 border border-white/10 space-y-2">
                         <div className="flex items-center justify-between text-xs font-bold text-amber-300">
-                          <span className="line-clamp-1">{batchJob.currentStep || 'جاري معالجة الفصول...'}</span>
+                          <span className="line-clamp-1">{batchJob.currentStep || (isAr ? 'جاري معالجة الفصول...' : 'Processing chapters...')}</span>
                           <span>{batchJob.progressPercent || 0}%</span>
                         </div>
                         <div className="w-full h-1.5 rounded-full bg-slate-800 overflow-hidden">
@@ -1413,7 +1446,7 @@ export const ExplainrooStudioView: React.FC<ExplainrooStudioViewProps> = ({
                             onClick={handleCancelBatchVideo}
                             className="text-[10px] text-rose-400 hover:text-rose-300 font-bold"
                           >
-                            إيقاف مؤقت للدفعة
+                            {isAr ? 'إيقاف مؤقت للدفعة' : 'Pause Batch'}
                           </button>
                         </div>
                       </div>
@@ -1447,22 +1480,22 @@ export const ExplainrooStudioView: React.FC<ExplainrooStudioViewProps> = ({
                               isVertical ? 'bg-purple-100 text-purple-700' : 'bg-indigo-100 text-indigo-700'
                             }`}>
                               {isVertical ? <Smartphone className="w-3 h-3" /> : <Monitor className="w-3 h-3" />}
-                              <span>{isVertical ? '9:16 ريلز' : '16:9 سبورة'}</span>
+                              <span>{isVertical ? (isAr ? '9:16 ريلز' : '9:16 Reels') : (isAr ? '16:9 سبورة' : '16:9 Board')}</span>
                             </span>
 
                             {vid.theme && (
                               <span className="text-[10px] font-bold text-slate-500">
-                                {vid.theme === 'paper' ? '📜 كراسة' : vid.theme === 'midnight' ? '🌌 آيباد' : vid.theme === 'clean' ? '💎 رقمي' : '🟢 سبورة'}
+                                {vid.theme}
                               </span>
                             )}
 
                             <span className="text-[10px] text-slate-400 font-mono">
-                              {vid.duration || '3:45 د'}
+                              {vid.duration || (isAr ? '3:45 د' : '3:45m')}
                             </span>
                           </div>
 
                           <h5 className="text-xs font-bold text-slate-900 line-clamp-1">
-                            {vid.title || `إصدار الشرح ${idx + 1}`}
+                            {vid.title || (isAr ? `إصدار الشرح ${idx + 1}` : `Video Version ${idx + 1}`)}
                           </h5>
 
                           <div className="pt-2 border-t border-slate-100 flex items-center justify-between text-xs">
@@ -1478,7 +1511,7 @@ export const ExplainrooStudioView: React.FC<ExplainrooStudioViewProps> = ({
                                   : 'bg-slate-100 text-slate-700 hover:bg-indigo-600 hover:text-white'
                               }`}
                             >
-                              {isCurrent ? 'معروض الآن' : 'عرض بالمشغل ▶'}
+                              {isCurrent ? (isAr ? 'معروض الآن' : 'Playing') : (isAr ? 'عرض بالمشغل ▶' : 'Play ▶')}
                             </button>
                           </div>
                         </div>
@@ -1491,9 +1524,9 @@ export const ExplainrooStudioView: React.FC<ExplainrooStudioViewProps> = ({
                       <Layers className="w-6 h-6" />
                     </div>
                     <div>
-                      <h5 className="text-xs font-bold text-slate-700">لا توجد إصدارات فيديو محفوظة بعد</h5>
+                      <h5 className="text-xs font-bold text-slate-700">{isAr ? 'لا توجد إصدارات فيديو محفوظة بعد' : 'No saved video versions yet'}</h5>
                       <p className="text-[11px] text-slate-400 mt-0.5">
-                        سيظهر هنا أرشيف كافة الفيديوهات المولدة لهذا الفصل بعد توليدها.
+                        {isAr ? 'سيظهر هنا أرشيف كافة الفيديوهات المولدة لهذا الفصل بعد توليدها.' : 'All generated video versions for this lesson will appear here.'}
                       </p>
                     </div>
                     <button
@@ -1501,7 +1534,7 @@ export const ExplainrooStudioView: React.FC<ExplainrooStudioViewProps> = ({
                       onClick={() => setActiveControlTab('customize')}
                       className="px-4 py-2 rounded-xl bg-indigo-50 text-indigo-700 text-xs font-bold hover:bg-indigo-100 transition cursor-pointer"
                     >
-                      الانتقال إلى تبويب التخصيص ⚙️
+                      {isAr ? 'الانتقال إلى تبويب التخصيص ⚙️' : 'Go to Customize Studio'}
                     </button>
                   </div>
                 )}
@@ -1528,16 +1561,18 @@ export const ExplainrooStudioView: React.FC<ExplainrooStudioViewProps> = ({
                   </div>
                   <div>
                     <h3 className="text-sm font-black text-slate-900">
-                      قائمة فصول المقرر
+                      {isAr ? 'قائمة فصول المقرر' : 'Course Chapters'}
                     </h3>
                     <p className="text-[10px] text-slate-400 font-bold">
-                      {chaptersWithVideoCount} من {totalChaptersCount || book?.chapters?.length || 0} فيديوهات جاهزة
+                      {isAr
+                        ? `${chaptersWithVideoCount} من ${totalChaptersCount || book?.chapters?.length || 0} فيديوهات جاهزة`
+                        : `${chaptersWithVideoCount} of ${totalChaptersCount || book?.chapters?.length || 0} videos ready`}
                     </p>
                   </div>
                 </div>
 
                 <span className="px-2.5 py-1 rounded-xl bg-slate-100 text-slate-700 text-xs font-mono font-black">
-                  {book?.chapters?.length || 0} فصول
+                  {book?.chapters?.length || 0} {isAr ? 'فصول' : 'lessons'}
                 </span>
               </div>
 
@@ -1553,13 +1588,13 @@ export const ExplainrooStudioView: React.FC<ExplainrooStudioViewProps> = ({
             {/* Chapter Search Bar (if > 3 chapters) */}
             {(book?.chapters?.length || 0) > 3 && (
               <div className="relative">
-                <Search className="w-3.5 h-3.5 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2" />
+                <Search className={`w-3.5 h-3.5 text-slate-400 absolute ${isAr ? 'right-3' : 'left-3'} top-1/2 -translate-y-1/2`} />
                 <input
                   type="text"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="بحث في فصول المقرر..."
-                  className="w-full pr-8 pl-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl font-bold focus:bg-white focus:ring-2 focus:ring-indigo-500 transition"
+                  placeholder={isAr ? 'بحث في فصول المقرر...' : 'Search course lessons...'}
+                  className={`w-full ${isAr ? 'pr-8 pl-3' : 'pl-8 pr-3'} py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl font-bold focus:bg-white focus:ring-2 focus:ring-indigo-500 transition`}
                 />
               </div>
             )}
@@ -1606,12 +1641,12 @@ export const ExplainrooStudioView: React.FC<ExplainrooStudioViewProps> = ({
                           </h4>
                           {isCurrent && (
                             <span className="text-[9px] px-1.5 py-0.2 rounded-md bg-indigo-600 text-white font-bold shrink-0">
-                              معروض
+                              {isAr ? 'معروض' : 'Active'}
                             </span>
                           )}
                         </div>
                         <p className="text-[10px] text-slate-400 truncate">
-                          {ch.summary ? ch.summary.slice(0, 36) + '...' : 'شرح مفاهيم وتمارين'}
+                          {ch.summary ? ch.summary.slice(0, 36) + '...' : (isAr ? 'شرح مفاهيم وتمارين' : 'Lesson concepts & practice')}
                         </p>
                       </div>
                     </div>
@@ -1621,7 +1656,7 @@ export const ExplainrooStudioView: React.FC<ExplainrooStudioViewProps> = ({
                       {isGenerating ? (
                         <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 text-[10px] font-black flex items-center gap-1 animate-pulse">
                           <RefreshCw className="w-2.5 h-2.5 animate-spin text-amber-700" />
-                          <span>توليد...</span>
+                          <span>{isAr ? 'توليد...' : 'Generating...'}</span>
                         </span>
                       ) : isReady ? (
                         <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[10px] font-black flex items-center gap-1">
@@ -1637,10 +1672,10 @@ export const ExplainrooStudioView: React.FC<ExplainrooStudioViewProps> = ({
                           }}
                           disabled={generatingChapterIds.has(ch.id)}
                           className="px-2.5 py-1 rounded-xl bg-slate-100 hover:bg-indigo-600 hover:text-white text-indigo-700 border border-slate-200 hover:border-indigo-600 text-[10px] font-black transition flex items-center gap-1 cursor-pointer disabled:opacity-50"
-                          title="توليد فيديو سريع لهذا الفصل"
+                          title={isAr ? 'توليد فيديو سريع لهذا الفصل' : 'Quick generate video for this lesson'}
                         >
                           <Zap className="w-2.5 h-2.5 text-amber-500 fill-current" />
-                          <span>توليد</span>
+                          <span>{isAr ? 'توليد' : 'Generate'}</span>
                         </button>
                       )}
                     </div>

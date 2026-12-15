@@ -179,13 +179,16 @@ export function buildComprehensiveExamPrompt(params: {
   questionCount?: number;
   grade_level?: string;
   category?: string;
+  bookLanguage?: string;
 }): string {
   const count = params.questionCount || 10;
   const duration = count <= 5 ? 15 : count <= 10 ? 30 : 45;
   const totalMarks = count * 2;
 
   const combinedSource = `${params.targetTitle} ${params.bookTitle} ${params.contextText}`;
-  const isArabic = /[\u0600-\u06FF]/.test(combinedSource);
+  const isArabic = params.bookLanguage
+    ? params.bookLanguage === 'ar'
+    : /[\u0600-\u06FF]/.test(combinedSource);
 
   const langMandate = isArabic
     ? `TARGET LANGUAGE: Modern Standard Arabic. Generate all exam titles, instructions, questions, options, and explanations in Arabic.`

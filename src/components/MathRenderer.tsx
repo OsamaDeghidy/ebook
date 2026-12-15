@@ -28,15 +28,8 @@ export function repairLatexSyntax(raw: string): string {
   res = res.replace(/(?<!\\)\bsqrt\{/g, '\\sqrt{');
   res = res.replace(/\\sqrt\[(\d+)\](?!\s*\{)/g, '\\sqrt{$1}');
   res = res.replace(/(?<!\\)\bsqrt\[(\d+)\](?!\s*\{)/g, '\\sqrt{$1}');
-  res = res.replace(/(?<!\\)\bin\b/g, '\\in');
-  res = res.replace(/(?<!\\)\bcup\b/g, '\\cup');
-  res = res.replace(/(?<!\\)\bcap\b/g, '\\cap');
-  res = res.replace(/(?<!\\)\bsubset\b/g, '\\subset');
-  res = res.replace(/(?<!\\)\bmid\b/g, '\\mid');
   res = res.replace(/(?<!\\)\bneq\b/g, '\\neq');
   res = res.replace(/(?<!\\)\bpm\b/g, '\\pm');
-  res = res.replace(/(?<!\\)\btimes\b/g, '\\times');
-  res = res.replace(/(?<!\\)\bdiv\b/g, '\\div');
 
   // 3. Clean escaped / broken dollar signs like "\$", "\S", "$$" in text
   res = res.replace(/\\S(?=\s|$|[<>=+\-*/])/g, '');
@@ -50,12 +43,20 @@ export function repairLatexSyntax(raw: string): string {
   });
   res = res.replace(/\$frac\{([a-zA-Z0-9]+)\}\\?\$\s*\{?([a-zA-Z0-9]+)\}?\$?/g, '$\\frac{$1}{$2}$');
 
-  // 5. Convert Eastern Arabic numerals inside math context to Western digits
+  // 5. Only inside explicit $...$ math delimiters: repair bare operators (in, cup, cap, times, div, etc.) and Eastern Arabic digits
   res = res.replace(/\$([^\$]+)\$/g, (_match, inner) => {
-    const western = inner.replace(/[٠-٩]/g, (d: string) =>
+    let fixed = inner
+      .replace(/(?<!\\)\bin\b/g, '\\in')
+      .replace(/(?<!\\)\bcup\b/g, '\\cup')
+      .replace(/(?<!\\)\bcap\b/g, '\\cap')
+      .replace(/(?<!\\)\bsubset\b/g, '\\subset')
+      .replace(/(?<!\\)\bmid\b/g, '\\mid')
+      .replace(/(?<!\\)\btimes\b/g, '\\times')
+      .replace(/(?<!\\)\bdiv\b/g, '\\div');
+    fixed = fixed.replace(/[٠-٩]/g, (d: string) =>
       String.fromCharCode(d.charCodeAt(0) - 1632 + 48)
     );
-    return `$${western}$`;
+    return `$${fixed}$`;
   });
 
   return res;
@@ -92,8 +93,9 @@ export default function MathRenderer({ text, className = '', inline = true }: Ma
 
   // Check if text contains math delimiters
   if (!mathRegex.test(repaired)) {
-    // Check if the entire string is an isolated formula without dollar signs (e.g. "\frac{22}{7}" or "x \in Z")
-    if (/\\[a-zA-Z]+|[=<>≠≤≥±]/.test(repaired) && /[\{\}\^_\\]/.test(repaired)) {
+    // Check if the entire string is an isolated formula without dollar signs (never treat multi-word natural prose as math)
+    const wordCount = repaired.trim().split(/\s+/).length;
+    if (wordCount <= 6 && /\\[a-zA-Z]+|[=<>≠≤≥±]/.test(repaired) && /[\{\}\^_\\]/.test(repaired)) {
       const html = renderKaTeXSegment(repaired, !inline);
       return (
         <span
