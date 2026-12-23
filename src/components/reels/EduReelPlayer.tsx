@@ -93,75 +93,6 @@ export const EduReelPlayer: React.FC<EduReelPlayerProps> = ({
 
   // Words array from narration_script
   const words = useMemo(() => {
-    const mp4VideoUrl = (reel as any)?.videoUrl as string | undefined;
-  if (mp4VideoUrl) {
-    return (
-      <div
-        className="relative w-full max-w-[420px] h-[86vh] sm:h-[88vh] max-h-[880px] mx-auto rounded-3xl overflow-hidden shadow-2xl bg-black border border-white/15 flex flex-col justify-between"
-        dir={dir}
-      >
-        <div className="p-3 bg-gradient-to-b from-black/85 to-transparent flex items-center justify-between gap-2 z-10">
-          <div className="min-w-0">
-            <div className="text-xs font-black text-white truncate">{reel.title || reel.chapter_title}</div>
-            <div className="text-[10px] font-bold text-cyan-300 truncate">{reel.book_title || 'Ebook Osera'}</div>
-          </div>
-          <div className="flex items-center gap-1.5 shrink-0">
-            {reel.book_id && reel.book_id !== 'eshrahly_studio' && onOpenBook && (
-              <button
-                type="button"
-                onClick={() => onOpenBook(reel.book_id, reel.chapter_id)}
-                className="px-2.5 py-1.5 rounded-xl bg-white/15 hover:bg-white/25 text-white text-[11px] font-black flex items-center gap-1 cursor-pointer"
-              >
-                <BookOpen className="w-3.5 h-3.5" />
-                <span>{t('reels_page.open_book', 'Open')}</span>
-              </button>
-            )}
-            <a
-              href={mp4VideoUrl}
-              download={`reel-${reel.id}.mp4`}
-              className="p-1.5 rounded-xl bg-white/15 hover:bg-white/25 text-white"
-              title="Download MP4"
-            >
-              <Download className="w-3.5 h-3.5" />
-            </a>
-          </div>
-        </div>
-
-        <video
-          key={reel.id}
-          src={mp4VideoUrl}
-          controls
-          autoPlay={isActive}
-          playsInline
-          loop
-          className="w-full flex-1 min-h-0 object-contain bg-black"
-        />
-
-        {(onPrevReel || onNextReel) && (
-          <div className="p-2 bg-black/80 flex items-center justify-between gap-2">
-            <button
-              type="button"
-              onClick={onPrevReel}
-              disabled={!onPrevReel}
-              className="px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-white text-xs font-bold flex items-center gap-1 disabled:opacity-30 cursor-pointer"
-            >
-              <ChevronUp className="w-3.5 h-3.5" />
-              <span>{t('common.prev', 'Prev')}</span>
-            </button>
-            <button
-              type="button"
-              onClick={onNextReel}
-              disabled={!onNextReel}
-              className="px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-white text-xs font-bold flex items-center gap-1 disabled:opacity-30 cursor-pointer"
-            >
-              <span>{t('common.next', 'Next')}</span>
-              <ChevronDown className="w-3.5 h-3.5" />
-            </button>
-          </div>
-        )}
-      </div>
-    );
-  }
 
   return (reel.narration_script || '').split(/\s+/).filter(Boolean);
   }, [reel.narration_script]);
@@ -293,150 +224,12 @@ export const EduReelPlayer: React.FC<EduReelPlayerProps> = ({
     };
 
     animFrameId = requestAnimationFrame(syncClock);
-    const mp4VideoUrl = (reel as any)?.videoUrl as string | undefined;
-  if (mp4VideoUrl) {
-    return (
-      <div
-        className="relative w-full max-w-[420px] h-[86vh] sm:h-[88vh] max-h-[880px] mx-auto rounded-3xl overflow-hidden shadow-2xl bg-black border border-white/15 flex flex-col justify-between"
-        dir={dir}
-      >
-        <div className="p-3 bg-gradient-to-b from-black/85 to-transparent flex items-center justify-between gap-2 z-10">
-          <div className="min-w-0">
-            <div className="text-xs font-black text-white truncate">{reel.title || reel.chapter_title}</div>
-            <div className="text-[10px] font-bold text-cyan-300 truncate">{reel.book_title || 'Ebook Osera'}</div>
-          </div>
-          <div className="flex items-center gap-1.5 shrink-0">
-            {reel.book_id && reel.book_id !== 'eshrahly_studio' && onOpenBook && (
-              <button
-                type="button"
-                onClick={() => onOpenBook(reel.book_id, reel.chapter_id)}
-                className="px-2.5 py-1.5 rounded-xl bg-white/15 hover:bg-white/25 text-white text-[11px] font-black flex items-center gap-1 cursor-pointer"
-              >
-                <BookOpen className="w-3.5 h-3.5" />
-                <span>{t('reels_page.open_book', 'Open')}</span>
-              </button>
-            )}
-            <a
-              href={mp4VideoUrl}
-              download={`reel-${reel.id}.mp4`}
-              className="p-1.5 rounded-xl bg-white/15 hover:bg-white/25 text-white"
-              title="Download MP4"
-            >
-              <Download className="w-3.5 h-3.5" />
-            </a>
-          </div>
-        </div>
-
-        <video
-          key={reel.id}
-          src={mp4VideoUrl}
-          controls
-          autoPlay={isActive}
-          playsInline
-          loop
-          className="w-full flex-1 min-h-0 object-contain bg-black"
-        />
-
-        {(onPrevReel || onNextReel) && (
-          <div className="p-2 bg-black/80 flex items-center justify-between gap-2">
-            <button
-              type="button"
-              onClick={onPrevReel}
-              disabled={!onPrevReel}
-              className="px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-white text-xs font-bold flex items-center gap-1 disabled:opacity-30 cursor-pointer"
-            >
-              <ChevronUp className="w-3.5 h-3.5" />
-              <span>{t('common.prev', 'Prev')}</span>
-            </button>
-            <button
-              type="button"
-              onClick={onNextReel}
-              disabled={!onNextReel}
-              className="px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-white text-xs font-bold flex items-center gap-1 disabled:opacity-30 cursor-pointer"
-            >
-              <span>{t('common.next', 'Next')}</span>
-              <ChevronDown className="w-3.5 h-3.5" />
-            </button>
-          </div>
-        )}
-      </div>
-    );
-  }
 
   return () => cancelAnimationFrame(animFrameId);
   }, [isActive, isPlaying, totalDuration, reel.id, currentUser]);
 
   // Global Unmount & Media Cleanup (Prevent MediaStream, Audio & Timer Leaks)
   useEffect(() => {
-    const mp4VideoUrl = (reel as any)?.videoUrl as string | undefined;
-  if (mp4VideoUrl) {
-    return (
-      <div
-        className="relative w-full max-w-[420px] h-[86vh] sm:h-[88vh] max-h-[880px] mx-auto rounded-3xl overflow-hidden shadow-2xl bg-black border border-white/15 flex flex-col justify-between"
-        dir={dir}
-      >
-        <div className="p-3 bg-gradient-to-b from-black/85 to-transparent flex items-center justify-between gap-2 z-10">
-          <div className="min-w-0">
-            <div className="text-xs font-black text-white truncate">{reel.title || reel.chapter_title}</div>
-            <div className="text-[10px] font-bold text-cyan-300 truncate">{reel.book_title || 'Ebook Osera'}</div>
-          </div>
-          <div className="flex items-center gap-1.5 shrink-0">
-            {reel.book_id && reel.book_id !== 'eshrahly_studio' && onOpenBook && (
-              <button
-                type="button"
-                onClick={() => onOpenBook(reel.book_id, reel.chapter_id)}
-                className="px-2.5 py-1.5 rounded-xl bg-white/15 hover:bg-white/25 text-white text-[11px] font-black flex items-center gap-1 cursor-pointer"
-              >
-                <BookOpen className="w-3.5 h-3.5" />
-                <span>{t('reels_page.open_book', 'Open')}</span>
-              </button>
-            )}
-            <a
-              href={mp4VideoUrl}
-              download={`reel-${reel.id}.mp4`}
-              className="p-1.5 rounded-xl bg-white/15 hover:bg-white/25 text-white"
-              title="Download MP4"
-            >
-              <Download className="w-3.5 h-3.5" />
-            </a>
-          </div>
-        </div>
-
-        <video
-          key={reel.id}
-          src={mp4VideoUrl}
-          controls
-          autoPlay={isActive}
-          playsInline
-          loop
-          className="w-full flex-1 min-h-0 object-contain bg-black"
-        />
-
-        {(onPrevReel || onNextReel) && (
-          <div className="p-2 bg-black/80 flex items-center justify-between gap-2">
-            <button
-              type="button"
-              onClick={onPrevReel}
-              disabled={!onPrevReel}
-              className="px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-white text-xs font-bold flex items-center gap-1 disabled:opacity-30 cursor-pointer"
-            >
-              <ChevronUp className="w-3.5 h-3.5" />
-              <span>{t('common.prev', 'Prev')}</span>
-            </button>
-            <button
-              type="button"
-              onClick={onNextReel}
-              disabled={!onNextReel}
-              className="px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-white text-xs font-bold flex items-center gap-1 disabled:opacity-30 cursor-pointer"
-            >
-              <span>{t('common.next', 'Next')}</span>
-              <ChevronDown className="w-3.5 h-3.5" />
-            </button>
-          </div>
-        )}
-      </div>
-    );
-  }
 
   return () => {
       if (recordingIntervalRef.current) {
@@ -816,7 +609,6 @@ export const EduReelPlayer: React.FC<EduReelPlayerProps> = ({
     }
     return popups;
   }, [progressPercent]);
-
   const mp4VideoUrl = (reel as any)?.videoUrl as string | undefined;
   if (mp4VideoUrl) {
     return (
@@ -978,76 +770,6 @@ export const EduReelPlayer: React.FC<EduReelPlayerProps> = ({
               : isCurrent
               ? Math.min(100, Math.max(0, ((currentTimeSec - scene.startSec) / Math.max(0.1, scene.endSec - scene.startSec)) * 100))
               : 0;
-
-            const mp4VideoUrl = (reel as any)?.videoUrl as string | undefined;
-  if (mp4VideoUrl) {
-    return (
-      <div
-        className="relative w-full max-w-[420px] h-[86vh] sm:h-[88vh] max-h-[880px] mx-auto rounded-3xl overflow-hidden shadow-2xl bg-black border border-white/15 flex flex-col justify-between"
-        dir={dir}
-      >
-        <div className="p-3 bg-gradient-to-b from-black/85 to-transparent flex items-center justify-between gap-2 z-10">
-          <div className="min-w-0">
-            <div className="text-xs font-black text-white truncate">{reel.title || reel.chapter_title}</div>
-            <div className="text-[10px] font-bold text-cyan-300 truncate">{reel.book_title || 'Ebook Osera'}</div>
-          </div>
-          <div className="flex items-center gap-1.5 shrink-0">
-            {reel.book_id && reel.book_id !== 'eshrahly_studio' && onOpenBook && (
-              <button
-                type="button"
-                onClick={() => onOpenBook(reel.book_id, reel.chapter_id)}
-                className="px-2.5 py-1.5 rounded-xl bg-white/15 hover:bg-white/25 text-white text-[11px] font-black flex items-center gap-1 cursor-pointer"
-              >
-                <BookOpen className="w-3.5 h-3.5" />
-                <span>{t('reels_page.open_book', 'Open')}</span>
-              </button>
-            )}
-            <a
-              href={mp4VideoUrl}
-              download={`reel-${reel.id}.mp4`}
-              className="p-1.5 rounded-xl bg-white/15 hover:bg-white/25 text-white"
-              title="Download MP4"
-            >
-              <Download className="w-3.5 h-3.5" />
-            </a>
-          </div>
-        </div>
-
-        <video
-          key={reel.id}
-          src={mp4VideoUrl}
-          controls
-          autoPlay={isActive}
-          playsInline
-          loop
-          className="w-full flex-1 min-h-0 object-contain bg-black"
-        />
-
-        {(onPrevReel || onNextReel) && (
-          <div className="p-2 bg-black/80 flex items-center justify-between gap-2">
-            <button
-              type="button"
-              onClick={onPrevReel}
-              disabled={!onPrevReel}
-              className="px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-white text-xs font-bold flex items-center gap-1 disabled:opacity-30 cursor-pointer"
-            >
-              <ChevronUp className="w-3.5 h-3.5" />
-              <span>{t('common.prev', 'Prev')}</span>
-            </button>
-            <button
-              type="button"
-              onClick={onNextReel}
-              disabled={!onNextReel}
-              className="px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-white text-xs font-bold flex items-center gap-1 disabled:opacity-30 cursor-pointer"
-            >
-              <span>{t('common.next', 'Next')}</span>
-              <ChevronDown className="w-3.5 h-3.5" />
-            </button>
-          </div>
-        )}
-      </div>
-    );
-  }
 
   return (
               <div key={scene.id} className="h-1.5 bg-white/20 rounded-full overflow-hidden relative backdrop-blur-xs">
@@ -1343,76 +1065,6 @@ export const EduReelPlayer: React.FC<EduReelPlayerProps> = ({
                 }
               }
 
-              const mp4VideoUrl = (reel as any)?.videoUrl as string | undefined;
-  if (mp4VideoUrl) {
-    return (
-      <div
-        className="relative w-full max-w-[420px] h-[86vh] sm:h-[88vh] max-h-[880px] mx-auto rounded-3xl overflow-hidden shadow-2xl bg-black border border-white/15 flex flex-col justify-between"
-        dir={dir}
-      >
-        <div className="p-3 bg-gradient-to-b from-black/85 to-transparent flex items-center justify-between gap-2 z-10">
-          <div className="min-w-0">
-            <div className="text-xs font-black text-white truncate">{reel.title || reel.chapter_title}</div>
-            <div className="text-[10px] font-bold text-cyan-300 truncate">{reel.book_title || 'Ebook Osera'}</div>
-          </div>
-          <div className="flex items-center gap-1.5 shrink-0">
-            {reel.book_id && reel.book_id !== 'eshrahly_studio' && onOpenBook && (
-              <button
-                type="button"
-                onClick={() => onOpenBook(reel.book_id, reel.chapter_id)}
-                className="px-2.5 py-1.5 rounded-xl bg-white/15 hover:bg-white/25 text-white text-[11px] font-black flex items-center gap-1 cursor-pointer"
-              >
-                <BookOpen className="w-3.5 h-3.5" />
-                <span>{t('reels_page.open_book', 'Open')}</span>
-              </button>
-            )}
-            <a
-              href={mp4VideoUrl}
-              download={`reel-${reel.id}.mp4`}
-              className="p-1.5 rounded-xl bg-white/15 hover:bg-white/25 text-white"
-              title="Download MP4"
-            >
-              <Download className="w-3.5 h-3.5" />
-            </a>
-          </div>
-        </div>
-
-        <video
-          key={reel.id}
-          src={mp4VideoUrl}
-          controls
-          autoPlay={isActive}
-          playsInline
-          loop
-          className="w-full flex-1 min-h-0 object-contain bg-black"
-        />
-
-        {(onPrevReel || onNextReel) && (
-          <div className="p-2 bg-black/80 flex items-center justify-between gap-2">
-            <button
-              type="button"
-              onClick={onPrevReel}
-              disabled={!onPrevReel}
-              className="px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-white text-xs font-bold flex items-center gap-1 disabled:opacity-30 cursor-pointer"
-            >
-              <ChevronUp className="w-3.5 h-3.5" />
-              <span>{t('common.prev', 'Prev')}</span>
-            </button>
-            <button
-              type="button"
-              onClick={onNextReel}
-              disabled={!onNextReel}
-              className="px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-white text-xs font-bold flex items-center gap-1 disabled:opacity-30 cursor-pointer"
-            >
-              <span>{t('common.next', 'Next')}</span>
-              <ChevronDown className="w-3.5 h-3.5" />
-            </button>
-          </div>
-        )}
-      </div>
-    );
-  }
-
   return (
                 <button
                   key={idx}
@@ -1474,76 +1126,6 @@ export const EduReelPlayer: React.FC<EduReelPlayerProps> = ({
               const actualWordIndex = startIdx + idx;
               const isSpoken = actualWordIndex <= currentWordIndex;
               const isCurrent = actualWordIndex === currentWordIndex;
-
-              const mp4VideoUrl = (reel as any)?.videoUrl as string | undefined;
-  if (mp4VideoUrl) {
-    return (
-      <div
-        className="relative w-full max-w-[420px] h-[86vh] sm:h-[88vh] max-h-[880px] mx-auto rounded-3xl overflow-hidden shadow-2xl bg-black border border-white/15 flex flex-col justify-between"
-        dir={dir}
-      >
-        <div className="p-3 bg-gradient-to-b from-black/85 to-transparent flex items-center justify-between gap-2 z-10">
-          <div className="min-w-0">
-            <div className="text-xs font-black text-white truncate">{reel.title || reel.chapter_title}</div>
-            <div className="text-[10px] font-bold text-cyan-300 truncate">{reel.book_title || 'Ebook Osera'}</div>
-          </div>
-          <div className="flex items-center gap-1.5 shrink-0">
-            {reel.book_id && reel.book_id !== 'eshrahly_studio' && onOpenBook && (
-              <button
-                type="button"
-                onClick={() => onOpenBook(reel.book_id, reel.chapter_id)}
-                className="px-2.5 py-1.5 rounded-xl bg-white/15 hover:bg-white/25 text-white text-[11px] font-black flex items-center gap-1 cursor-pointer"
-              >
-                <BookOpen className="w-3.5 h-3.5" />
-                <span>{t('reels_page.open_book', 'Open')}</span>
-              </button>
-            )}
-            <a
-              href={mp4VideoUrl}
-              download={`reel-${reel.id}.mp4`}
-              className="p-1.5 rounded-xl bg-white/15 hover:bg-white/25 text-white"
-              title="Download MP4"
-            >
-              <Download className="w-3.5 h-3.5" />
-            </a>
-          </div>
-        </div>
-
-        <video
-          key={reel.id}
-          src={mp4VideoUrl}
-          controls
-          autoPlay={isActive}
-          playsInline
-          loop
-          className="w-full flex-1 min-h-0 object-contain bg-black"
-        />
-
-        {(onPrevReel || onNextReel) && (
-          <div className="p-2 bg-black/80 flex items-center justify-between gap-2">
-            <button
-              type="button"
-              onClick={onPrevReel}
-              disabled={!onPrevReel}
-              className="px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-white text-xs font-bold flex items-center gap-1 disabled:opacity-30 cursor-pointer"
-            >
-              <ChevronUp className="w-3.5 h-3.5" />
-              <span>{t('common.prev', 'Prev')}</span>
-            </button>
-            <button
-              type="button"
-              onClick={onNextReel}
-              disabled={!onNextReel}
-              className="px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-white text-xs font-bold flex items-center gap-1 disabled:opacity-30 cursor-pointer"
-            >
-              <span>{t('common.next', 'Next')}</span>
-              <ChevronDown className="w-3.5 h-3.5" />
-            </button>
-          </div>
-        )}
-      </div>
-    );
-  }
 
   return (
                 <span
