@@ -17142,6 +17142,13 @@ async function uploadRealsMp4ToGcs(jobId: string, realsJobId: string, bookId: st
   return `https://storage.googleapis.com/${bucket}/${gcsKey}`;
 }
 
+let localReelsQueue: Promise<any> = Promise.resolve();
+function runInLocalReelsQueue(task: () => Promise<any>) {
+  const next = localReelsQueue.then(task, task);
+  localReelsQueue = next.catch(() => {});
+  return next;
+}
+
 export async function executeLumReelJobInngest(payload: {
   jobId: string;
   bookId: string;
@@ -17152,6 +17159,10 @@ export async function executeLumReelJobInngest(payload: {
   jobPayload: Record<string, any>;
 }) {
   const { jobId, bookId, jobPayload } = payload;
+  const existing = loadBookRealsJobs().find((j) => j.jobId === jobId);
+  if (existing && existing.status && existing.status !== "queued") {
+    return { ok: existing.status === "done", jobId, skipped: true };
+  }
   try {
     updateBookRealsJob(jobId, { status: "generating", phase: "Inngest Queue -> Starting" });
     await ensureRealsServiceRunning(Number(process.env.PORT) || 3000);
@@ -17288,30 +17299,40 @@ app.get("/api/reals/book/:bookId", async (req, res) => {
 });
 
 async function enqueueLumReelWithInngest(entry: BookRealsJobMap, jobPayload: Record<string, any>) {
+  const payload = {
+    jobId: entry.jobId,
+    bookId: entry.bookId,
+    chapterId: entry.chapterId,
+    chapterTitle: entry.chapterTitle,
+    templateId: entry.templateId,
+    templateName: entry.templateName,
+    jobPayload,
+  };
+
+  if (process.env.NODE_ENV !== "production") {
+    runInLocalReelsQueue(() => executeLumReelJobInngest(payload))
+      .catch((e) => console.error("[Reals Local Queue Error]:", e?.message || e));
+    return;
+  }
+
   try {
     await inngest.send({
       name: "reals/render.requested",
-      data: {
-        jobId: entry.jobId,
-        bookId: entry.bookId,
-        chapterId: entry.chapterId,
-        chapterTitle: entry.chapterTitle,
-        templateId: entry.templateId,
-        templateName: entry.templateName,
-        jobPayload,
-      },
+      data: payload,
     });
+    // Watchdog: if Inngest hasn't picked up the queued job within 12s (e.g. function not synced yet), run sequentially in-process
+    setTimeout(() => {
+      const current = loadBookRealsJobs().find((j) => j.jobId === entry.jobId);
+      if (current && current.status === "queued") {
+        console.warn(`[Reals] Job ${entry.jobId} still queued after 12s, starting serialized in-process queue...`);
+        runInLocalReelsQueue(() => executeLumReelJobInngest(payload))
+          .catch((e) => console.error("[Reals Watchdog Queue Error]:", e?.message || e));
+      }
+    }, 12000);
   } catch (err: any) {
-    console.warn(`[Reals] Inngest send failed (${err?.message}), running locally in background...`);
-    executeLumReelJobInngest({
-      jobId: entry.jobId,
-      bookId: entry.bookId,
-      chapterId: entry.chapterId,
-      chapterTitle: entry.chapterTitle,
-      templateId: entry.templateId,
-      templateName: entry.templateName,
-      jobPayload,
-    }).catch((e) => console.error("[Reals Local Fallback Error]:", e?.message || e));
+    console.warn(`[Reals] Inngest send failed (${err?.message}), running in serialized local queue...`);
+    runInLocalReelsQueue(() => executeLumReelJobInngest(payload))
+      .catch((e) => console.error("[Reals Local Fallback Error]:", e?.message || e));
   }
 }
 
@@ -20605,6 +20626,13 @@ const startServer = async () => {
   app.listen(PORT, "0.0.0.0", () => {
     console.log(`Interactive Ebook Studio server running on http://0.0.0.0:${PORT}`);
     ensureRealsServiceRunning(Number(PORT) || 3000);
+    if (process.env.NODE_ENV === "production") {
+      setTimeout(() => {
+        fetch(`http://127.0.0.1:${PORT}/api/inngest`, { method: "PUT" })
+          .then((r) => console.log(`[Inngest] Auto-sync status: ${r.status}`))
+          .catch(() => {});
+      }, 3000);
+    }
   });
 };
 
