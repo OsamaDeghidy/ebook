@@ -5,6 +5,8 @@ import {
   Send, Check, X, ChevronDown, FileText, Bug, CreditCard, Lightbulb, 
   AlertTriangle, HelpCircle, Download, ArrowUpRight, MessageCircle
 } from 'lucide-react';
+import { useLanguage } from '../../i18n/LanguageContext';
+import { cpPick } from './controlPanelI18n';
 
 export interface SupportTicket {
   id: string;
@@ -26,6 +28,8 @@ export interface SupportTicket {
 }
 
 export const SupportTicketsTab: React.FC = () => {
+  const { language } = useLanguage();
+  const tx = (ar: string, en: string, fr?: string, de?: string, it?: string) => cpPick(language, ar, en, fr, de, it);
   const [tickets, setTickets] = useState<SupportTicket[]>([]);
   const [isLoading, setIsLoading] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
@@ -149,39 +153,39 @@ export const SupportTicketsTab: React.FC = () => {
   const getCategoryMeta = (cat: string) => {
     switch (cat) {
       case 'technical':
-        return { label: 'مشكلة فنية', icon: Bug, color: 'text-rose-600 bg-rose-50 border-rose-200' };
+        return { label: tx('مشكلة فنية', 'Technical Issue', 'Problème technique', 'Technisches Problem', 'Problema tecnico'), icon: Bug, color: 'text-rose-600 bg-rose-50 border-rose-200' };
       case 'payment_wallet':
-        return { label: 'دفع ومحفظة', icon: CreditCard, color: 'text-emerald-600 bg-emerald-50 border-emerald-200' };
+        return { label: tx('دفع ومحفظة', 'Payment & Wallet', 'Paiement & Portefeuille', 'Zahlung & Wallet', 'Pagamento e Wallet'), icon: CreditCard, color: 'text-emerald-600 bg-emerald-50 border-emerald-200' };
       case 'feature_request':
-        return { label: 'اقتراح وتطوير', icon: Lightbulb, color: 'text-amber-600 bg-amber-50 border-amber-200' };
+        return { label: tx('اقتراح وتطوير', 'Feature Request', 'Suggestion', 'Funktionswunsch', 'Richiesta funzione'), icon: Lightbulb, color: 'text-amber-600 bg-amber-50 border-amber-200' };
       case 'content_report':
-        return { label: 'بلاغ محتوى', icon: AlertTriangle, color: 'text-purple-600 bg-purple-50 border-purple-200' };
+        return { label: tx('بلاغ محتوى', 'Content Report', 'Signalement', 'Inhaltsmeldung', 'Segnalazione'), icon: AlertTriangle, color: 'text-purple-600 bg-purple-50 border-purple-200' };
       default:
-        return { label: 'استفسار عام', icon: HelpCircle, color: 'text-sky-600 bg-sky-50 border-sky-200' };
+        return { label: tx('استفسار عام', 'General Inquiry', 'Question générale', 'Allgemeine Anfrage', 'Richiesta generale'), icon: HelpCircle, color: 'text-sky-600 bg-sky-50 border-sky-200' };
     }
   };
 
   const getPriorityMeta = (priority: string) => {
     switch (priority) {
       case 'urgent':
-        return { label: 'عاجلة 🔴', color: 'bg-rose-100 text-rose-800 border-rose-300' };
+        return { label: tx('عاجلة 🔴', 'Urgent 🔴', 'Urgent 🔴', 'Dringend 🔴', 'Urgente 🔴'), color: 'bg-rose-100 text-rose-800 border-rose-300' };
       case 'medium':
-        return { label: 'متوسطة 🟡', color: 'bg-amber-100 text-amber-800 border-amber-300' };
+        return { label: tx('متوسطة 🟡', 'Medium 🟡', 'Moyenne 🟡', 'Mittel 🟡', 'Media 🟡'), color: 'bg-amber-100 text-amber-800 border-amber-300' };
       default:
-        return { label: 'عادية 🟢', color: 'bg-emerald-100 text-emerald-800 border-emerald-300' };
+        return { label: tx('عادية 🟢', 'Normal 🟢', 'Normale 🟢', 'Normal 🟢', 'Normale 🟢'), color: 'bg-emerald-100 text-emerald-800 border-emerald-300' };
     }
   };
 
   const getStatusMeta = (status: string) => {
     switch (status) {
       case 'in_progress':
-        return { label: 'جاري المتابعة ⏳', color: 'bg-amber-500 text-white' };
+        return { label: tx('جاري المتابعة ⏳', 'In Progress ⏳', 'En cours ⏳', 'In Bearbeitung ⏳', 'In corso ⏳'), color: 'bg-amber-500 text-white' };
       case 'resolved':
-        return { label: 'تم الحل بنجاح ✓', color: 'bg-emerald-600 text-white' };
+        return { label: tx('تم الحل بنجاح ✓', 'Resolved ✓', 'Résolu ✓', 'Gelöst ✓', 'Risolto ✓'), color: 'bg-emerald-600 text-white' };
       case 'closed':
-        return { label: 'مغلقة 🔒', color: 'bg-slate-500 text-white' };
+        return { label: tx('مغلقة 🔒', 'Closed 🔒', 'Fermé 🔒', 'Geschlossen 🔒', 'Chiuso 🔒'), color: 'bg-slate-500 text-white' };
       default:
-        return { label: 'قيد المراجعة 📩', color: 'bg-indigo-600 text-white' };
+        return { label: tx('قيد المراجعة 📩', 'Pending Review 📩', 'En attente 📩', 'Ausstehend 📩', 'In revisione 📩'), color: 'bg-indigo-600 text-white' };
     }
   };
 
@@ -208,7 +212,7 @@ export const SupportTicketsTab: React.FC = () => {
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3.5">
         <div className="p-4 bg-white border border-slate-200 rounded-2xl shadow-xs space-y-1">
           <div className="flex items-center justify-between text-slate-500 text-xs font-bold">
-            <span>إجمالي الشكاوى</span>
+            <span>{tx('إجمالي الشكاوى', 'Total Tickets', 'Total tickets', 'Tickets gesamt', 'Totale ticket')}</span>
             <MessageSquare className="w-4 h-4 text-indigo-600" />
           </div>
           <div className="text-2xl font-black text-slate-900">{stats.total}</div>
@@ -216,7 +220,7 @@ export const SupportTicketsTab: React.FC = () => {
 
         <div className="p-4 bg-white border border-slate-200 rounded-2xl shadow-xs space-y-1">
           <div className="flex items-center justify-between text-slate-500 text-xs font-bold">
-            <span>قيد المراجعة</span>
+            <span>{tx('قيد المراجعة', 'Pending', 'En attente', 'Ausstehend', 'In attesa')}</span>
             <Clock className="w-4 h-4 text-indigo-500" />
           </div>
           <div className="text-2xl font-black text-indigo-600">{stats.pending}</div>
@@ -224,7 +228,7 @@ export const SupportTicketsTab: React.FC = () => {
 
         <div className="p-4 bg-white border border-slate-200 rounded-2xl shadow-xs space-y-1">
           <div className="flex items-center justify-between text-slate-500 text-xs font-bold">
-            <span>جاري المتابعة والحل</span>
+            <span>{tx('جاري المتابعة والحل', 'In Progress', 'En cours', 'In Bearbeitung', 'In corso')}</span>
             <RefreshCw className="w-4 h-4 text-amber-500" />
           </div>
           <div className="text-2xl font-black text-amber-600">{stats.inProgress}</div>
@@ -232,7 +236,7 @@ export const SupportTicketsTab: React.FC = () => {
 
         <div className="p-4 bg-white border border-slate-200 rounded-2xl shadow-xs space-y-1">
           <div className="flex items-center justify-between text-slate-500 text-xs font-bold">
-            <span>تم الحل والإغلاق</span>
+            <span>{tx('تم الحل والإغلاق', 'Resolved', 'Résolus', 'Gelöst', 'Risolti')}</span>
             <CheckCircle2 className="w-4 h-4 text-emerald-500" />
           </div>
           <div className="text-2xl font-black text-emerald-600">{stats.resolved}</div>
@@ -240,7 +244,7 @@ export const SupportTicketsTab: React.FC = () => {
 
         <div className="p-4 bg-rose-50/70 border border-rose-200 rounded-2xl shadow-xs space-y-1">
           <div className="flex items-center justify-between text-rose-700 text-xs font-bold">
-            <span>تذاكر عاجلة 🔴</span>
+            <span>{tx('تذاكر عاجلة 🔴', 'Urgent 🔴', 'Urgents 🔴', 'Dringend 🔴', 'Urgenti 🔴')}</span>
             <AlertCircle className="w-4 h-4 text-rose-600" />
           </div>
           <div className="text-2xl font-black text-rose-700">{stats.urgent}</div>
@@ -256,7 +260,7 @@ export const SupportTicketsTab: React.FC = () => {
             type="text"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="بحث برقم التذكرة، الاسم، أو الواتساب..."
+            placeholder={tx('بحث برقم التذكرة، الاسم، أو الواتساب...', 'Search by ticket ID, name, or phone...', 'Rechercher par ID, nom ou tél...', 'Nach Ticket-ID, Name suchen...', 'Cerca per ID, nome o tel...')}
             className="w-full pr-9 pl-3.5 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-900 focus:bg-white focus:border-indigo-500 outline-none"
           />
         </div>
@@ -268,10 +272,10 @@ export const SupportTicketsTab: React.FC = () => {
             onChange={(e) => setSelectedStatus(e.target.value)}
             className="px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-700 focus:bg-white outline-none cursor-pointer shrink-0"
           >
-            <option value="all">كل الحالات ({tickets.length})</option>
-            <option value="pending">قيد المراجعة ({stats.pending})</option>
-            <option value="in_progress">جاري الحل ({stats.inProgress})</option>
-            <option value="resolved">تم الحل ({stats.resolved})</option>
+            <option value="all">{tx('كل الحالات', 'All Statuses', 'Tous les statuts', 'Alle Status', 'Tutti gli stati')} ({tickets.length})</option>
+            <option value="pending">{tx('قيد المراجعة', 'Pending', 'En attente', 'Ausstehend', 'In attesa')} ({stats.pending})</option>
+            <option value="in_progress">{tx('جاري الحل', 'In Progress', 'En cours', 'In Bearbeitung', 'In corso')} ({stats.inProgress})</option>
+            <option value="resolved">{tx('تم الحل', 'Resolved', 'Résolu', 'Gelöst', 'Risolto')} ({stats.resolved})</option>
           </select>
 
           <select
@@ -279,17 +283,17 @@ export const SupportTicketsTab: React.FC = () => {
             onChange={(e) => setSelectedCategory(e.target.value)}
             className="px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-700 focus:bg-white outline-none cursor-pointer shrink-0"
           >
-            <option value="all">جميع التصنيفات</option>
-            <option value="technical">مشاكل فنية</option>
-            <option value="payment_wallet">دفع ومحفظة</option>
-            <option value="feature_request">اقتراحات وتطوير</option>
-            <option value="content_report">بلاغات محتوى</option>
-            <option value="general">استفسارات عامة</option>
+            <option value="all">{tx('جميع التصنيفات', 'All Categories', 'Toutes catégories', 'Alle Kategorien', 'Tutte le categorie')}</option>
+            <option value="technical">{tx('مشاكل فنية', 'Technical', 'Technique', 'Technisch', 'Tecnico')}</option>
+            <option value="payment_wallet">{tx('دفع ومحفظة', 'Payment & Wallet', 'Paiement', 'Zahlung', 'Pagamenti')}</option>
+            <option value="feature_request">{tx('اقتراحات وتطوير', 'Suggestions', 'Suggestions', 'Vorschläge', 'Suggerimenti')}</option>
+            <option value="content_report">{tx('بلاغات محتوى', 'Content Reports', 'Signalements', 'Meldungen', 'Segnalazioni')}</option>
+            <option value="general">{tx('استفسارات عامة', 'General', 'Général', 'Allgemein', 'Generale')}</option>
           </select>
 
           <button
             onClick={fetchTickets}
-            title="تحديث البيانات"
+            title={tx('تحديث البيانات', 'Refresh', 'Actualiser', 'Aktualisieren', 'Aggiorna')}
             className="p-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl transition cursor-pointer shrink-0"
           >
             <RefreshCw className={`w-4 h-4 ${isLoading ? 'animate-spin text-indigo-600' : ''}`} />
@@ -302,22 +306,22 @@ export const SupportTicketsTab: React.FC = () => {
         {filteredTickets.length === 0 ? (
           <div className="p-12 text-center space-y-3">
             <MessageSquare className="w-12 h-12 text-slate-300 mx-auto" />
-            <h3 className="text-base font-black text-slate-900">لا توجد شكاوى أو تذاكر دعم مطابقة</h3>
+            <h3 className="text-base font-black text-slate-900">{tx('لا توجد شكاوى أو تذاكر دعم مطابقة', 'No matching support tickets', 'Aucun ticket correspondant', 'Keine passenden Support-Tickets', 'Nessun ticket corrispondente')}</h3>
             <p className="text-xs text-slate-500 max-w-sm mx-auto">
-              عند قيام أي طالب أو معلم برفع شكوى أو اقتراح ستظهر هنا فوراً.
+              {tx('عند قيام أي طالب أو معلم برفع شكوى أو اقتراح ستظهر هنا فوراً.', 'When any student or instructor submits a ticket or suggestion, it appears here.', 'Les demandes des utilisateurs apparaîtront ici.', 'Eingereichte Tickets erscheinen hier sofort.', 'I ticket inviati appariranno qui.')}
             </p>
           </div>
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full text-right text-xs">
+            <table className="w-full text-start text-xs">
               <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 font-bold">
                 <tr>
-                  <th className="p-4">المرجع / التاريخ</th>
-                  <th className="p-4">صاحب الشكوى</th>
-                  <th className="p-4">التصنيف والأولوية</th>
-                  <th className="p-4">الموضوع / التفاصيل</th>
-                  <th className="p-4">الحالة</th>
-                  <th className="p-4 text-center">الإجراءات والتواصل</th>
+                  <th className="p-4">{tx('المرجع / التاريخ', 'Ref / Date', 'Réf / Date', 'Ref / Datum', 'Rif / Data')}</th>
+                  <th className="p-4">{tx('صاحب الشكوى', 'Requester', 'Demandeur', 'Absender', 'Richiedente')}</th>
+                  <th className="p-4">{tx('التصنيف والأولوية', 'Category & Priority', 'Catégorie & Priorité', 'Kategorie & Priorität', 'Categoria & Priorità')}</th>
+                  <th className="p-4">{tx('الموضوع / التفاصيل', 'Subject / Details', 'Sujet / Détails', 'Betreff / Details', 'Oggetto / Dettagli')}</th>
+                  <th className="p-4">{tx('الحالة', 'Status', 'Statut', 'Status', 'Stato')}</th>
+                  <th className="p-4 text-center">{tx('الإجراءات والتواصل', 'Actions & Contact', 'Actions & Contact', 'Aktionen & Kontakt', 'Azioni & Contatto')}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">

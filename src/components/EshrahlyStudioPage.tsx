@@ -9,6 +9,7 @@ import { MarketplaceBook } from '../types';
 import { AppLanguage, SUPPORTED_LANGUAGES, useLanguage } from '../i18n/LanguageContext';
 import { FlagIcon } from './common/FlagIcon';
 import { filterBooksByUiLanguage } from '../utils/storeFilters';
+import { LumReelsBookPanel } from './reels/LumReelsBookPanel';
 
 interface EshrahlyStudioPageProps {
   books: MarketplaceBook[];
@@ -295,7 +296,7 @@ export const EshrahlyStudioPage: React.FC<EshrahlyStudioPageProps> = ({
   onRefreshBooks
 }) => {
   const { t, language, dir } = useLanguage();
-  const [activeTab, setActiveTab] = useState<'builder' | 'library'>('builder');
+  const [activeTab, setActiveTab] = useState<'builder' | 'reels' | 'library'>('builder');
 
   // General video settings (default voice adapts to active UI language)
   const [title, setTitle] = useState('');
@@ -648,7 +649,7 @@ export const EshrahlyStudioPage: React.FC<EshrahlyStudioPageProps> = ({
           </div>
 
           {/* MODE SWITCHER */}
-          <div className="inline-flex p-1.5 bg-[#FAF5FF] border border-[#DDD6FE] rounded-2xl shrink-0 self-start lg:self-center">
+          <div className="inline-flex flex-wrap p-1.5 bg-[#FAF5FF] border border-[#DDD6FE] rounded-2xl shrink-0 self-start lg:self-center gap-1">
             <button
               type="button"
               onClick={() => setActiveTab('builder')}
@@ -660,6 +661,18 @@ export const EshrahlyStudioPage: React.FC<EshrahlyStudioPageProps> = ({
             >
               <Sparkles className="w-4 h-4 shrink-0" aria-hidden="true" />
               <span>{t('eshrahly_page.tab_builder')}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('reels')}
+              className={`min-h-[42px] px-4 py-2 rounded-xl text-xs font-black flex items-center gap-2 transition cursor-pointer whitespace-nowrap ${
+                activeTab === 'reels'
+                  ? 'bg-gradient-to-r from-[#7C3AED] to-[#0891B2] text-white shadow-sm'
+                  : 'text-[#475569] hover:text-[#1E1B4B]'
+              }`}
+            >
+              <Smartphone className="w-4 h-4 shrink-0" aria-hidden="true" />
+              <span>{language === 'ar' ? 'استوديو الريلز (160+ ستايل)' : 'AI Reels Studio'}</span>
             </button>
             <button
               type="button"
@@ -676,7 +689,17 @@ export const EshrahlyStudioPage: React.FC<EshrahlyStudioPageProps> = ({
           </div>
         </div>
 
-        {activeTab === 'builder' ? (
+        {activeTab === 'reels' ? (
+          <LumReelsBookPanel
+            bookId="eshrahly_studio"
+            bookTitle={language === 'ar' ? 'استوديو اشرحلي للمعلمين' : 'Eshrahly Teacher Studio'}
+            chapterId={`eshrahly_reel_${Date.now()}`}
+            chapterTitle={title || subjectName || (language === 'ar' ? 'فيديو ريل تعليمي مخصص' : 'Custom Educational Reel')}
+            chapterContent={scenes.map((s) => `${s.heading}\n${s.narration}`).filter((x) => x.trim()).join('\n\n') || (language === 'ar' ? 'اكتب هنا السكربت أو فكرة الدرس الذي تريد تحويله إلى فيديو ريل تعليمي احترافي.' : 'Write your custom script or lesson idea here to turn it into an engaging 9:16 educational Reel.')}
+            language={language}
+            dir={dir}
+          />
+        ) : activeTab === 'builder' ? (
           <div className="space-y-6">
             {/* STEP 1: GENERAL VIDEO CHOICES */}
             <div className="bg-white border border-[#DDD6FE] rounded-3xl p-5 sm:p-6 shadow-sm space-y-5">

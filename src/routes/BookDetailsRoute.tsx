@@ -26,7 +26,7 @@ const PodcastLounge = React.lazy(() => import('../components/PodcastLounge'));
 const ChapterEditor = React.lazy(() => import('../components/ChapterEditor'));
 const FlashcardsSection = React.lazy(() => import('../components/FlashcardsSection'));
 const OmniscientStemAiTutor = React.lazy(() => import('../components/ai/OmniscientStemAiTutor').then(m => ({ default: m.OmniscientStemAiTutor })));
-const EduReelPlayer = React.lazy(() => import('../components/reels/EduReelPlayer').then(m => ({ default: m.EduReelPlayer })));
+import { LumReelsBookPanel } from '../components/reels/LumReelsBookPanel';
 const InteractiveLessonExplanation = React.lazy(() => import('../components/interactive/InteractiveLessonExplanation').then(m => ({ default: m.InteractiveLessonExplanation })));
 const FullCurriculumExplanation = React.lazy(() => import('../components/interactive/FullCurriculumExplanation').then(m => ({ default: m.FullCurriculumExplanation })));
 const CurriculumMindMap = React.lazy(() => import('../components/interactive/CurriculumMindMap').then(m => ({ default: m.CurriculumMindMap })));
@@ -493,6 +493,7 @@ export default function BookDetailsRoute({
 
   // Reels Studio in-book states
   const [bookReels, setBookReels] = useState<EduReel[]>([]);
+  const [lumReelsCount, setLumReelsCount] = useState<number>(0);
   const [isLoadingBookReels, setIsLoadingBookReels] = useState(false);
   const [isGeneratingReel, setIsGeneratingReel] = useState(false);
   const [selectedReelStyle, setSelectedReelStyle] = useState<EduReelStyle>('chalkboard');
@@ -1846,7 +1847,7 @@ export default function BookDetailsRoute({
                 }`}
               >
                 <Film className="w-3.5 h-3.5" />
-                <span>{language === 'ar' ? 'ريلز وفيديوهات قصيرة' : 'Short Reels'} ({bookReels.length})</span>
+                <span>{language === 'ar' ? 'ريلز وفيديوهات قصيرة' : 'Short Reels'} ({lumReelsCount || bookReels.length})</span>
               </button>
 
               <button
@@ -1862,286 +1863,20 @@ export default function BookDetailsRoute({
               </button>
             </div>
 
-            {videoSubTab === 'reels' && (() => {
-              const currentReel = bookReels.find(r => (r.chapter_id && r.chapter_id === activeChapter.id) || (r.chapter_title && r.chapter_title.trim() === activeChapter.title.trim()));
-              const hasAnyReel = bookReels.length > 0;
-              const totalChaptersCount = book.chapters?.length || 0;
-              const generatedReelsCount = bookReels.length;
-
-              return (
-                <div className="space-y-6 animate-in fade-in duration-300" dir={dir}>
-                  {/* STATUS NOTIFICATION BANNER */}
-                  {reelStatusMsg && (
-                    <div className="p-4 bg-gradient-to-r from-teal-500/10 via-indigo-500/10 to-purple-500/10 border border-teal-500/30 rounded-2xl flex items-center justify-between shadow-sm">
-                      <div className="flex items-center gap-3">
-                        <Sparkles className="w-5 h-5 text-teal-600 animate-pulse" />
-                        <span className="text-xs sm:text-sm font-black text-slate-800">{reelStatusMsg}</span>
-                      </div>
-                      {isGeneratingReel && <RefreshCw className="w-4 h-4 animate-spin text-teal-600" />}
-                    </div>
-                  )}
-
-                  {/* REEL PLAYER OR GENERATOR */}
-                  {currentReel ? (
-                    <div className="space-y-4">
-                      {/* TOP CONTROL BAR */}
-                      <div className="bg-white border border-gray-200 rounded-3xl p-4 shadow-sm flex flex-col sm:flex-row items-center justify-between gap-4">
-                        <div className="flex items-center gap-3">
-                          <div className="w-10 h-10 rounded-2xl bg-gradient-to-br from-indigo-500 to-purple-600 flex items-center justify-center text-white shadow-md">
-                            <Film className="w-5 h-5" />
-                          </div>
-                          <div>
-                            <h4 className="font-black text-gray-900 text-sm">{currentReel.title || activeChapter.title}</h4>
-                            <div className="flex items-center gap-2 mt-0.5">
-                              <span className="text-[11px] font-bold text-gray-500">ستايل: {currentReel.style || 'cyberpunk'}</span>
-                              <span className="text-[10px] bg-emerald-100 text-emerald-800 font-black px-2 py-0.5 rounded-full">
-                                جاهز بالصوت الطبيعي 🎙️
-                              </span>
-                            </div>
-                          </div>
-                        </div>
-
-                        <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
-                          {/* VOICE SELECTOR DROPDOWN */}
-                          <select
-                            value={selectedVoice}
-                            onChange={(e) => setSelectedVoice(e.target.value)}
-                            disabled={isGeneratingReel}
-                            className="px-3 py-2 bg-indigo-50/80 border border-indigo-200 rounded-xl text-xs font-black text-indigo-900 outline-none focus:ring-2 focus:ring-indigo-500 cursor-pointer"
-                            title="اختيار صوت المعلق الصوتي بالذكاء الاصطناعي"
-                          >
-                            <option value="ar-XA-Chirp3-HD-Fenrir">🌟 صوت كريم (طبيعي وواضح) 🎙️</option>
-                            <option value="ar-XA-Chirp3-HD-Aoede">🌟 صوت فرح (تعليمي وهادئ) 🎙️</option>
-                            <option value="ar-XA-Chirp3-HD-Puck">🌟 صوت أحمد (حماسي وتفاعلي)</option>
-                            <option value="ar-XA-Chirp3-HD-Kore">🌟 صوت سارة (شرح مبسط)</option>
-                            <option value="ar-XA-Chirp3-HD-Charon">🌟 صوت أستاذ محمود (وقور ورزين)</option>
-                            <option value="ar-SA-HamedNeural">🎙️ 🇸🇦 حامد (سعودي فخم)</option>
-                            <option value="ar-EG-ShakirNeural">🎙️ 🇪🇬 شاكر (مصري دافئ)</option>
-                            <option value="ar-JO-TaimNeural">🎙️ 🇯🇴 تيم (أردني شبابي)</option>
-                            <option value="ar-EG-SalmaNeural">🎙️ 🇪🇬 سلمى (مصرية حيوية)</option>
-                            <option value="ar-SA-ZariyahNeural">🎙️ 🇸🇦 زارية (سعودية هادئة)</option>
-                            <option value="ar-AE-HamdanNeural">🎙️ 🇦🇪 حمدان (إماراتي متزن)</option>
-                          </select>
-
-                          {/* STYLE SELECTOR DROPDOWN */}
-                          <select
-                            value={selectedReelStyle}
-                            onChange={(e) => setSelectedReelStyle(e.target.value as EduReelStyle)}
-                            disabled={isGeneratingReel}
-                            className="px-3 py-2 bg-gray-50 border border-gray-200 rounded-xl text-xs font-black text-gray-700 outline-none focus:ring-2 focus:ring-teal-500 cursor-pointer"
-                            title="اختيار الستايل البصري للريل"
-                          >
-                            <option value="chalkboard">📐 سبورة وأكاديمي</option>
-                            <option value="cyberpunk">🚀 سايبر بانك نيون</option>
-                            <option value="cinematic">🎬 سينمائي وثائقي</option>
-                            <option value="gamified">🎮 تفاعلي جيمينج</option>
-                          </select>
-
-                          <button
-                            onClick={handleGenerateCurrentChapterReel}
-                            disabled={isGeneratingReel}
-                            className="px-4 py-2 bg-gradient-to-r from-teal-600 to-indigo-600 text-white font-black text-xs rounded-xl shadow hover:shadow-md transition active:scale-95 flex items-center gap-1.5 disabled:opacity-60 cursor-pointer"
-                            title="إعادة توليد ريل لهذا الفصل بالصوت والستايل المختار"
-                          >
-                            {isGeneratingReel ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
-                            <span>توليد مجدداً</span>
-                          </button>
-
-                          <button
-                            onClick={() => handleGenerateAllBookReels(true)}
-                            disabled={isGeneratingReel}
-                            className="px-3 py-2 bg-slate-900 text-white font-black text-xs rounded-xl hover:bg-slate-800 transition active:scale-95 flex items-center gap-1.5 disabled:opacity-60 cursor-pointer"
-                            title="توليد كافة فصول المذكرة بالصوت والستايل الجديد"
-                          >
-                            <span>🚀 توليد لكل الفصول ({generatedReelsCount}/{totalChaptersCount})</span>
-                          </button>
-
-                          <button
-                            onClick={() => navigate(`/book/${book.id}/reels`)}
-                            className="px-3 py-2 bg-gradient-to-r from-amber-500 to-rose-500 hover:from-amber-600 hover:to-rose-600 text-slate-950 font-black text-xs rounded-xl shadow transition active:scale-95 flex items-center gap-1.5 cursor-pointer"
-                            title="مشاهدة ريلز هذا المقرر في وضع ملء الشاشة الكامل"
-                          >
-                            <Smartphone className="w-3.5 h-3.5" />
-                            <span>📱 تجربة TikTok كاملة للمقرر</span>
-                          </button>
-
-                        </div>
-                      </div>
-
-                      {/* 9:16 VERTICAL PLAYER CONTAINER */}
-                      <div className="flex justify-center">
-                        <div className="w-full max-w-[420px] aspect-[9/16] max-h-[680px] rounded-3xl overflow-hidden shadow-2xl border-4 border-slate-900 bg-black relative">
-                          <ErrorBoundary compact title="تعذر تشغيل الريل التعليمي">
-                            <EduReelPlayer
-                              reel={currentReel}
-                              isActive={activeTab === 'videos' && videoSubTab === 'reels'}
-                              currentUser={currentUser}
-                              onNextReel={() => {
-                                const currentIndex = (book.chapters || []).findIndex(c => c.id === activeChapter.id);
-                                if (currentIndex < (book.chapters?.length || 1) - 1) {
-                                  setActiveChapterId(book.chapters[currentIndex + 1].id);
-                                }
-                              }}
-                              onPrevReel={() => {
-                                const currentIndex = (book.chapters || []).findIndex(c => c.id === activeChapter.id);
-                                if (currentIndex > 0) {
-                                  setActiveChapterId(book.chapters[currentIndex - 1].id);
-                                }
-                              }}
-                            />
-                          </ErrorBoundary>
-                        </div>
-                      </div>
-                    </div>
-                  ) : (
-                    /* REEL GENERATION STUDIO CARD (Clean Light UI/UX Pro Max Theme) */
-                    <div className="bg-white text-[#1E1B4B] rounded-3xl p-6 sm:p-8 shadow-sm border border-[#DDD6FE] text-center space-y-6">
-                      <div className="max-w-xl mx-auto space-y-3">
-                        <div className="inline-flex items-center justify-center p-3.5 rounded-2xl bg-gradient-to-tr from-[#7C3AED] to-[#0891B2] text-white shadow-md">
-                          <Film className="w-7 h-7" />
-                        </div>
-                        <h3 className="text-xl sm:text-2xl font-black text-[#1E1B4B]">
-                          {language === 'ar' ? 'استوديو ريلز التعلم السريع' : 'Quick-Learning Reels Studio'}
-                        </h3>
-                        <p className="text-xs sm:text-sm text-[#475569] leading-relaxed font-medium">
-                          {language === 'ar' ? (
-                            <>
-                              لم يتم توليد فيديو ريل تفاعلي لفصل <span className="text-[#7C3AED] font-bold">"{activeChapter.title}"</span> بعد.
-                              يقوم الذكاء الاصطناعي بتحليل النص، صياغة سكريبت شيق، وتوليد تعليق صوتي متزامن مع أسئلة تفاعلية.
-                            </>
-                          ) : (
-                            <>
-                              No interactive reel generated for <span className="text-[#7C3AED] font-bold">"{activeChapter.title}"</span> yet.
-                              AI analyzes the lesson, writes an engaging script, and generates synchronized voiceover with interactive quiz cards.
-                            </>
-                          )}
-                        </p>
-                      </div>
-
-                      {/* VOICE & STYLE SELECTION CONTROLS */}
-                      <div className="max-w-xl mx-auto grid grid-cols-1 sm:grid-cols-2 gap-4 text-start">
-                        <div>
-                          <label className="block text-xs font-black text-[#1E1B4B] mb-2">
-                            {language === 'ar' ? 'اختر صوت المعلق الصوتي:' : 'Narrator Voice:'}
-                          </label>
-                          <select
-                            value={selectedVoice}
-                            onChange={(e) => setSelectedVoice(e.target.value)}
-                            className="w-full min-h-[42px] px-3 py-2.5 bg-[#FAF5FF] border border-[#DDD6FE] rounded-2xl text-xs font-bold text-[#1E1B4B] outline-none focus:ring-2 focus:ring-[#7C3AED] cursor-pointer"
-                          >
-                            <option value="ar-XA-Chirp3-HD-Fenrir">{language === 'ar' ? 'كريم (عربي - طبيعي وواضح)' : 'Karim (Arabic - Natural)'}</option>
-                            <option value="ar-XA-Chirp3-HD-Aoede">{language === 'ar' ? 'فرح (عربي - تعليمي وهادئ)' : 'Farah (Arabic - Calm)'}</option>
-                            <option value="en-US-Chirp3-HD-Fenrir">English Male (Chirp3 HD)</option>
-                            <option value="en-US-Chirp3-HD-Aoede">English Female (Chirp3 HD)</option>
-                            <option value="fr-FR-Chirp3-HD-Fenrir">French Male (Chirp3 HD)</option>
-                            <option value="de-DE-Chirp3-HD-Fenrir">German Male (Chirp3 HD)</option>
-                            <option value="it-IT-Chirp3-HD-Fenrir">Italian Male (Chirp3 HD)</option>
-                          </select>
-                        </div>
-
-                        <div>
-                          <label className="block text-xs font-black text-[#1E1B4B] mb-2">
-                            {language === 'ar' ? 'اختر الستايل البصري للريل:' : 'Visual Style:'}
-                          </label>
-                          <select
-                            value={selectedReelStyle}
-                            onChange={(e) => setSelectedReelStyle(e.target.value as EduReelStyle)}
-                            className="w-full min-h-[42px] px-3 py-2.5 bg-[#FAF5FF] border border-[#DDD6FE] rounded-2xl text-xs font-bold text-[#1E1B4B] outline-none focus:ring-2 focus:ring-[#7C3AED] cursor-pointer"
-                          >
-                            <option value="chalkboard">{language === 'ar' ? 'سبورة وأكاديمي' : 'Academic Chalkboard'}</option>
-                            <option value="cyberpunk">{language === 'ar' ? 'سايبر بانك نيون' : 'Neon Cyberpunk'}</option>
-                            <option value="cinematic">{language === 'ar' ? 'سينمائي وثائقي' : 'Cinematic Documentary'}</option>
-                            <option value="gamified">{language === 'ar' ? 'تفاعلي جيمينج' : 'Gamified Interactive'}</option>
-                          </select>
-                        </div>
-                      </div>
-
-                      {/* ACTION BUTTONS */}
-                      <div className="max-w-md mx-auto flex flex-col sm:flex-row gap-3 pt-2">
-                        <button
-                          onClick={handleGenerateCurrentChapterReel}
-                          disabled={isGeneratingReel}
-                          className="flex-1 min-h-[44px] py-3 px-5 bg-gradient-to-r from-[#7C3AED] to-[#0891B2] hover:opacity-95 text-white font-black text-xs sm:text-sm rounded-2xl shadow-md transition active:scale-95 flex items-center justify-center gap-2 disabled:opacity-60 cursor-pointer"
-                        >
-                          {isGeneratingReel ? (
-                            <>
-                              <RefreshCw className="w-4 h-4 animate-spin" />
-                              <span>{language === 'ar' ? 'جاري التوليد...' : 'Generating...'}</span>
-                            </>
-                          ) : (
-                            <>
-                              <Sparkles className="w-4 h-4 text-amber-200" />
-                              <span>{language === 'ar' ? 'توليد ريل لهذا الفصل الآن' : 'Generate Lesson Reel'}</span>
-                            </>
-                          )}
-                        </button>
-
-                        <button
-                          onClick={() => handleGenerateAllBookReels(true)}
-                          disabled={isGeneratingReel}
-                          className="min-h-[44px] py-3 px-4 bg-[#FAF5FF] hover:bg-purple-100 border border-[#DDD6FE] text-[#7C3AED] font-black text-xs rounded-2xl transition active:scale-95 flex items-center justify-center gap-2 disabled:opacity-60 cursor-pointer"
-                        >
-                          <span>{language === 'ar' ? 'توليد لكل الفصول' : 'Generate All'}</span>
-                        </button>
-                      </div>
-                    </div>
-                  )}
-
-                  {/* CHAPTER REELS BROWSER / QUICK JUMP */}
-                  {hasAnyReel && (
-                    <div className="bg-white border border-[#DDD6FE] rounded-3xl p-5 shadow-sm space-y-3">
-                      <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-                        <h4 className="font-black text-[#1E1B4B] text-sm flex items-center gap-2">
-                          <Film className="w-4 h-4 text-[#0891B2]" />
-                          <span>
-                            {language === 'ar' ? `ريلز فصول المذكرة المتوفرة (${bookReels.length})` : `Available Course Reels (${bookReels.length})`}
-                          </span>
-                        </h4>
-                        <span className="text-[11px] font-bold text-slate-500">
-                          {language === 'ar' ? 'اضغط للمشاهدة فوراً' : 'Click to watch'}
-                        </span>
-                      </div>
-
-                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
-                        {(book.chapters || []).map((ch, idx) => {
-                          const chReel = bookReels.find(r => (r.chapter_id && r.chapter_id === ch.id) || (r.chapter_title && r.chapter_title.trim() === ch.title.trim()));
-                          const isCurrent = ch.id === activeChapter.id;
-
-                          return (
-                            <button
-                              key={ch.id}
-                              onClick={() => setActiveChapterId(ch.id)}
-                              className={`p-3 rounded-2xl border text-start transition flex items-center justify-between cursor-pointer ${
-                                isCurrent
-                                  ? 'bg-[#FAF5FF] border-[#7C3AED] text-[#1E1B4B] shadow-2xs'
-                                  : 'bg-slate-50/60 border-slate-200 hover:bg-slate-100 text-slate-700'
-                              }`}
-                            >
-                              <div className="flex items-center gap-2 truncate">
-                                <span className="w-5 h-5 rounded-full bg-slate-200 text-slate-700 text-[10px] font-black flex items-center justify-center shrink-0">
-                                  {idx + 1}
-                                </span>
-                                <span className="text-xs font-bold truncate" dir="auto">{ch.title}</span>
-                              </div>
-
-                              {chReel ? (
-                                <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[10px] font-black shrink-0 flex items-center gap-1">
-                                  <Play className="w-2.5 h-2.5 fill-emerald-800" /> {language === 'ar' ? 'جاهز' : 'Ready'}
-                                </span>
-                              ) : (
-                                <span className="px-2 py-0.5 rounded-full bg-slate-200 text-slate-500 text-[10px] font-bold shrink-0">
-                                  {language === 'ar' ? 'غير مولد' : 'Pending'}
-                                </span>
-                              )}
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  )}
-                </div>
-              );
-            })()}
+            {videoSubTab === 'reels' && (
+              <ErrorBoundary compact title="تعذر تحميل استوديو الريلز">
+                  <LumReelsBookPanel
+                    bookId={book.id}
+                    bookTitle={book.title}
+                    chapterId={activeChapter.id}
+                    chapterTitle={activeChapter.title}
+                    chapterContent={activeChapter.content || ''}
+                    language={language}
+                    dir={dir}
+                    onJobsCountChange={setLumReelsCount}
+                  />
+              </ErrorBoundary>
+            )}
 
             {videoSubTab === 'videos' && (
               <VideoSection videos={Array.isArray(activeChapter.videos) ? activeChapter.videos : []} />

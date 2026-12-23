@@ -16,7 +16,11 @@ import { PlatformSettingsTab } from './PlatformSettingsTab';
 import { UsersManagementTab } from './UsersManagementTab';
 import { SupportTicketsTab } from './SupportTicketsTab';
 import { exportReelToVideo, downloadReelBlob } from '../../utils/reelVideoExporter';
-import { useLanguage } from '../../i18n/LanguageContext';
+import { useLanguage, AppLanguage, SUPPORTED_LANGUAGES } from '../../i18n/LanguageContext';
+import { filterBooksByUiLanguage, resolveBookLanguage } from '../../utils/storeFilters';
+import { localizeTaxonomyValue } from '../../constants/taxonomy';
+import { FlagIcon } from '../common/FlagIcon';
+import { CP_COPY, cpPick, cpDateLocale } from './controlPanelI18n';
 
 interface AdminInstructorHubProps {
   books: MarketplaceBook[];
@@ -43,7 +47,12 @@ export const AdminInstructorHub: React.FC<AdminInstructorHubProps> = ({
   onOpenCreateModal,
   onOpenExternalModal
 }) => {
-  const { t, dir } = useLanguage();
+  const { t, dir, language } = useLanguage();
+  const cp = CP_COPY[language] || CP_COPY.en;
+  const isAr = language === 'ar';
+  const tx = (ar: string, en: string, fr?: string, de?: string, it?: string) => cpPick(language, ar, en, fr, de, it);
+  const dateLocale = cpDateLocale(language);
+  const [langFilter, setLangFilter] = useState<'all' | AppLanguage>('all');
   const [activeTab, setActiveTab] = useState<'analytics' | 'learning_radar' | 'teacher_sos' | 'users' | 'support' | 'exams' | 'vouchers' | 'approvals' | 'wallet' | 'reels' | 'settings'>('analytics');
   const [booksList, setBooksList] = useState<MarketplaceBook[]>(initialBooks);
 
@@ -80,8 +89,8 @@ export const AdminInstructorHub: React.FC<AdminInstructorHubProps> = ({
   const isAdmin = userRole === 'admin' || isAdminMode;
   const currentAuthorName = currentUser?.user_metadata?.full_name || currentUser?.email?.split('@')[0] || '';
 
-  // Filter books: Admin sees all books; Instructor sees only their books
-  const visibleBooks = useMemo(() => {
+  // Filter books: role-scoped first, then strict UI language filter (non-Arabic shows only matching language; Arabic shows all + optional filter)
+  const roleScopedBooks = useMemo(() => {
     if (isAdmin) return booksList;
     return booksList.filter(b => {
       if (currentUser?.id && b.author_id === currentUser.id) return true;
@@ -90,6 +99,37 @@ export const AdminInstructorHub: React.FC<AdminInstructorHubProps> = ({
       return false;
     });
   }, [booksList, isAdmin, currentAuthorName, currentUser]);
+
+  const visibleBooks = useMemo(() => {
+    if (isAr) {
+      if (langFilter === 'all') return roleScopedBooks;
+      return roleScopedBooks.filter((b) => resolveBookLanguage(b) === langFilter);
+    }
+    return filterBooksByUiLanguage(roleScopedBooks, language);
+  }, [roleScopedBooks, language, isAr, langFilter]);
+
+  const submittedExamScores = useMemo(() => {
+    const rows: { id: string; studentName: string; bookTitle: string; examTitle: string; score: number; totalMarks: number; percentage: number; submittedAt: string }[] = [];
+    for (const b of visibleBooks) {
+      const exList = Array.isArray((b as any).exams) ? (b as any).exams : [];
+      for (const ex of exList) {
+        const subs = Array.isArray(ex.submissions) ? ex.submissions : [];
+        for (const sub of subs) {
+          rows.push({
+            id: sub.id || `${ex.id}-${sub.submittedAt}`,
+            studentName: sub.studentName || 'Student',
+            bookTitle: b.title,
+            examTitle: ex.title || 'Exam',
+            score: Number(sub.score) || 0,
+            totalMarks: Number(sub.totalMarks) || 0,
+            percentage: Number(sub.percentage) || 0,
+            submittedAt: sub.submittedAt || ''
+          });
+        }
+      }
+    }
+    return rows.sort((a, b) => String(b.submittedAt).localeCompare(String(a.submittedAt))).slice(0, 50);
+  }, [visibleBooks]);
 
   // ==========================================
   // 📊 LIVE REAL DATABASE ANALYTICS (0% FAKE DATA)
@@ -101,30 +141,25 @@ export const AdminInstructorHub: React.FC<AdminInstructorHubProps> = ({
   const [walletTransactions, setWalletTransactions] = useState<any[]>([]);
   const [isLoadingDb, setIsLoadingDb] = useState(false);
 
-  // Load real data from Supabase & Backend
+  // Load real data from Supabase & Backend in parallel for fast initial load
   const reloadWalletAndData = async () => {
     setIsLoadingDb(true);
     try {
-      const { data: purchases, error: pErr } = await supabase.from('purchases').select('*');
-      if (pErr) console.warn('Purchases fetch notice:', pErr.message);
-      if (purchases) setDbPurchases(purchases);
+      const [pRes, qRes, prRes, wRes] = await Promise.all([
+        supabase.from('purchases').select('*').limit(200),
+        supabase.from('quiz_attempts').select('*').limit(200),
+        supabase.from('profiles').select('*').limit(200),
+        currentUser?.id ? fetch(`/api/wallet/balance/${currentUser.id}`).catch(() => null) : Promise.resolve(null)
+      ]);
 
-      const { data: quizzes, error: qErr } = await supabase.from('quiz_attempts').select('*');
-      if (qErr) console.warn('Quiz attempts fetch notice:', qErr.message);
-      if (quizzes) setDbQuizAttempts(quizzes);
+      if (pRes.data) setDbPurchases(pRes.data);
+      if (qRes.data) setDbQuizAttempts(qRes.data);
+      if (prRes.data) setDbProfiles(prRes.data);
 
-      const { data: profiles, error: prErr } = await supabase.from('profiles').select('*');
-      if (prErr) console.warn('Profiles fetch notice:', prErr.message);
-      if (profiles) setDbProfiles(profiles);
-
-      // Load Wallet
-      if (currentUser?.id) {
-        const res = await fetch(`/api/wallet/balance/${currentUser.id}`);
-        if (res.ok) {
-          const wData = await res.json();
-          setWalletBalance(wData.balance || 0);
-          setWalletTransactions(wData.transactions || []);
-        }
+      if (wRes && wRes.ok) {
+        const wData = await wRes.json();
+        setWalletBalance(wData.balance || 0);
+        setWalletTransactions(wData.transactions || []);
       }
     } catch (err) {
       console.warn('Real database load notice:', err);
@@ -441,7 +476,9 @@ export const AdminInstructorHub: React.FC<AdminInstructorHubProps> = ({
   const [adminTargetEmail, setAdminTargetEmail] = useState('');
   const [adminCreditAmount, setAdminCreditAmount] = useState(100);
   const [adminCreditType, setAdminCreditType] = useState<'credit' | 'debit'>('credit');
-  const [adminCreditReason, setAdminCreditReason] = useState('مكافأة تميز / تسوية رصيد');
+  const [adminCreditReason, setAdminCreditReason] = useState(
+    cpPick(language, 'مكافأة تميز / تسوية رصيد', 'Bonus / Balance Adjustment', 'Bonus / Ajustement', 'Bonus / Anpassung', 'Bonus / Regolazione')
+  );
   const [isAdjustingCredit, setIsAdjustingCredit] = useState(false);
 
   const loadWithdrawals = async () => {
@@ -834,7 +871,8 @@ export const AdminInstructorHub: React.FC<AdminInstructorHubProps> = ({
           essayCount,
           examTitle,
           teacherName,
-          centerName
+          centerName,
+          bookLanguage: currentTargetBook ? resolveBookLanguage(currentTargetBook) : language
         })
       });
 
@@ -1007,13 +1045,13 @@ export const AdminInstructorHub: React.FC<AdminInstructorHubProps> = ({
     return (
       <div className="p-12 text-center bg-white border border-rose-100 rounded-3xl shadow-sm space-y-4 max-w-lg mx-auto my-12" dir={dir}>
         <Shield className="w-12 h-12 text-rose-500 mx-auto" />
-        <h3 className="text-xl font-black text-slate-900">غير مصرح بالدخول (مخصص للمعلمين والإدارة فقط)</h3>
-        <p className="text-xs text-slate-500">حسابك مسجل كطالب. هذه اللوحة مخصصة للمعلمين لإصدار الكتب وإدارة السناتر والكروت المالية.</p>
+        <h3 className="text-xl font-black text-slate-900">{cp.unauthorizedTitle}</h3>
+        <p className="text-xs text-slate-500">{cp.unauthorizedDesc}</p>
         <button
           onClick={onBackToMarketplace}
           className="px-6 py-2.5 bg-slate-900 hover:bg-slate-800 text-white font-black text-xs rounded-xl shadow-md transition cursor-pointer"
         >
-          العودة إلى متجر المقررات 📚
+          {cp.backToStore}
         </button>
       </div>
     );
@@ -1027,37 +1065,35 @@ export const AdminInstructorHub: React.FC<AdminInstructorHubProps> = ({
         <div>
           <button
             onClick={onBackToMarketplace}
-            className="flex items-center gap-2 text-xs font-bold text-gray-500 hover:text-teal-600 transition mb-2"
+            className="flex items-center gap-2 text-xs font-bold text-gray-500 hover:text-teal-600 transition mb-2 cursor-pointer"
           >
-            <ArrowLeft className="w-4 h-4 rotate-180" />
-            <span>العودة لمتجر ومكتبة المقررات</span>
+            <ArrowLeft className={`w-4 h-4 ${dir === 'rtl' ? 'rotate-180' : ''}`} />
+            <span>{cp.backToStore}</span>
           </button>
           
           <div className="flex items-center gap-3">
-            <div className={`w-12 h-12 rounded-2xl flex items-center justify-center font-black text-2xl shadow-md ${
+            <div className={`w-12 h-12 rounded-2xl flex items-center justify-center font-black shadow-md shrink-0 ${
               isAdmin 
                 ? 'bg-gradient-to-tr from-amber-500 to-indigo-600 text-white shadow-amber-500/20' 
                 : 'bg-teal-600 text-white shadow-teal-500/20'
             }`}>
-              {isAdmin ? '🛡️' : '👨‍🏫'}
+              {isAdmin ? <Shield className="w-6 h-6" /> : <BookOpen className="w-6 h-6" />}
             </div>
             <div>
-              <div className="flex items-center gap-2.5">
-                <h1 className="text-2xl sm:text-3xl font-black text-slate-900 tracking-tight">
-                  {isAdmin ? 'غرفة العمليات ولوحة القيادة المركزية' : 'لوحة تحكم واستوديو المعلم'}
+              <div className="flex items-center gap-2.5 flex-wrap">
+                <h1 className="text-xl sm:text-3xl font-black text-slate-900 tracking-tight">
+                  {isAdmin ? cp.adminTitle : cp.teacherTitle}
                 </h1>
                 <span className={`px-2.5 py-0.5 rounded-full text-xs font-black border ${
                   isAdmin 
                     ? 'bg-amber-100 text-amber-900 border-amber-300' 
                     : 'bg-indigo-100 text-indigo-900 border-indigo-300'
                 }`}>
-                  {isAdmin ? 'المسؤول العام (Admin)' : `المعلم: ${currentAuthorName || 'خبير المادة'}`}
+                  {isAdmin ? cp.adminBadge : `${cp.teacherBadge} ${currentAuthorName || cp.defaultTeacher}`}
                 </span>
               </div>
               <p className="text-xs text-slate-500 font-medium mt-1">
-                {isAdmin 
-                  ? 'إشراف كامل على اعتمادات الكتب، منظومة العمولات والمحافظ، وتحليلات الداتابيز الحية 100%.' 
-                  : `إدارة مذكراتك واعتماداتها، إصدار كروت الشحن، وسحب الأرباح وشحن المحفظة.`}
+                {isAdmin ? cp.adminSub : cp.teacherSub}
               </p>
             </div>
           </div>
@@ -1070,8 +1106,8 @@ export const AdminInstructorHub: React.FC<AdminInstructorHubProps> = ({
               onClick={onOpenCreateModal}
               className="px-4 py-2.5 bg-gradient-to-r from-teal-600 to-indigo-600 hover:from-teal-500 hover:to-indigo-500 text-white font-black text-xs rounded-xl flex items-center gap-2 shadow-md shadow-teal-500/20 transition active:scale-95 cursor-pointer"
             >
-              <Sparkles className="w-4 h-4 text-amber-300 animate-pulse" />
-              <span>توليد مقرر بالذكاء الاصطناعي ✨</span>
+              <Sparkles className="w-4 h-4 text-amber-300" />
+              <span>{cp.aiGenerateBook}</span>
             </button>
           )}
 
@@ -1081,13 +1117,43 @@ export const AdminInstructorHub: React.FC<AdminInstructorHubProps> = ({
               className="px-3.5 py-2.5 bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 font-bold text-xs rounded-xl flex items-center gap-1.5 shadow-xs transition active:scale-95 cursor-pointer"
             >
               <Plus className="w-4 h-4 text-emerald-600" />
-              <span>إضافة مقرر تفاعلي ➕</span>
+              <span>{cp.addInteractiveBook}</span>
             </button>
           )}
         </div>
       </div>
 
-      {/* 🌟 TABS SELECTOR */}
+      {/* 🌐 LANGUAGE FILTER PILLS (Visible in Arabic UI so admin/instructor can filter by book language; non-Arabic UI auto-filters strictly) */}
+      {isAr && (
+        <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1 print:hidden">
+          <button
+            onClick={() => setLangFilter('all')}
+            className={`px-3 py-1.5 rounded-xl text-xs font-black border transition cursor-pointer shrink-0 ${
+              langFilter === 'all'
+                ? 'bg-slate-900 text-white border-slate-900'
+                : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+            }`}
+          >
+            {cp.allLanguages} ({roleScopedBooks.length})
+          </button>
+          {SUPPORTED_LANGUAGES.map((l) => (
+            <button
+              key={l.code}
+              onClick={() => setLangFilter(l.code)}
+              className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition flex items-center gap-1.5 cursor-pointer shrink-0 ${
+                langFilter === l.code
+                  ? 'bg-indigo-600 text-white border-indigo-600 shadow-xs'
+                  : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+              }`}
+            >
+              <FlagIcon code={l.code} className="w-4 h-3 rounded-xs shrink-0" />
+              <span>{l.nativeName}</span>
+            </button>
+          ))}
+        </div>
+      )}
+
+      {/* 🌟 TABS SELECTOR (Responsive wrap/scroll, clean icons, zero emoji clutter) */}
       <div className="flex items-center gap-1.5 p-2 bg-slate-100/90 rounded-2xl text-xs font-bold w-full overflow-x-auto no-scrollbar scroll-smooth whitespace-nowrap shadow-2xs print:hidden">
           <button
             onClick={() => setActiveTab('analytics')}
@@ -1098,7 +1164,7 @@ export const AdminInstructorHub: React.FC<AdminInstructorHubProps> = ({
             }`}
           >
             <BarChart3 className="w-4 h-4 text-teal-600" />
-            <span>📊 الإحصائيات الحية</span>
+            <span>{cp.tabAnalytics}</span>
           </button>
 
           <button
@@ -1109,11 +1175,11 @@ export const AdminInstructorHub: React.FC<AdminInstructorHubProps> = ({
                 : 'text-slate-600 hover:text-slate-900'
             }`}
           >
-            <Radio className="w-4 h-4 text-indigo-600 animate-pulse" />
-            <span>🎯 رادار التعلم وكشف التعثر</span>
-            {cockpitData?.studentsAtRisk && cockpitData.studentsAtRisk.length > 0 && (
-              <span className="px-1.5 py-0.2 bg-rose-500 text-white rounded-full text-[10px] font-black">
-                {cockpitData.studentsAtRisk.length}
+            <Radio className="w-4 h-4 text-indigo-600" />
+            <span>{cp.tabRadar}</span>
+            {(cockpitData?.studentsAtRisk?.length || 0) + submittedExamScores.length > 0 && (
+              <span className="px-1.5 py-0.2 bg-indigo-600 text-white rounded-full text-[10px] font-black">
+                {(cockpitData?.studentsAtRisk?.length || 0) + submittedExamScores.length}
               </span>
             )}
           </button>
@@ -1127,9 +1193,9 @@ export const AdminInstructorHub: React.FC<AdminInstructorHubProps> = ({
             }`}
           >
             <HelpCircle className="w-4 h-4 text-rose-600" />
-            <span>🙋‍♂️ استفسارات الطلاب (SOS)</span>
+            <span>{cp.tabSos}</span>
             {sosTickets.filter(t => t.status === 'pending').length > 0 && (
-              <span className="px-1.5 py-0.2 bg-rose-500 text-white rounded-full text-[10px] font-black animate-bounce">
+              <span className="px-1.5 py-0.2 bg-rose-500 text-white rounded-full text-[10px] font-black">
                 {sosTickets.filter(t => t.status === 'pending').length}
               </span>
             )}
@@ -1144,7 +1210,7 @@ export const AdminInstructorHub: React.FC<AdminInstructorHubProps> = ({
             }`}
           >
             <ShieldCheck className="w-4 h-4 text-amber-600" />
-            <span>🛡️ صندوق الاعتمادات</span>
+            <span>{cp.tabApprovals}</span>
             {pendingApprovalsCount > 0 && isAdmin && (
               <span className="px-1.5 py-0.2 bg-amber-500 text-white rounded-full text-[10px] font-black">
                 {pendingApprovalsCount}
@@ -1161,7 +1227,7 @@ export const AdminInstructorHub: React.FC<AdminInstructorHubProps> = ({
             }`}
           >
             <Printer className="w-4 h-4 text-indigo-600" />
-            <span>🖨️ الامتحانات المخصصة</span>
+            <span>{cp.tabExams}</span>
           </button>
 
           <button
@@ -1173,7 +1239,7 @@ export const AdminInstructorHub: React.FC<AdminInstructorHubProps> = ({
             }`}
           >
             <Ticket className="w-4 h-4 text-rose-600" />
-            <span>🎟️ كروت السناتر ({generatedVouchers.length})</span>
+            <span>{cp.tabVouchers} ({generatedVouchers.length})</span>
           </button>
 
           <button
@@ -1185,7 +1251,7 @@ export const AdminInstructorHub: React.FC<AdminInstructorHubProps> = ({
             }`}
           >
             <Wallet className="w-4 h-4 text-emerald-600" />
-            <span>💰 المحفظة ({walletBalance} ج.م)</span>
+            <span>{cp.tabWallet} ({walletBalance} {cp.currency})</span>
           </button>
 
           <button
@@ -1196,8 +1262,8 @@ export const AdminInstructorHub: React.FC<AdminInstructorHubProps> = ({
                 : 'text-slate-600 hover:text-slate-900'
             }`}
           >
-            <Sparkles className="w-4 h-4 text-purple-600" />
-            <span>🎬 استوديو الريلز ({allReels.length})</span>
+            <Film className="w-4 h-4 text-purple-600" />
+            <span>{cp.tabReels} ({allReels.length})</span>
           </button>
 
           {isAdmin && (
@@ -1210,7 +1276,7 @@ export const AdminInstructorHub: React.FC<AdminInstructorHubProps> = ({
               }`}
             >
               <Users className="w-4 h-4 text-indigo-600" />
-              <span>👥 إدارة الطلاب والمعلمين</span>
+              <span>{cp.tabUsers}</span>
             </button>
           )}
 
@@ -1224,7 +1290,7 @@ export const AdminInstructorHub: React.FC<AdminInstructorHubProps> = ({
               }`}
             >
               <MessageSquare className="w-4 h-4 text-rose-600" />
-              <span>🎫 الشكاوى والدعم الفني</span>
+              <span>{cp.tabSupport}</span>
             </button>
           )}
 
@@ -1238,7 +1304,7 @@ export const AdminInstructorHub: React.FC<AdminInstructorHubProps> = ({
               }`}
             >
               <Sliders className="w-4 h-4 text-indigo-600" />
-              <span>⚙️ هوية المنصة واللوجو (Branding)</span>
+              <span>{cp.tabSettings}</span>
             </button>
           )}
         </div>
@@ -1259,73 +1325,86 @@ export const AdminInstructorHub: React.FC<AdminInstructorHubProps> = ({
           <div className="grid grid-cols-2 sm:grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
             <div className="p-3.5 sm:p-5 bg-white border border-gray-100 rounded-3xl shadow-xs space-y-1 sm:space-y-2">
               <div className="flex items-center justify-between text-slate-500 text-[11px] sm:text-xs font-bold">
-                <span>الطلاب المسجلين</span>
+                <span>{cp.registeredStudents}</span>
                 <Users className="w-4 h-4 text-teal-600" />
               </div>
               <div className="text-2xl sm:text-3xl font-black text-slate-900">{dbProfiles.length}</div>
               <div className="text-[10px] sm:text-[11px] text-slate-500 font-bold truncate">
-                حسابات حقيقية في الداتابيز
+                {cp.realDbAccounts}
               </div>
             </div>
 
             <div className="p-3.5 sm:p-5 bg-white border border-gray-100 rounded-3xl shadow-xs space-y-1 sm:space-y-2">
               <div className="flex items-center justify-between text-slate-500 text-[11px] sm:text-xs font-bold">
-                <span>إجمالي الإيرادات</span>
+                <span>{cp.totalRevenue}</span>
                 <DollarSign className="w-4 h-4 text-emerald-600" />
               </div>
-              <div className="text-2xl sm:text-3xl font-black text-emerald-600">{totalRevenue} <span className="text-[10px] sm:text-xs font-bold text-slate-400">ج.م</span></div>
+              <div className="text-2xl sm:text-3xl font-black text-emerald-600">{totalRevenue} <span className="text-[10px] sm:text-xs font-bold text-slate-400">{cp.currency}</span></div>
               <div className="text-[10px] sm:text-[11px] text-slate-500 font-bold truncate">
-                {dbPurchases.length} عمليات شراء مؤكدة
+                {dbPurchases.length} {cp.confirmedPurchases}
               </div>
             </div>
 
             <div className="p-3.5 sm:p-5 bg-white border border-gray-100 rounded-3xl shadow-xs space-y-1 sm:space-y-2">
               <div className="flex items-center justify-between text-slate-500 text-[11px] sm:text-xs font-bold">
-                <span>محاولات الامتحانات</span>
+                <span>{cp.examAttempts}</span>
                 <Award className="w-4 h-4 text-amber-600" />
               </div>
-              <div className="text-2xl sm:text-3xl font-black text-slate-900">{dbQuizAttempts.length}</div>
+              <div className="text-2xl sm:text-3xl font-black text-slate-900">{dbQuizAttempts.length + submittedExamScores.length}</div>
               <div className="text-[10px] sm:text-[11px] text-slate-500 font-bold truncate">
-                {dbQuizAttempts.length === 0 ? 'لا توجد محاولات بعد' : 'محاولة تقييم مسجلة'}
+                {cp.recordedAttempts}
               </div>
             </div>
 
             <div className="p-3.5 sm:p-5 bg-white border border-gray-100 rounded-3xl shadow-xs space-y-1 sm:space-y-2">
               <div className="flex items-center justify-between text-slate-500 text-[11px] sm:text-xs font-bold">
-                <span>كروت الشحن</span>
+                <span>{cp.rechargeCards}</span>
                 <Ticket className="w-4 h-4 text-rose-600" />
               </div>
               <div className="text-2xl sm:text-3xl font-black text-rose-600">
                 {usedVouchersCount} <span className="text-xs sm:text-sm font-normal text-slate-400">/ {generatedVouchers.length}</span>
               </div>
               <div className="text-[10px] sm:text-[11px] text-slate-500 font-bold truncate">
-                {activeVouchersCount} كارت في انتظار الشحن
+                {activeVouchersCount} {cp.pendingCards}
               </div>
             </div>
           </div>
 
           {/* REAL DATABASE ACTIVITY STREAM */}
           <div className="bg-white border border-gray-200 rounded-3xl p-6 shadow-sm space-y-4">
-            <h3 className="font-black text-slate-900 text-base">سجل النشاط المباشر من قاعدة البيانات</h3>
+            <h3 className="font-black text-slate-900 text-base">{cp.liveActivityTitle}</h3>
             
-            {dbPurchases.length === 0 && dbQuizAttempts.length === 0 ? (
+            {dbPurchases.length === 0 && dbQuizAttempts.length === 0 && submittedExamScores.length === 0 ? (
               <div className="p-8 text-center text-slate-400 space-y-2">
                 <Info className="w-8 h-8 mx-auto text-slate-300" />
-                <p className="text-xs font-bold text-slate-600">لا توجد عمليات شراء أو محاولات امتحانات مسجلة حتى الآن.</p>
-                <p className="text-[11px] text-slate-400">سيتم تسجيل وتحديث أي نشاط حقيقي يجريه الطالب مباشرة في قاعدة البيانات.</p>
+                <p className="text-xs font-bold text-slate-600">{cp.noActivityYet}</p>
               </div>
             ) : (
               <div className="divide-y divide-gray-100">
+                {submittedExamScores.slice(0, 10).map((sub) => (
+                  <div key={sub.id} className="py-3 flex items-center justify-between gap-3 text-xs font-bold">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <div className="w-7 h-7 rounded-full bg-indigo-100 text-indigo-800 flex items-center justify-center shrink-0">
+                        <Award className="w-3.5 h-3.5" />
+                      </div>
+                      <span className="truncate">{sub.studentName}</span>
+                    </div>
+                    <span className="text-slate-600 truncate">{sub.examTitle} ({sub.bookTitle})</span>
+                    <span className="px-2 py-0.5 rounded-lg bg-emerald-50 text-emerald-700 font-black shrink-0">
+                      {sub.score}/{sub.totalMarks} ({sub.percentage}%)
+                    </span>
+                  </div>
+                ))}
                 {dbPurchases.map((p, idx) => (
                   <div key={idx} className="py-3 flex items-center justify-between text-xs font-bold">
                     <div className="flex items-center gap-2.5">
                       <div className="w-7 h-7 rounded-full bg-teal-100 text-teal-800 flex items-center justify-center font-mono text-xs">
                         ✓
                       </div>
-                      <span>طالب (#{(p.user_id || 'طالب').substring(0, 6)})</span>
+                      <span>#{(p.user_id || 'user').substring(0, 6)}</span>
                     </div>
-                    <span className="text-slate-600">قام بتفعيل المقرر ({p.payment_method || 'كارت سنتر'})</span>
-                    <span className="text-slate-400 text-[10px]">{p.created_at ? new Date(p.created_at).toLocaleDateString('ar-EG') : 'مؤخراً'}</span>
+                    <span className="text-slate-600">{p.payment_method || 'Voucher'}</span>
+                    <span className="text-slate-400 text-[10px]">{p.created_at ? new Date(p.created_at).toLocaleDateString() : ''}</span>
                   </div>
                 ))}
               </div>
@@ -1347,8 +1426,8 @@ export const AdminInstructorHub: React.FC<AdminInstructorHubProps> = ({
                   <Radio className="w-6 h-6 text-indigo-400 animate-pulse" />
                 </div>
                 <div>
-                  <h3 className="font-black text-lg text-white">رادار التعلم البيداغوجي وكشف تعثر الطلاب</h3>
-                  <p className="text-xs text-indigo-200/80">مراقبة فورية للوقت الفعلي الصافي للقراءة، استماع الشرح الصوتي، ونقاط الاختناق المعرفية</p>
+                  <h3 className="font-black text-lg text-white">{cp.radarTitle}</h3>
+                  <p className="text-xs text-indigo-200/80">{cp.adminSub}</p>
                 </div>
               </div>
 
@@ -1358,40 +1437,81 @@ export const AdminInstructorHub: React.FC<AdminInstructorHubProps> = ({
                 className="px-4 py-2 bg-indigo-600/80 hover:bg-indigo-600 text-white font-bold text-xs rounded-xl border border-indigo-400/30 flex items-center gap-1.5 transition active:scale-95 cursor-pointer shrink-0"
               >
                 <RefreshCw className={`w-3.5 h-3.5 ${isLoadingCockpit ? 'animate-spin' : ''}`} />
-                <span>تحديث الرادار</span>
+                <span>{isAr ? 'تحديث الرادار' : 'Refresh'}</span>
               </button>
             </div>
 
             {/* Live KPI Grid */}
             <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 pt-2">
               <div className="p-4 bg-white/5 rounded-2xl border border-white/10 space-y-1">
-                <div className="text-[11px] font-bold text-indigo-300">إجمالي المتعلمين</div>
+                <div className="text-[11px] font-bold text-indigo-300">{cp.registeredStudents}</div>
                 <div className="text-2xl font-black text-white">{cockpitData?.totalLearners || 0}</div>
-                <div className="text-[10px] text-slate-400">طالب مسجل في مذكراتك</div>
               </div>
 
               <div className="p-4 bg-white/5 rounded-2xl border border-white/10 space-y-1">
-                <div className="text-[11px] font-bold text-teal-300">الطلاب النشطين (آخر 48 س)</div>
+                <div className="text-[11px] font-bold text-teal-300">{isAr ? 'الطلاب النشطين (آخر 48 س)' : 'Active Learners (48h)'}</div>
                 <div className="text-2xl font-black text-teal-400">{cockpitData?.activeLearnersCount || 0}</div>
-                <div className="text-[10px] text-slate-400">تفاعل وقراءة حية مستمرة</div>
               </div>
 
               <div className="p-4 bg-white/5 rounded-2xl border border-white/10 space-y-1">
-                <div className="text-[11px] font-bold text-amber-300">متوسط دقائق القراءة الفعالة</div>
+                <div className="text-[11px] font-bold text-amber-300">{isAr ? 'متوسط دقائق القراءة' : 'Avg Reading Time'}</div>
                 <div className="text-2xl font-black text-amber-400 font-mono">
-                  {cockpitData?.avgReadingMinutes || 0} <span className="text-xs font-sans text-slate-300">دقيقة</span>
+                  {cockpitData?.avgReadingMinutes || 0} <span className="text-xs font-sans text-slate-300">{isAr ? 'دقيقة' : 'min'}</span>
                 </div>
-                <div className="text-[10px] text-slate-400">بعد استبعاد فترات الخمول</div>
               </div>
 
               <div className="p-4 bg-white/5 rounded-2xl border border-white/10 space-y-1">
-                <div className="text-[11px] font-bold text-purple-300">نسبة الاستماع الصوتي الحي</div>
+                <div className="text-[11px] font-bold text-purple-300">{isAr ? 'نسبة الاستماع الصوتي' : 'Audio Completion'}</div>
                 <div className="text-2xl font-black text-purple-400 font-mono">
                   {cockpitData?.avgAudioListenPercent || 0}%
                 </div>
-                <div className="text-[10px] text-slate-400">إتمام شروح الدروس والمصائد</div>
               </div>
             </div>
+          </div>
+
+          {/* SUBMITTED INTERACTIVE EXAM SCORES CARD */}
+          <div className="bg-white border border-gray-200 rounded-3xl p-6 shadow-sm space-y-4">
+            <div className="flex items-center justify-between pb-3 border-b border-gray-100">
+              <div className="flex items-center gap-2">
+                <Award className="w-5 h-5 text-indigo-600" />
+                <h4 className="font-black text-sm text-slate-900">{cp.examSubmissionsTitle}</h4>
+              </div>
+              <span className="px-2.5 py-1 bg-indigo-50 text-indigo-700 rounded-full text-xs font-black">
+                {submittedExamScores.length}
+              </span>
+            </div>
+            {submittedExamScores.length === 0 ? (
+              <p className="text-xs text-slate-400 font-bold text-center py-4">{cp.noStudentLogs}</p>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-xs text-start">
+                  <thead className="bg-slate-50 text-slate-600 font-black">
+                    <tr>
+                      <th className="p-3 text-start">{cp.studentNameCol}</th>
+                      <th className="p-3 text-start">{cp.bookCol}</th>
+                      <th className="p-3 text-start">{cp.scoreCol}</th>
+                      <th className="p-3 text-start">{cp.dateCol}</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {submittedExamScores.map((sub) => (
+                      <tr key={sub.id} className="hover:bg-slate-50/60">
+                        <td className="p-3 font-black text-slate-900">{sub.studentName}</td>
+                        <td className="p-3 text-slate-600">{sub.examTitle} — {sub.bookTitle}</td>
+                        <td className="p-3">
+                          <span className={`px-2 py-0.5 rounded-lg font-black ${sub.percentage >= 60 ? 'bg-emerald-50 text-emerald-700' : 'bg-rose-50 text-rose-700'}`}>
+                            {sub.score} / {sub.totalMarks} ({sub.percentage}%)
+                          </span>
+                        </td>
+                        <td className="p-3 text-slate-400 font-mono">
+                          {sub.submittedAt ? new Date(sub.submittedAt).toLocaleDateString() : '-'}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
           </div>
 
           {/* TWO MAIN COLUMNS: AT RISK QUEUE + CURRICULUM BOTTLENECKS */}
@@ -1405,20 +1525,18 @@ export const AdminInstructorHub: React.FC<AdminInstructorHubProps> = ({
                     <AlertTriangle className="w-4 h-4" />
                   </div>
                   <div>
-                    <h4 className="font-black text-sm text-slate-900">🚨 الطلاب المعرضين للتعثر (Students at Risk)</h4>
-                    <p className="text-[11px] text-slate-500">تم رصدهم استباقياً لتدني درجات الاختبار أو انقطاع النشاط التعليمي</p>
+                    <h4 className="font-black text-sm text-slate-900">{cp.atRiskTitle}</h4>
                   </div>
                 </div>
                 <span className="px-2.5 py-1 bg-rose-100 text-rose-800 rounded-full text-xs font-black">
-                  {cockpitData?.studentsAtRisk?.length || 0} حالات
+                  {cockpitData?.studentsAtRisk?.length || 0}
                 </span>
               </div>
 
               {!cockpitData?.studentsAtRisk || cockpitData.studentsAtRisk.length === 0 ? (
                 <div className="p-8 text-center text-slate-400 space-y-2">
                   <CheckCircle2 className="w-10 h-10 mx-auto text-emerald-500" />
-                  <p className="text-sm font-black text-slate-700">لا يوجد طلاب معرضين للتعثر حالياً! 🎉</p>
-                  <p className="text-xs text-slate-400">جميع الطلاب المسجلين يحققون متوسط درجات أعلى من 60% مع استمرارية قراءة ممتازة.</p>
+                  <p className="text-sm font-black text-slate-700">{cp.noAtRisk}</p>
                 </div>
               ) : (
                 <div className="space-y-3">
@@ -1443,29 +1561,29 @@ export const AdminInstructorHub: React.FC<AdminInstructorHubProps> = ({
                                   : 'bg-amber-500 text-white'
                               }`}
                             >
-                              {isCritical ? '⚠️ خطر حرج' : '⚡ تنبيه متابعة'}
+                              {isCritical ? tx('⚠️ خطر حرج', '⚠️ Critical Risk', '⚠️ Risque critique', '⚠️ Kritisches Risiko', '⚠️ Rischio critico') : tx('⚡ تنبيه متابعة', '⚡ Follow-up Alert', '⚡ Alerte de suivi', '⚡ Nachverfolgungs-Hinweis', '⚡ Avviso di follow-up')}
                             </span>
                             <span className="text-[10px] font-bold text-slate-500">
-                              (المذكرة: {student.bookTitle})
+                              ({tx('المذكرة:', 'Course:', 'Cours :', 'Kurs:', 'Corso:')} {student.bookTitle})
                             </span>
                           </div>
                           <p className="text-xs text-rose-900 font-medium">
                             {student.riskFactor}
                           </p>
                           <div className="text-[10px] text-slate-400 font-mono">
-                            آخر نشاط مسجل: {new Date(student.lastActive).toLocaleDateString('ar-EG')} • متوسط الاختبارات: {student.avgScore}%
+                            {tx('آخر نشاط مسجل:', 'Last active:', 'Dernière activité :', 'Letzte Aktivität:', 'Ultima attività:')} {new Date(student.lastActive).toLocaleDateString(dateLocale)} • {tx('متوسط الاختبارات:', 'Quiz avg:', 'Moyenne quiz :', 'Quiz-Schnitt:', 'Media quiz:')} {student.avgScore}%
                           </div>
                         </div>
 
                         <button
                           onClick={() => {
                             setActiveTab('teacher_sos');
-                            setStatusMsg(`تم توجيهك إلى شاشة المساعدة للتواصل مع الطالب: ${student.studentName}`);
+                            setStatusMsg(tx(`تم توجيهك إلى شاشة المساعدة للتواصل مع الطالب: ${student.studentName}`, `Redirected to Helpdesk to contact: ${student.studentName}`, `Redirigé vers l’aide pour contacter : ${student.studentName}`, `Zur Hilfe weitergeleitet für: ${student.studentName}`, `Reindirizzato al supporto per: ${student.studentName}`));
                           }}
                           className="px-3 py-1.5 bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs rounded-xl shadow-xs transition flex items-center justify-center gap-1.5 shrink-0 cursor-pointer"
                         >
                           <MessageCircle className="w-3.5 h-3.5 text-teal-400" />
-                          <span>إرسال توجيه ودعم 💬</span>
+                          <span>{tx('إرسال توجيه ودعم 💬', 'Send Guidance & Support 💬', 'Envoyer un soutien 💬', 'Unterstützung senden 💬', 'Invia supporto 💬')}</span>
                         </button>
                       </div>
                     );
@@ -1482,8 +1600,8 @@ export const AdminInstructorHub: React.FC<AdminInstructorHubProps> = ({
                     <Flame className="w-4 h-4 text-amber-500" />
                   </div>
                   <div>
-                    <h4 className="font-black text-sm text-slate-900">⚠️ نقاط الاختناق في المنهج</h4>
-                    <p className="text-[11px] text-slate-500">أسئلة ومفاهيم تعثر بها أكثر من 35% من الطلاب</p>
+                    <h4 className="font-black text-sm text-slate-900">{tx('⚠️ نقاط الاختناق في المنهج', '⚠️ Curriculum Bottlenecks', '⚠️ Points de blocage', '⚠️ Engpässe im Lehrplan', '⚠️ Punti critici del programma')}</h4>
+                    <p className="text-[11px] text-slate-500">{tx('أسئلة ومفاهيم تعثر بها أكثر من 35% من الطلاب', 'Questions & concepts missed by >35% of students', 'Questions et concepts ratés par >35% des étudiants', 'Fragen & Konzepte mit >35% Fehlerquote', 'Domande e concetti errati da >35% degli studenti')}</p>
                   </div>
                 </div>
               </div>
@@ -1491,8 +1609,8 @@ export const AdminInstructorHub: React.FC<AdminInstructorHubProps> = ({
               {!cockpitData?.curriculumBottlenecks || cockpitData.curriculumBottlenecks.length === 0 ? (
                 <div className="p-8 text-center text-slate-400 space-y-2">
                   <CheckCircle className="w-8 h-8 mx-auto text-emerald-500" />
-                  <p className="text-xs font-bold text-slate-600">لا توجد أسئلة ذات نسبة خطأ مرتفعة حالياً.</p>
-                  <p className="text-[11px] text-slate-400">يتم رصد الأسئلة التي يفشل فيها الطلاب آلياً لتنبيهك لتعديل الشرح.</p>
+                  <p className="text-xs font-bold text-slate-600">{tx('لا توجد أسئلة ذات نسبة خطأ مرتفعة حالياً.', 'No high-error questions detected right now.', 'Aucune question à taux d’erreur élevé.', 'Derzeit keine Fragen mit hoher Fehlerquote.', 'Nessuna domanda con tasso di errore elevato.')}</p>
+                  <p className="text-[11px] text-slate-400">{tx('يتم رصد الأسئلة التي يفشل فيها الطلاب آلياً لتنبيهك لتعديل الشرح.', 'Questions missed frequently are flagged automatically so you can refine lessons.', 'Les questions difficiles sont signalées automatiquement.', 'Schwierige Fragen werden automatisch markiert.', 'Le domande difficili vengono segnalate automaticamente.')}</p>
                 </div>
               ) : (
                 <div className="space-y-3.5">
@@ -1500,14 +1618,14 @@ export const AdminInstructorHub: React.FC<AdminInstructorHubProps> = ({
                     <div key={idx} className="p-3.5 bg-slate-50 border border-slate-200 rounded-2xl space-y-2">
                       <div className="flex items-start justify-between gap-2">
                         <span className="text-xs font-black text-slate-800 leading-relaxed">
-                          {item.chapterTitle} (سؤال {item.questionIndex + 1})
+                          {item.chapterTitle} ({tx('سؤال', 'Q', 'Q', 'Frage', 'D')} {item.questionIndex + 1})
                         </span>
                         <span className="px-2 py-0.5 rounded-lg bg-rose-100 text-rose-800 font-black text-[11px] shrink-0 font-mono">
-                          {item.failRate}% نسبة الخطأ
+                          {item.failRate}% {tx('نسبة الخطأ', 'error rate', 'taux d’erreur', 'Fehlerquote', 'tasso errore')}
                         </span>
                       </div>
                       <div className="p-2.5 bg-amber-50/80 border border-amber-200/80 rounded-xl text-[11px] text-amber-950 font-medium">
-                        <span className="font-bold text-amber-800 block mb-0.5">💡 المفهوم الخاطئ الشائع لدى الطلاب:</span>
+                        <span className="font-bold text-amber-800 block mb-0.5">{tx('💡 المفهوم الخاطئ الشائع لدى الطلاب:', '💡 Common Student Misconception:', '💡 Erreur fréquente :', '💡 Häufiges Missverständnis:', '💡 Errore comune degli studenti:')}</span>
                         {item.trapDescription}
                       </div>
                     </div>
@@ -1521,23 +1639,23 @@ export const AdminInstructorHub: React.FC<AdminInstructorHubProps> = ({
           <div className="bg-white border border-gray-200 rounded-3xl p-6 shadow-sm space-y-4">
             <h4 className="font-black text-sm text-slate-900 flex items-center gap-2">
               <Users className="w-4 h-4 text-indigo-600" />
-              <span>سجل النشاط الفعلي والتتبع البيداغوجي لجميع الطلاب</span>
+              <span>{tx('سجل النشاط الفعلي والتتبع البيداغوجي لجميع الطلاب', 'Live Activity & Pedagogical Tracking Log', 'Journal d’activité et de suivi pédagogique', 'Aktivitäts- & Lernfortschritts-Protokoll', 'Registro attività e tracciamento pedagogico')}</span>
             </h4>
 
             {!cockpitData?.studentLogs || cockpitData.studentLogs.length === 0 ? (
               <div className="p-6 text-center text-xs text-slate-400">
-                لا توجد سجلات تتبع حديثة بعد. ستظهر بيانات الطلاب فور قيامهم بالقراءة والاستماع.
+                {tx('لا توجد سجلات تتبع حديثة بعد. ستظهر بيانات الطلاب فور قيامهم بالقراءة والاستماع.', 'No recent tracking logs yet. Student data appears once they start reading and listening.', 'Aucun journal récent. Les données apparaîtront dès la lecture.', 'Noch keine Protokolle vorhanden.', 'Nessun registro recente disponibile.')}
               </div>
             ) : (
               <div className="overflow-x-auto">
-                <table className="w-full text-right text-xs">
+                <table className="w-full text-start text-xs">
                   <thead className="bg-slate-50 text-slate-600 font-bold border-b border-slate-200">
                     <tr>
-                      <th className="p-3">اسم الطالب</th>
-                      <th className="p-3">المقرر / المذكرة</th>
-                      <th className="p-3">صافي وقت القراءة</th>
-                      <th className="p-3">الفصول المنجزة</th>
-                      <th className="p-3">دقة الاختبارات</th>
+                      <th className="p-3">{cp.studentNameCol}</th>
+                      <th className="p-3">{cp.bookCol}</th>
+                      <th className="p-3">{tx('صافي وقت القراءة', 'Net Reading Time', 'Temps de lecture', 'Lesezeit', 'Tempo di lettura')}</th>
+                      <th className="p-3">{tx('الفصول المنجزة', 'Completed Chapters', 'Chapitres terminés', 'Abgeschlossene Kapitel', 'Capitoli completati')}</th>
+                      <th className="p-3">{tx('دقة الاختبارات', 'Quiz Accuracy', 'Précision aux quiz', 'Quiz-Genauigkeit', 'Precisione quiz')}</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 font-medium">
@@ -1545,8 +1663,8 @@ export const AdminInstructorHub: React.FC<AdminInstructorHubProps> = ({
                       <tr key={row.studentId} className="hover:bg-slate-50/50">
                         <td className="p-3 font-bold text-slate-900">{row.studentName}</td>
                         <td className="p-3 text-slate-600">{row.bookTitle}</td>
-                        <td className="p-3 font-mono text-indigo-600 font-bold">{row.totalMinutes} دقيقة</td>
-                        <td className="p-3 font-mono text-purple-600 font-bold">{row.chaptersCompleted} فصول</td>
+                        <td className="p-3 font-mono text-indigo-600 font-bold">{row.totalMinutes} {tx('دقيقة', 'min', 'min', 'Min.', 'min')}</td>
+                        <td className="p-3 font-mono text-purple-600 font-bold">{row.chaptersCompleted} {tx('فصول', 'chapters', 'chapitres', 'Kapitel', 'capitoli')}</td>
                         <td className="p-3 font-mono">
                           <span className={`px-2 py-0.5 rounded-md font-bold ${
                             row.quizAccuracy >= 80 ? 'bg-emerald-100 text-emerald-800' :
@@ -1578,8 +1696,8 @@ export const AdminInstructorHub: React.FC<AdminInstructorHubProps> = ({
                   🙋‍♂️
                 </div>
                 <div>
-                  <h3 className="font-black text-lg text-slate-900">منظومة استفسارات الطلاب المباشرة (Teacher SOS Bridge)</h3>
-                  <p className="text-xs text-slate-500">إجابة تساؤلات الطلاب مع إرساء تلقائي لنص الفقرة وسياق الكتاب الدراسي</p>
+                  <h3 className="font-black text-lg text-slate-900">{cp.sosTitle}</h3>
+                  <p className="text-xs text-slate-500">{tx('إجابة تساؤلات الطلاب مع إرساء تلقائي لنص الفقرة وسياق الكتاب الدراسي', 'Answer student questions with automatic paragraph & textbook context', 'Répondez aux questions avec le contexte du manuel', 'Schülerfragen mit automatischem Buchkontext beantworten', 'Rispondi alle domande con contesto automatico del libro')}</p>
                 </div>
               </div>
 
@@ -1589,19 +1707,19 @@ export const AdminInstructorHub: React.FC<AdminInstructorHubProps> = ({
                   onClick={() => setTicketFilter('all')}
                   className={`px-3 py-1.5 rounded-lg transition ${ticketFilter === 'all' ? 'bg-white text-slate-900 shadow-xs font-black' : 'text-slate-600'}`}
                 >
-                  الكل ({sosTickets.length})
+                  {cp.filterAll} ({sosTickets.length})
                 </button>
                 <button
                   onClick={() => setTicketFilter('pending')}
                   className={`px-3 py-1.5 rounded-lg transition ${ticketFilter === 'pending' ? 'bg-white text-rose-700 shadow-xs font-black' : 'text-slate-600'}`}
                 >
-                  في انتظار الرد ({sosTickets.filter(t => t.status === 'pending').length})
+                  {cp.filterPending} ({sosTickets.filter(t => t.status === 'pending').length})
                 </button>
                 <button
                   onClick={() => setTicketFilter('answered')}
                   className={`px-3 py-1.5 rounded-lg transition ${ticketFilter === 'answered' ? 'bg-white text-emerald-700 shadow-xs font-black' : 'text-slate-600'}`}
                 >
-                  تم الحل ({sosTickets.filter(t => t.status === 'answered').length})
+                  {cp.filterAnswered} ({sosTickets.filter(t => t.status === 'answered').length})
                 </button>
               </div>
             </div>
@@ -1617,8 +1735,8 @@ export const AdminInstructorHub: React.FC<AdminInstructorHubProps> = ({
                 return (
                   <div className="p-12 text-center text-slate-400 space-y-2">
                     <CheckCircle2 className="w-10 h-10 mx-auto text-emerald-500" />
-                    <p className="text-sm font-black text-slate-700">لا توجد استفسارات في هذه القائمة حالياً! 🌟</p>
-                    <p className="text-xs text-slate-400">ستصلك استفسارات الطلاب وتنبيهات SOS فور إرسالها من صفحة قراءة المذكرة.</p>
+                    <p className="text-sm font-black text-slate-700">{tx('لا توجد استفسارات في هذه القائمة حالياً! 🌟', 'No inquiries in this list right now! 🌟', 'Aucune demande dans cette liste ! 🌟', 'Aktuell keine Anfragen in dieser Liste! 🌟', 'Nessuna richiesta in questa lista al momento! 🌟')}</p>
+                    <p className="text-xs text-slate-400">{tx('ستصلك استفسارات الطلاب وتنبيهات SOS فور إرسالها من صفحة قراءة المذكرة.', 'Student questions & SOS alerts appear here as soon as they are sent from the reader.', 'Les questions des élèves apparaîtront ici dès leur envoi.', 'Schülerfragen und SOS-Hinweise erscheinen hier sofort.', 'Le domande e gli avvisi SOS appariranno qui appena inviati.')}</p>
                   </div>
                 );
               }
@@ -1652,7 +1770,7 @@ export const AdminInstructorHub: React.FC<AdminInstructorHubProps> = ({
 
                           <div className="flex items-center gap-2">
                             <span className="text-[10px] text-slate-400 font-mono">
-                              {new Date(ticket.createdAt).toLocaleDateString('ar-EG')}
+                              {new Date(ticket.createdAt).toLocaleDateString(dateLocale)}
                             </span>
                             <span
                               className={`px-2.5 py-1 rounded-full text-[10px] font-black ${
@@ -1661,16 +1779,16 @@ export const AdminInstructorHub: React.FC<AdminInstructorHubProps> = ({
                                   : 'bg-emerald-100 text-emerald-800'
                               }`}
                             >
-                              {isOpen ? '🔴 في انتظار إجابتك' : '🟢 تم الرد والمساعدة'}
+                              {isOpen ? tx('🔴 في انتظار إجابتك', '🔴 Awaiting Your Reply', '🔴 En attente', '🔴 Antwort ausstehend', '🔴 In attesa') : tx('🟢 تم الرد والمساعدة', '🟢 Answered & Resolved', '🟢 Répondu', '🟢 Beantwortet', '🟢 Risolto')}
                             </span>
                           </div>
                         </div>
 
                         {/* Anchored Textbook Snippet Block */}
                         {ticket.selectedSnippet && (
-                          <div className="p-3.5 bg-amber-50/60 border-r-4 border-amber-500 rounded-xl text-xs space-y-1">
+                          <div className="p-3.5 bg-amber-50/60 border-s-4 border-amber-500 rounded-xl text-xs space-y-1">
                             <span className="text-[10px] font-black text-amber-800 block">
-                              📖 سياق الفقرة الأصلية التي سأل عنها الطالب من المذكرة:
+                              {tx('📖 سياق الفقرة الأصلية التي سأل عنها الطالب من المذكرة:', '📖 Original textbook passage context:', '📖 Passage du manuel concerné :', '📖 Originaltext-Kontext aus dem Kurs:', '📖 Contesto del brano originale:')}
                             </span>
                             <div className="text-slate-800 italic leading-relaxed">
                               <MathRenderer text={ticket.selectedSnippet} />
@@ -1680,7 +1798,7 @@ export const AdminInstructorHub: React.FC<AdminInstructorHubProps> = ({
 
                         {/* Student Question */}
                         <div className="space-y-1">
-                          <span className="text-[11px] font-bold text-slate-500 block">سؤال الطالب:</span>
+                          <span className="text-[11px] font-bold text-slate-500 block">{tx('سؤال الطالب:', 'Student Question:', 'Question de l’élève :', 'Schülerfrage:', 'Domanda dello studente:')}</span>
                           <p className="text-sm font-black text-slate-900 leading-relaxed">
                             <MathRenderer text={ticket.questionText} />
                           </p>
@@ -1690,11 +1808,11 @@ export const AdminInstructorHub: React.FC<AdminInstructorHubProps> = ({
                         {ticket.status === 'answered' ? (
                           <div className="p-4 bg-emerald-50 border border-emerald-200 rounded-2xl space-y-1.5 text-xs">
                             <div className="flex items-center justify-between text-emerald-900 font-black">
-                              <span>✅ إجابة المعلم المعتمد ({ticket.answeredAt ? 'تم الرد' : 'المعلم'}):</span>
+                              <span>{tx(`✅ إجابة المعلم المعتمد (${ticket.answeredAt ? 'تم الرد' : 'المعلم'}):`, `✅ Verified Instructor Reply (${ticket.answeredAt ? 'Answered' : 'Instructor'}):`, '✅ Réponse de l’enseignant :', '✅ Bestätigte Lehrerantwort:', '✅ Risposta verificata del docente:')}</span>
                               {ticket.teacherAudioUrl && (
                                 <span className="px-2 py-0.5 rounded bg-emerald-200 text-emerald-900 text-[10px] flex items-center gap-1 font-bold">
                                   <Mic className="w-3 h-3" />
-                                  <span>ملاحظة صوتية مرفقة</span>
+                                  <span>{tx('ملاحظة صوتية مرفقة', 'Audio note attached', 'Note vocale jointe', 'Sprachnotiz angehängt', 'Nota audio allegata')}</span>
                                 </span>
                               )}
                             </div>
@@ -1706,12 +1824,12 @@ export const AdminInstructorHub: React.FC<AdminInstructorHubProps> = ({
                           <div className="pt-2 border-t border-gray-100 space-y-3">
                             <div className="space-y-1">
                               <label className="block text-xs font-bold text-slate-700">
-                                صياغة الإجابة النموذجية (تدعم الرموز والمعادلات الرياضية KaTeX):
+                                {tx('صياغة الإجابة النموذجية (تدعم الرموز والمعادلات الرياضية KaTeX):', 'Compose Model Answer (supports KaTeX math formulas):', 'Rédiger la réponse modèle (KaTeX supporté) :', 'Musterantwort verfassen (KaTeX unterstützt):', 'Scrivi la risposta modello (supporta KaTeX):')}
                               </label>
                               <textarea
                                 value={replyTextMap[ticket.id] || ''}
                                 onChange={(e) => setReplyTextMap(prev => ({ ...prev, [ticket.id]: e.target.value }))}
-                                placeholder="اكتب الشرح التوضيحي للطالب هنا بالتفصيل وبأسلوب مشجع..."
+                                placeholder={cp.replyPlaceholder}
                                 rows={3}
                                 className="w-full p-3 bg-slate-50 border border-slate-200 rounded-2xl text-xs font-medium focus:bg-white focus:border-indigo-500 outline-none transition"
                               />
@@ -1722,7 +1840,7 @@ export const AdminInstructorHub: React.FC<AdminInstructorHubProps> = ({
                                 type="text"
                                 value={replyAudioMap[ticket.id] || ''}
                                 onChange={(e) => setReplyAudioMap(prev => ({ ...prev, [ticket.id]: e.target.value }))}
-                                placeholder="رابط تسجيل صوتي اختياري (mp3 / audio url)..."
+                                placeholder={tx('رابط تسجيل صوتي اختياري (mp3 / audio url)...', 'Optional audio note URL (mp3 / audio url)...', 'URL audio optionnelle...', 'Optionale Audio-URL...', 'URL audio opzionale...')}
                                 className="w-full sm:w-80 px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-[11px] focus:bg-white outline-none"
                               />
 
@@ -1734,12 +1852,12 @@ export const AdminInstructorHub: React.FC<AdminInstructorHubProps> = ({
                                 {isSubmittingReply[ticket.id] ? (
                                   <>
                                     <RefreshCw className="w-3.5 h-3.5 animate-spin" />
-                                    <span>جاري الإرسال...</span>
+                                    <span>{tx('جاري الإرسال...', 'Sending...', 'Envoi...', 'Wird gesendet...', 'Invio...')}</span>
                                   </>
                                 ) : (
                                   <>
                                     <Send className="w-3.5 h-3.5" />
-                                    <span>إرسال الرد المعتمد للطالب 🚀</span>
+                                    <span>{cp.sendReply} 🚀</span>
                                   </>
                                 )}
                               </button>
@@ -1765,46 +1883,46 @@ export const AdminInstructorHub: React.FC<AdminInstructorHubProps> = ({
             <div className="flex items-center justify-between flex-wrap gap-2 pb-4 border-b border-gray-100">
               <div>
                 <h3 className="text-lg font-black text-slate-900">
-                  {isAdmin ? 'مركز مراجعة واعتماد المذكرات والمقررات (Admin Queue)' : 'متابعة حالة اعتماد ونشر مقرراتك'}
+                  {cp.approvalsTitle}
                 </h3>
                 <p className="text-xs text-slate-500">
                   {isAdmin 
-                    ? 'راجع المذكرات المرفوعة حديثاً من المعلمين، وافق عليها بنقرة واحدة، أو ارفضها مع تقديم ملاحظات.' 
-                    : 'لا تظهر المذكرة للطلاب في المتجر إلا بعد اعتمادها ومراجعتها من إدارة المنصة لضمان الجودة.'}
+                    ? tx('راجع المذكرات المرفوعة حديثاً من المعلمين، وافق عليها بنقرة واحدة، أو ارفضها مع تقديم ملاحظات.', 'Review newly uploaded courses, approve in one click, or reject with feedback.', 'Examinez les cours soumis, approuvez ou refusez avec notes.', 'Kurse prüfen, mit einem Klick genehmigen oder mit Feedback ablehnen.', 'Esamina i corsi caricati, approva o rifiuta con note.')
+                    : tx('لا تظهر المذكرة للطلاب في المتجر إلا بعد اعتمادها ومراجعتها من إدارة المنصة لضمان الجودة.', 'Courses appear in the store only after platform quality review and approval.', 'Les cours apparaissent après validation de la plateforme.', 'Kurse erscheinen nach Qualitätsprüfung im Store.', 'I corsi appaiono nello store dopo l’approvazione.')}
                 </p>
               </div>
 
               {/* FILTER BUTTONS */}
-              <div className="flex items-center gap-1.5 p-1 bg-slate-100 rounded-xl text-xs font-bold">
+              <div className="flex flex-wrap items-center gap-1.5 p-1 bg-slate-100 rounded-xl text-xs font-bold">
                 <button
                   onClick={() => setApprovalFilter('all')}
                   className={`px-3 py-1.5 rounded-lg transition ${approvalFilter === 'all' ? 'bg-white shadow-2xs text-slate-900 font-black' : 'text-slate-500'}`}
                 >
-                  الكل ({visibleBooks.length})
+                  {cp.filterAll} ({visibleBooks.length})
                 </button>
                 <button
                   onClick={() => setApprovalFilter('pending')}
                   className={`px-3 py-1.5 rounded-lg transition ${approvalFilter === 'pending' ? 'bg-white shadow-2xs text-amber-700 font-black' : 'text-slate-500'}`}
                 >
-                  قيد المراجعة ({visibleBooks.filter(b => b.approval_status === 'pending_approval').length})
+                  {cp.statusPending} ({visibleBooks.filter(b => b.approval_status === 'pending_approval').length})
                 </button>
                 <button
                   onClick={() => setApprovalFilter('approved')}
                   className={`px-3 py-1.5 rounded-lg transition ${approvalFilter === 'approved' ? 'bg-white shadow-2xs text-emerald-700 font-black' : 'text-slate-500'}`}
                 >
-                  المعتمدة والمنشورة
+                  {cp.statusApproved}
                 </button>
                 <button
                   onClick={() => setApprovalFilter('rejected')}
                   className={`px-3 py-1.5 rounded-lg transition ${approvalFilter === 'rejected' ? 'bg-white shadow-2xs text-rose-700 font-black' : 'text-slate-500'}`}
                 >
-                  المرفوضة
+                  {tx('المرفوضة', 'Rejected', 'Refusés', 'Abgelehnt', 'Rifiutati')}
                 </button>
                 <button
                   onClick={() => setApprovalFilter('edit_requested')}
                   className={`px-3 py-1.5 rounded-lg transition ${approvalFilter === 'edit_requested' ? 'bg-white shadow-2xs text-indigo-700 font-black' : 'text-slate-500'}`}
                 >
-                  طلبات التعديل
+                  {tx('طلبات التعديل', 'Edit Requests', 'Modifs demandées', 'Änderungswünsche', 'Richieste modifica')}
                 </button>
               </div>
             </div>
@@ -1813,7 +1931,7 @@ export const AdminInstructorHub: React.FC<AdminInstructorHubProps> = ({
             {filteredApprovalBooks.length === 0 ? (
               <div className="p-12 text-center text-slate-400 bg-slate-50 rounded-2xl space-y-2">
                 <CheckCircle className="w-10 h-10 text-slate-300 mx-auto" />
-                <p className="font-bold text-sm text-slate-600">لا توجد مذكرات أو طلبات مطابقة لهذا الفلتر حالياً.</p>
+                <p className="font-bold text-sm text-slate-600">{tx('لا توجد مذكرات أو طلبات مطابقة لهذا الفلتر حالياً.', 'No courses or requests match this filter.', 'Aucun cours correspondant à ce filtre.', 'Keine Kurse für diesen Filter gefunden.', 'Nessun corso corrispondente a questo filtro.')}</p>
               </div>
             ) : (
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -1830,40 +1948,40 @@ export const AdminInstructorHub: React.FC<AdminInstructorHubProps> = ({
                         <div className="space-y-1 flex-1">
                           <div className="flex items-center justify-between">
                             <span className="text-[10px] font-black px-2 py-0.5 bg-slate-100 text-slate-700 rounded-md">
-                              {book.subcategory || 'مقرر دراسي'}
+                              {localizeTaxonomyValue(book.subcategory || '', t) || tx('مقرر دراسي', 'Course', 'Cours', 'Kurs', 'Corso')}
                             </span>
                             
                             {/* STATUS BADGE */}
                             {status === 'approved' && (
                               <span className="text-[11px] font-black px-2.5 py-0.5 bg-emerald-50 text-emerald-700 border border-emerald-200 rounded-full flex items-center gap-1">
-                                <Check className="w-3 h-3" /> معتمد ومنشور
+                                <Check className="w-3 h-3" /> {cp.statusApproved}
                               </span>
                             )}
                             {status === 'pending_approval' && (
                               <span className="text-[11px] font-black px-2.5 py-0.5 bg-amber-50 text-amber-700 border border-amber-200 rounded-full flex items-center gap-1 animate-pulse">
-                                <Clock className="w-3 h-3" /> قيد مراجعة الأدمن
+                                <Clock className="w-3 h-3" /> {tx('قيد مراجعة الأدمن', 'Pending Admin Review', 'En attente admin', 'Admin-Prüfung', 'In revisione admin')}
                               </span>
                             )}
                             {status === 'rejected' && (
                               <span className="text-[11px] font-black px-2.5 py-0.5 bg-rose-50 text-rose-700 border border-rose-200 rounded-full flex items-center gap-1">
-                                <XCircle className="w-3 h-3" /> مرفوض
+                                <XCircle className="w-3 h-3" /> {tx('مرفوض', 'Rejected', 'Refusé', 'Abgelehnt', 'Rifiutato')}
                               </span>
                             )}
                             {status === 'edit_requested' && (
                               <span className="text-[11px] font-black px-2.5 py-0.5 bg-indigo-50 text-indigo-700 border border-indigo-200 rounded-full flex items-center gap-1">
-                                <Edit className="w-3 h-3" /> طلب تعديل محتوى
+                                <Edit className="w-3 h-3" /> {tx('طلب تعديل محتوى', 'Edit Requested', 'Modif demandée', 'Änderung angefragt', 'Modifica richiesta')}
                               </span>
                             )}
                             {status === 'draft' && (
                               <span className="text-[11px] font-black px-2.5 py-0.5 bg-gray-100 text-gray-700 rounded-full">
-                                مسودة (Draft)
+                                {tx('مسودة (Draft)', 'Draft', 'Brouillon', 'Entwurf', 'Bozza')}
                               </span>
                             )}
                           </div>
 
                           <h4 className="font-black text-sm text-slate-900 line-clamp-1">{book.title}</h4>
                           <p className="text-xs text-slate-500 font-medium">
-                            المعلم: {book.author_name || 'خبير المادة'} • {book.chapters?.length || 0} فصول • {book.price || 150} ج.م
+                            {cp.teacherBadge} {book.author_name || cp.defaultTeacher} • {book.chapters?.length || 0} {tx('فصول', 'chapters', 'chapitres', 'Kapitel', 'capitoli')} • {book.price || 150} {cp.currency}
                           </p>
                         </div>
                       </div>
@@ -1970,15 +2088,15 @@ export const AdminInstructorHub: React.FC<AdminInstructorHubProps> = ({
       {rejectionModalBookId && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 backdrop-blur-sm p-4 animate-fade-in" dir={dir}>
           <div className="bg-white border border-slate-200 rounded-3xl p-6 max-w-md w-full shadow-2xl space-y-4">
-            <h3 className="font-black text-slate-900 text-base">رفض المقرر وإرسال ملاحظات للمعلم</h3>
-            <p className="text-xs text-slate-500">اكتب سبب الرفض بوضوح ليقوم المعلم بتصحيحه وإعادة الإرسال:</p>
+            <h3 className="font-black text-slate-900 text-base">{tx('رفض المقرر وإرسال ملاحظات للمعلم', 'Reject Course & Send Feedback', 'Refuser le cours', 'Kurs ablehnen & Feedback senden', 'Rifiuta corso e invia note')}</h3>
+            <p className="text-xs text-slate-500">{tx('اكتب سبب الرفض بوضوح ليقوم المعلم بتصحيحه وإعادة الإرسال:', 'Clearly explain the rejection reason so the instructor can revise:', 'Indiquez clairement la raison du refus :', 'Grund für die Ablehnung angeben:', 'Specifica chiaramente il motivo del rifiuto:')}</p>
             <form onSubmit={handleRejectBook} className="space-y-4">
               <textarea
                 required
                 rows={4}
                 value={rejectionReason}
                 onChange={(e) => setRejectionReason(e.target.value)}
-                placeholder="مثال: يرجى إضافة نموذج الإجابة للكويز، وتنسيق صور الفصل الثاني..."
+                placeholder={tx('مثال: يرجى إضافة نموذج الإجابة للكويز، وتنسيق صور الفصل الثاني...', 'Example: Please add quiz answer keys and format Chapter 2 images...', 'Ex: Veuillez ajouter les corrigés...', 'Beispiel: Bitte Musterlösungen ergänzen...', 'Esempio: Aggiungi le soluzioni del quiz...')}
                 className="w-full p-3 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-900 focus:bg-white outline-none"
               />
               <div className="flex items-center justify-end gap-2">
@@ -1987,14 +2105,14 @@ export const AdminInstructorHub: React.FC<AdminInstructorHubProps> = ({
                   onClick={() => setRejectionModalBookId(null)}
                   className="px-4 py-2 bg-slate-100 text-slate-700 rounded-xl text-xs font-bold"
                 >
-                  إلغاء
+                  {tx('إلغاء', 'Cancel', 'Annuler', 'Abbrechen', 'Annulla')}
                 </button>
                 <button
                   type="submit"
                   disabled={isProcessingApproval}
                   className="px-4 py-2 bg-rose-600 hover:bg-rose-500 text-white rounded-xl text-xs font-black shadow-md"
                 >
-                  تأكيد الرفض
+                  {tx('تأكيد الرفض', 'Confirm Rejection', 'Confirmer le refus', 'Ablehnung bestätigen', 'Conferma rifiuto')}
                 </button>
               </div>
             </form>
@@ -2006,15 +2124,15 @@ export const AdminInstructorHub: React.FC<AdminInstructorHubProps> = ({
       {editRequestModalBookId && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 backdrop-blur-sm p-4 animate-fade-in" dir={dir}>
           <div className="bg-white border border-slate-200 rounded-3xl p-6 max-w-md w-full shadow-2xl space-y-4">
-            <h3 className="font-black text-slate-900 text-base">طلب تعديل على مقرر منشور</h3>
-            <p className="text-xs text-slate-500">وضح للأدمن ما التعديلات التي تود إجراؤها على النسخة المنشورة:</p>
+            <h3 className="font-black text-slate-900 text-base">{tx('طلب تعديل على مقرر منشور', 'Request Edit on Published Course', 'Demande de modification', 'Änderungsanfrage', 'Richiesta modifica corso')}</h3>
+            <p className="text-xs text-slate-500">{tx('وضح للأدمن ما التعديلات التي تود إجراؤها على النسخة المنشورة:', 'Describe the changes you want to make to the published version:', 'Décrivez les modifications souhaitées :', 'Beschreiben Sie die gewünschten Änderungen:', 'Descrivi le modifiche desiderate:')}</p>
             <form onSubmit={handleRequestEdit} className="space-y-4">
               <textarea
                 required
                 rows={4}
                 value={editRequestNotes}
                 onChange={(e) => setEditRequestNotes(e.target.value)}
-                placeholder="مثال: إضافة فصل جديد لشرح بنك أسئلة الوزارة وتحديث أسعار المذكرة..."
+                placeholder={tx('مثال: إضافة فصل جديد لشرح بنك أسئلة الوزارة وتحديث أسعار المذكرة...', 'Example: Add a new chapter for question bank and update pricing...', 'Ex: Ajouter un nouveau chapitre...', 'Beispiel: Neues Kapitel hinzufügen...', 'Esempio: Aggiungi un nuovo capitolo...')}
                 className="w-full p-3 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-900 focus:bg-white outline-none"
               />
               <div className="flex items-center justify-end gap-2">
@@ -2023,14 +2141,14 @@ export const AdminInstructorHub: React.FC<AdminInstructorHubProps> = ({
                   onClick={() => setEditRequestModalBookId(null)}
                   className="px-4 py-2 bg-slate-100 text-slate-700 rounded-xl text-xs font-bold"
                 >
-                  إلغاء
+                  {tx('إلغاء', 'Cancel', 'Annuler', 'Abbrechen', 'Annulla')}
                 </button>
                 <button
                   type="submit"
                   disabled={isProcessingApproval}
                   className="px-4 py-2 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-xs font-black shadow-md"
                 >
-                  إرسال الطلب
+                  {tx('إرسال الطلب', 'Submit Request', 'Envoyer la demande', 'Anfrage senden', 'Invia richiesta')}
                 </button>
               </div>
             </form>
@@ -2046,8 +2164,8 @@ export const AdminInstructorHub: React.FC<AdminInstructorHubProps> = ({
           <div className="p-6 bg-white border border-gray-200 rounded-3xl shadow-sm space-y-5 print:hidden">
             <div className="flex items-center justify-between flex-wrap gap-2 pb-4 border-b border-gray-100">
               <div>
-                <h3 className="text-lg font-black text-slate-900">استوديو توليد الامتحانات الورقية المخصص</h3>
-                <p className="text-xs text-slate-500">حدد الفصول المطلوبة، عدد الأسئلة بدقة (حتى 100 سؤال)، ونسبة المقالي مع توليد فوري بالـ AI</p>
+                <h3 className="text-lg font-black text-slate-900">{cp.examsStudioTitle}</h3>
+                <p className="text-xs text-slate-500">{cp.examsStudioSub}</p>
               </div>
               {generatedExam && (
                 <button
@@ -2055,14 +2173,14 @@ export const AdminInstructorHub: React.FC<AdminInstructorHubProps> = ({
                   className="px-6 py-3 bg-indigo-600 hover:bg-indigo-500 text-white font-black text-xs rounded-xl flex items-center gap-2 shadow-md transition active:scale-95 cursor-pointer"
                 >
                   <Printer className="w-4 h-4" />
-                  <span>🖨️ طباعة ورقة الامتحان فوراً (A4 Print / PDF)</span>
+                  <span>{cp.printExamBtn}</span>
                 </button>
               )}
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
               <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">المقرر المستهدف:</label>
+                <label className="block text-xs font-bold text-slate-700 mb-1">{cp.targetBookLabel}</label>
                 <select
                   value={selectedBookId}
                   onChange={(e) => setSelectedBookId(e.target.value)}
@@ -2075,7 +2193,7 @@ export const AdminInstructorHub: React.FC<AdminInstructorHubProps> = ({
               </div>
 
               <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">اسم المعلم / المحاضر:</label>
+                <label className="block text-xs font-bold text-slate-700 mb-1">{tx('اسم المعلم / المحاضر:', 'Instructor / Lecturer Name:', 'Nom de l’enseignant :', 'Name des Lehrers:', 'Nome del docente:')}</label>
                 <input
                   type="text"
                   value={teacherName}
@@ -2085,7 +2203,7 @@ export const AdminInstructorHub: React.FC<AdminInstructorHubProps> = ({
               </div>
 
               <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">اسم السنتر / المؤسسة:</label>
+                <label className="block text-xs font-bold text-slate-700 mb-1">{tx('اسم السنتر / المؤسسة:', 'Center / Academy Name:', 'Nom du centre :', 'Name des Instituts:', 'Nome del centro:')}</label>
                 <input
                   type="text"
                   value={centerName}
@@ -2099,7 +2217,7 @@ export const AdminInstructorHub: React.FC<AdminInstructorHubProps> = ({
             {currentTargetBook?.chapters && currentTargetBook.chapters.length > 0 && (
               <div className="space-y-2 p-4 bg-slate-50 border border-slate-200 rounded-2xl">
                 <div className="flex items-center justify-between text-xs font-bold text-slate-800 pb-1">
-                  <span>اختر الفصول المستهدفة في الامتحان:</span>
+                  <span>{tx('اختر الفصول المستهدفة في الامتحان:', 'Select target chapters for the exam:', 'Sélectionner les chapitres :', 'Kapitel für die Prüfung wählen:', 'Seleziona i capitoli per l’esame:')}</span>
                   <button
                     type="button"
                     onClick={() => {
@@ -2111,7 +2229,7 @@ export const AdminInstructorHub: React.FC<AdminInstructorHubProps> = ({
                     }}
                     className="text-indigo-600 hover:underline text-[11px]"
                   >
-                    {selectedChapterIds.length === currentTargetBook.chapters.length ? 'إلغاء تحديد الكل' : 'تحديد جميع الفصول'}
+                    {selectedChapterIds.length === currentTargetBook.chapters.length ? tx('إلغاء تحديد الكل', 'Deselect All', 'Tout désélectionner', 'Alle abwählen', 'Deseleziona tutto') : tx('تحديد جميع الفصول', 'Select All Chapters', 'Tout sélectionner', 'Alle Kapitel wählen', 'Seleziona tutti i capitoli')}
                   </button>
                 </div>
                 <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2">
@@ -2148,42 +2266,37 @@ export const AdminInstructorHub: React.FC<AdminInstructorHubProps> = ({
             <div className="grid grid-cols-1 sm:grid-cols-4 gap-4 pt-2">
               <div>
                 <label className="block text-xs font-bold text-slate-700 mb-1">
-                  عدد أسئلة الاختيار من متعدد (MCQ):
+                  {tx('عدد أسئلة الاختيار من متعدد (MCQ):', 'Multiple Choice Questions (MCQ):', 'Questions QCM :', 'Multiple-Choice-Fragen (MCQ):', 'Domande a scelta multipla (MCQ):')}
                 </label>
                 <select
                   value={mcqCount}
                   onChange={(e) => setMcqCount(Number(e.target.value))}
                   className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-900 focus:bg-white outline-none"
                 >
-                  <option value={10}>10 أسئلة MCQ</option>
-                  <option value={20}>20 سؤال MCQ</option>
-                  <option value={30}>30 سؤال MCQ</option>
-                  <option value={40}>40 سؤال MCQ</option>
-                  <option value={50}>50 سؤال MCQ</option>
-                  <option value={60}>60 سؤال MCQ</option>
+                  {[10, 20, 30, 40, 50, 60].map(n => (
+                    <option key={n} value={n}>{n} {tx('أسئلة MCQ', 'MCQ Questions', 'Questions QCM', 'MCQ-Fragen', 'Domande MCQ')}</option>
+                  ))}
                 </select>
               </div>
 
               <div>
                 <label className="block text-xs font-bold text-slate-700 mb-1">
-                  عدد الأسئلة المقالية:
+                  {tx('عدد الأسئلة المقالية:', 'Essay / Written Questions:', 'Questions rédactionnelles :', 'Textaufgaben / Essay:', 'Domande aperte:')}
                 </label>
                 <select
                   value={essayCount}
                   onChange={(e) => setEssayCount(Number(e.target.value))}
                   className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-900 focus:bg-white outline-none"
                 >
-                  <option value={0}>بدون أسئلة مقالية</option>
-                  <option value={2}>2 أسئلة مقالية</option>
-                  <option value={4}>4 أسئلة مقالية</option>
-                  <option value={6}>6 أسئلة مقالية</option>
-                  <option value={8}>8 أسئلة مقالية</option>
-                  <option value={10}>10 أسئلة مقالية</option>
+                  <option value={0}>{tx('بدون أسئلة مقالية', 'No Essay Questions', 'Sans questions ouvertes', 'Keine offenen Fragen', 'Nessuna domanda aperta')}</option>
+                  {[2, 4, 6, 8, 10].map(n => (
+                    <option key={n} value={n}>{n} {tx('أسئلة مقالية', 'Essay Questions', 'Questions ouvertes', 'Offene Fragen', 'Domande aperte')}</option>
+                  ))}
                 </select>
               </div>
 
               <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">زمن الامتحان:</label>
+                <label className="block text-xs font-bold text-slate-700 mb-1">{tx('زمن الامتحان:', 'Exam Duration:', 'Durée de l’examen :', 'Prüfungsdauer:', 'Durata dell’esame:')}</label>
                 <input
                   type="text"
                   value={examDuration}
@@ -2201,12 +2314,12 @@ export const AdminInstructorHub: React.FC<AdminInstructorHubProps> = ({
                   {isGeneratingExam ? (
                     <>
                       <RefreshCw className="w-4 h-4 animate-spin" />
-                      <span>جاري التوليد بالـ AI...</span>
+                      <span>{tx('جاري التوليد بالـ AI...', 'Generating with AI...', 'Génération IA...', 'KI generiert...', 'Generazione IA...')}</span>
                     </>
                   ) : (
                     <>
                       <Sparkles className="w-4 h-4 text-amber-300" />
-                      <span>توليد {mcqCount + essayCount} سؤال الآن</span>
+                      <span>{tx(`توليد ${mcqCount + essayCount} سؤال الآن`, `Generate ${mcqCount + essayCount} Questions`, `Générer ${mcqCount + essayCount} questions`, `${mcqCount + essayCount} Fragen generieren`, `Genera ${mcqCount + essayCount} domande`)}</span>
                     </>
                   )}
                 </button>
@@ -2222,23 +2335,23 @@ export const AdminInstructorHub: React.FC<AdminInstructorHubProps> = ({
                   <div className="space-y-1">
                     <h2 className="text-xl font-black">{examTitle}</h2>
                     <p className="text-xs font-bold text-slate-700">
-                      إعداد المعلم: <strong>{teacherName}</strong> • {centerName} • مادة ({currentTargetBook?.title})
+                      {tx('إعداد المعلم:', 'Prepared by:', 'Préparé par :', 'Erstellt von:', 'Preparato da:')} <strong>{teacherName}</strong> • {centerName} • {tx('مادة', 'Subject', 'Matière', 'Fach', 'Materia')} ({currentTargetBook?.title})
                     </p>
-                    <p className="text-[11px] text-slate-500">منظومة Osera AI LMS الأكاديمية</p>
+                    <p className="text-[11px] text-slate-500">{tx('منظومة Osera AI LMS الأكاديمية', 'Osera AI LMS Academic System', 'Système académique Osera AI LMS', 'Osera AI LMS Akademiesystem', 'Sistema Accademico Osera AI LMS')}</p>
                   </div>
 
-                  <div className="text-left font-mono text-xs font-bold border border-slate-900 p-3 rounded-xl space-y-1">
-                    <div>الزمن: <strong>{examDuration}</strong></div>
-                    <div>إجمالي الأسئلة: <strong>{generatedExam.mcq.length + generatedExam.essay.length} سؤال</strong></div>
-                    <div className="pt-1 text-[11px] font-sans">اسم الطالب: .......................................</div>
+                  <div className="text-end font-mono text-xs font-bold border border-slate-900 p-3 rounded-xl space-y-1">
+                    <div>{tx('الزمن:', 'Duration:', 'Durée :', 'Dauer:', 'Durata:')} <strong>{examDuration}</strong></div>
+                    <div>{tx('إجمالي الأسئلة:', 'Total Questions:', 'Total questions :', 'Fragen gesamt:', 'Totale domande:')} <strong>{generatedExam.mcq.length + generatedExam.essay.length}</strong></div>
+                    <div className="pt-1 text-[11px] font-sans">{tx('اسم الطالب:', 'Student Name:', 'Nom de l’élève :', 'Name des Schülers:', 'Nome studente:')} .......................................</div>
                   </div>
                 </div>
 
                 {generatedExam.mcq.length > 0 && (
                   <div className="space-y-5">
                     <div className="flex items-center justify-between bg-slate-100 px-4 py-1.5 rounded-lg font-black text-xs">
-                      <span>القسم الأول: أسئلة الاختيار من متعدد ({generatedExam.mcq.length} سؤال)</span>
-                      <span>[ كل سؤال درجة واحدة ]</span>
+                      <span>{tx(`القسم الأول: أسئلة الاختيار من متعدد (${generatedExam.mcq.length} سؤال)`, `Section 1: Multiple Choice (${generatedExam.mcq.length} Questions)`, `Section 1 : QCM (${generatedExam.mcq.length})`, `Teil 1: Multiple Choice (${generatedExam.mcq.length})`, `Sezione 1: Scelta multipla (${generatedExam.mcq.length})`)}</span>
+                      <span>{tx('[ كل سؤال درجة واحدة ]', '[ 1 Point Each ]', '[ 1 pt chacun ]', '[ Je 1 Punkt ]', '[ 1 punto ciascuna ]')}</span>
                     </div>
 
                     <div className="space-y-4">
@@ -2252,7 +2365,7 @@ export const AdminInstructorHub: React.FC<AdminInstructorHubProps> = ({
                           </div>
 
                           {q.options && q.options.length > 0 && (
-                            <div className="grid grid-cols-2 gap-2 pr-8 text-xs font-medium text-slate-800">
+                            <div className="grid grid-cols-2 gap-2 ps-8 text-xs font-medium text-slate-800">
                               {q.options.map((opt: string, optIdx: number) => (
                                 <div key={optIdx} className="flex items-center gap-2">
                                   <span className="w-4 h-4 rounded-full border-2 border-slate-600 inline-block shrink-0" />
@@ -2270,8 +2383,8 @@ export const AdminInstructorHub: React.FC<AdminInstructorHubProps> = ({
                 {generatedExam.essay.length > 0 && (
                   <div className="space-y-5 pt-4">
                     <div className="flex items-center justify-between bg-slate-100 px-4 py-1.5 rounded-lg font-black text-xs">
-                      <span>القسم الثاني: الأسئلة المقالية والتطبيقية ({generatedExam.essay.length} أسئلة)</span>
-                      <span>[ 20 درجة ]</span>
+                      <span>{tx(`القسم الثاني: الأسئلة المقالية والتطبيقية (${generatedExam.essay.length} أسئلة)`, `Section 2: Essay & Applied Questions (${generatedExam.essay.length})`, `Section 2 : Questions ouvertes (${generatedExam.essay.length})`, `Teil 2: Offene Fragen (${generatedExam.essay.length})`, `Sezione 2: Domande aperte (${generatedExam.essay.length})`)}</span>
+                      <span>{tx('[ 20 درجة ]', '[ 20 Points ]', '[ 20 Points ]', '[ 20 Punkte ]', '[ 20 Punti ]')}</span>
                     </div>
 
                     <div className="space-y-6">
@@ -2283,7 +2396,7 @@ export const AdminInstructorHub: React.FC<AdminInstructorHubProps> = ({
                             </span>
                             <span>{q.question}</span>
                           </div>
-                          <div className="space-y-2.5 pt-2 pr-8">
+                          <div className="space-y-2.5 pt-2 ps-8">
                             <div className="border-b border-dashed border-slate-400 h-4" />
                             <div className="border-b border-dashed border-slate-400 h-4" />
                             <div className="border-b border-dashed border-slate-400 h-4" />
@@ -2295,8 +2408,8 @@ export const AdminInstructorHub: React.FC<AdminInstructorHubProps> = ({
                 )}
 
                 <div className="pt-6 border-t-2 border-slate-900 flex items-center justify-between text-xs font-bold text-slate-600">
-                  <span>تمنياتنا لجميع الطلاب بدوام التفوق والنجاح ✦</span>
-                  <span>(انتهت الأسئلة)</span>
+                  <span>{tx('تمنياتنا لجميع الطلاب بدوام التفوق والنجاح ✦', 'Wishing all students excellence and success ✦', 'Nous souhaitons plein succès à tous les élèves ✦', 'Wir wünschen allen Schülern viel Erfolg ✦', 'Auguriamo a tutti gli studenti grande successo ✦')}</span>
+                  <span>{tx('(انتهت الأسئلة)', '(End of Exam)', '(Fin de l’examen)', '(Ende der Prüfung)', '(Fine dell’esame)')}</span>
                 </div>
               </div>
 
@@ -2304,20 +2417,20 @@ export const AdminInstructorHub: React.FC<AdminInstructorHubProps> = ({
                 <div className="bg-white border-2 border-indigo-900 rounded-3xl p-8 sm:p-12 shadow-xl space-y-6 text-slate-900 print:break-before-page print:border-none print:shadow-none print:p-0 print:m-0 print:rounded-none">
                   <div className="border-b-2 border-indigo-900 pb-4 flex items-center justify-between">
                     <div>
-                      <h3 className="text-lg font-black text-indigo-900">نموذج الإجابة الرسمي وتوزيع الدرجات (خاص بالمعلم والكنترول)</h3>
-                      <p className="text-xs font-bold text-slate-600">مقرر: {currentTargetBook?.title}</p>
+                      <h3 className="text-lg font-black text-indigo-900">{tx('نموذج الإجابة الرسمي وتوزيع الدرجات (خاص بالمعلم والكنترول)', 'Official Answer Key & Grading Rubric (Instructor Only)', 'Corrigé officiel (Enseignant uniquement)', 'Offizieller Lösungsschlüssel (Nur Lehrkräfte)', 'Chiave di risposta ufficiale (Solo docente)')}</h3>
+                      <p className="text-xs font-bold text-slate-600">{cp.bookCol}: {currentTargetBook?.title}</p>
                     </div>
                     <span className="px-3 py-1 bg-indigo-100 text-indigo-900 rounded-lg text-xs font-mono font-black">
-                      CONFIDENTIAL / سري
+                      {tx('CONFIDENTIAL / سري', 'CONFIDENTIAL', 'CONFIDENTIEL', 'VERTRAULICH', 'RISERVATO')}
                     </span>
                   </div>
 
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs font-bold">
                     {generatedExam.mcq.map((q, idx) => (
                       <div key={idx} className="p-2.5 bg-slate-50 border border-slate-200 rounded-xl flex items-center justify-between">
-                        <span>سؤال ({idx + 1}):</span>
+                        <span>{tx('سؤال', 'Q', 'Q', 'Frage', 'D')} ({idx + 1}):</span>
                         <span className="text-emerald-700 font-black">
-                          {q.options ? q.options[q.correctOptionIndex || 0] : 'أ'}
+                          {q.options ? q.options[q.correctOptionIndex || 0] : (isAr ? 'أ' : 'A')}
                         </span>
                       </div>
                     ))}
@@ -2337,9 +2450,9 @@ export const AdminInstructorHub: React.FC<AdminInstructorHubProps> = ({
           <div className="p-6 bg-white border border-gray-200 rounded-3xl shadow-sm space-y-5 print:hidden">
             <div className="flex items-center justify-between flex-wrap gap-2 pb-4 border-b border-gray-100">
               <div>
-                <h3 className="text-lg font-black text-slate-900">منظومة كروت الشحن وعمولات المنصة</h3>
+                <h3 className="text-lg font-black text-slate-900">{cp.vouchersTitle}</h3>
                 <p className="text-xs text-slate-500">
-                  عمولة المنصة: <strong>{commissionRate}%</strong> (إجمالي العمولة: <strong>{totalCommissionAmount} ج.م</strong>) • مهلة استرجاع وإلغاء الكروت: <strong>24 ساعة</strong>
+                  {tx('عمولة المنصة:', 'Platform Fee:', 'Commission :', 'Plattformgebühr:', 'Commissione:')} <strong>{commissionRate}%</strong> ({tx('إجمالي العمولة:', 'Total Fee:', 'Total :', 'Gesamt:', 'Totale:')} <strong>{totalCommissionAmount} {cp.currency}</strong>) • {tx('مهلة استرجاع وإلغاء الكروت:', 'Cancellation window:', 'Délai d’annulation :', 'Stornofrist:', 'Finestra di annullamento:')} <strong>{tx('24 ساعة', '24h', '24h', '24 Std.', '24h')}</strong>
                 </p>
               </div>
 
@@ -2349,7 +2462,7 @@ export const AdminInstructorHub: React.FC<AdminInstructorHubProps> = ({
                   className="px-4 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-800 font-black text-xs rounded-xl transition flex items-center gap-1.5 cursor-pointer"
                 >
                   <Download className="w-4 h-4" />
-                  <span>تصدير Excel</span>
+                  <span>{tx('تصدير Excel', 'Export Excel', 'Exporter Excel', 'Excel exportieren', 'Esporta Excel')}</span>
                 </button>
 
                 <button
@@ -2361,7 +2474,7 @@ export const AdminInstructorHub: React.FC<AdminInstructorHubProps> = ({
                   }`}
                 >
                   <Printer className="w-4 h-4" />
-                  <span>{isPrintSheetMode ? 'إغلاق وضع الطباعة' : '📄 طباعة كروت السنتر (8 كروت A4)'}</span>
+                  <span>{isPrintSheetMode ? tx('إغلاق وضع الطباعة', 'Close Print Mode', 'Fermer impression', 'Druckansicht schließen', 'Chiudi stampa') : tx('📄 طباعة كروت السنتر (8 كروت A4)', '📄 Print Center Cards (8 / A4)', '📄 Imprimer cartes (8 / A4)', '📄 Karten drucken (8 / A4)', '📄 Stampa carte (8 / A4)')}</span>
                 </button>
               </div>
             </div>
@@ -2369,16 +2482,16 @@ export const AdminInstructorHub: React.FC<AdminInstructorHubProps> = ({
             {/* FINANCIAL SUMMARY & COMMISSION PRE-PAYMENT BANNER */}
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 p-4 bg-slate-50 border border-slate-200 rounded-2xl text-xs">
               <div className="flex items-center justify-between p-3 bg-white border border-slate-100 rounded-xl">
-                <span className="text-slate-500 font-bold">إجمالي قيمة الكروت:</span>
-                <span className="font-mono font-black text-slate-900 text-sm">{voucherCount * voucherPrice} ج.م</span>
+                <span className="text-slate-500 font-bold">{tx('إجمالي قيمة الكروت:', 'Total Cards Value:', 'Valeur totale :', 'Gesamtwert:', 'Valore totale:')}</span>
+                <span className="font-mono font-black text-slate-900 text-sm">{voucherCount * voucherPrice} {cp.currency}</span>
               </div>
               <div className="flex items-center justify-between p-3 bg-amber-50/70 border border-amber-100 rounded-xl text-amber-900">
-                <span className="font-bold">عمولة المنصة ({commissionRate}%):</span>
-                <span className="font-mono font-black text-amber-700 text-sm">{totalCommissionAmount} ج.م</span>
+                <span className="font-bold">{tx(`عمولة المنصة (${commissionRate}%):`, `Platform Fee (${commissionRate}%):`, `Commission (${commissionRate}%) :`, `Gebühr (${commissionRate}%):`, `Commissione (${commissionRate}%):`)}</span>
+                <span className="font-mono font-black text-amber-700 text-sm">{totalCommissionAmount} {cp.currency}</span>
               </div>
               <div className="flex items-center justify-between p-3 bg-indigo-50/70 border border-indigo-100 rounded-xl text-indigo-900">
-                <span className="font-bold">رصيدك المتاح بالمحفظة:</span>
-                <span className="font-mono font-black text-indigo-700 text-sm">{walletBalance} ج.م</span>
+                <span className="font-bold">{tx('رصيدك المتاح بالمحفظة:', 'Available Wallet Balance:', 'Solde disponible :', 'Verfügbares Guthaben:', 'Saldo disponibile:')}</span>
+                <span className="font-mono font-black text-indigo-700 text-sm">{walletBalance} {cp.currency}</span>
               </div>
             </div>
 
@@ -2388,7 +2501,7 @@ export const AdminInstructorHub: React.FC<AdminInstructorHubProps> = ({
                 <div className="flex items-center gap-2">
                   <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
                   <span>
-                    عفواً، رصيدك المتاح (<strong>{walletBalance} ج.م</strong>) لا يكفي لسداد عمولة المنصة (<strong>{totalCommissionAmount} ج.م</strong>). يلزم شحن المحفظة لإصدار الكروت.
+                    {tx(`عفواً، رصيدك المتاح (${walletBalance} ج.م) لا يكفي لسداد عمولة المنصة (${totalCommissionAmount} ج.م). يلزم شحن المحفظة لإصدار الكروت.`, `Insufficient balance (${walletBalance} ${cp.currency}) for platform fee (${totalCommissionAmount} ${cp.currency}). Top up wallet to issue cards.`, `Solde insuffisant (${walletBalance}) pour la commission (${totalCommissionAmount}).`, `Guthaben (${walletBalance}) reicht nicht für Gebühr (${totalCommissionAmount}).`, `Saldo insufficiente (${walletBalance}) per la commissione (${totalCommissionAmount}).`)}
                   </span>
                 </div>
                 <button
@@ -2396,7 +2509,7 @@ export const AdminInstructorHub: React.FC<AdminInstructorHubProps> = ({
                   onClick={() => setIsRechargeModalOpen(true)}
                   className="px-3.5 py-1.5 bg-rose-600 hover:bg-rose-500 text-white rounded-xl font-black text-xs transition cursor-pointer shadow-xs"
                 >
-                  ⚡ شحن المحفظة الآن
+                  {tx('⚡ شحن المحفظة الآن', '⚡ Top Up Wallet Now', '⚡ Recharger', '⚡ Guthaben aufladen', '⚡ Ricarica ora')}
                 </button>
               </div>
             )}
@@ -2411,7 +2524,7 @@ export const AdminInstructorHub: React.FC<AdminInstructorHubProps> = ({
                 }`}
               >
                 <BookOpen className="w-4 h-4 text-teal-600" />
-                <span>🎟️ كارت فتح مقرر محدد</span>
+                <span>{tx('🎟️ كارت فتح مقرر محدد', '🎟️ Course Access Card', '🎟️ Carte d’accès cours', '🎟️ Kurs-Zugangskarte', '🎟️ Carta accesso corso')}</span>
               </button>
 
               <button
@@ -2422,7 +2535,7 @@ export const AdminInstructorHub: React.FC<AdminInstructorHubProps> = ({
                 }`}
               >
                 <Wallet className="w-4 h-4 text-indigo-600" />
-                <span>💳 كارت شحن رصيد محفظة</span>
+                <span>{tx('💳 كارت شحن رصيد محفظة', '💳 Wallet Recharge Card', '💳 Carte de recharge', '💳 Aufladekarte', '💳 Carta ricarica')}</span>
               </button>
             </div>
 
@@ -2430,13 +2543,13 @@ export const AdminInstructorHub: React.FC<AdminInstructorHubProps> = ({
             <div className="grid grid-cols-1 sm:grid-cols-4 gap-4">
               {voucherType === 'book_access' ? (
                 <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">المقرر المخصص للكارت:</label>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">{tx('المقرر المخصص للكارت:', 'Target Course for Card:', 'Cours cible :', 'Zielkurs:', 'Corso di destinazione:')}</label>
                   <select
                     value={voucherBookId}
                     onChange={(e) => setVoucherBookId(e.target.value)}
                     className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-900 focus:bg-white outline-none"
                   >
-                    <option value="">كارت عام (لكل المقررات)</option>
+                    <option value="">{tx('كارت عام (لكل المقررات)', 'Universal Card (All Courses)', 'Carte universelle', 'Universalkarte', 'Carta universale')}</option>
                     {visibleBooks.map(b => (
                       <option key={b.id} value={b.id}>{b.title}</option>
                     ))}
@@ -2444,37 +2557,36 @@ export const AdminInstructorHub: React.FC<AdminInstructorHubProps> = ({
                 </div>
               ) : (
                 <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">قيمة رصيد الشحن:</label>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">{tx('قيمة رصيد الشحن:', 'Recharge Credit Value:', 'Valeur du crédit :', 'Guthabenwert:', 'Valore ricarica:')}</label>
                   <select
                     value={voucherPrice}
                     onChange={(e) => setVoucherPrice(Number(e.target.value))}
                     className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-900 focus:bg-white outline-none"
                   >
-                    <option value={50}>50 ج.م رصيد</option>
-                    <option value={100}>100 ج.م رصيد</option>
-                    <option value={150}>150 ج.م رصيد</option>
-                    <option value={200}>200 ج.م رصيد</option>
+                    {[50, 100, 150, 200].map(v => (
+                      <option key={v} value={v}>{v} {cp.currency}</option>
+                    ))}
                   </select>
                 </div>
               )}
 
               <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">عدد الكروت المطلوبة:</label>
+                <label className="block text-xs font-bold text-slate-700 mb-1">{tx('عدد الكروت المطلوبة:', 'Number of Cards:', 'Nombre de cartes :', 'Anzahl Karten:', 'Numero di carte:')}</label>
                 <select
                   value={voucherCount}
                   onChange={(e) => setVoucherCount(Number(e.target.value))}
                   className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-900 focus:bg-white outline-none"
                 >
-                  <option value={8}>8 كروت (صفحة A4)</option>
-                  <option value={16}>16 كارت (صفحتين A4)</option>
-                  <option value={24}>24 كارت (3 صفحات A4)</option>
-                  <option value={50}>50 كارت (عمولة 15%)</option>
-                  <option value={100}>100 كارت (عمولة 15%)</option>
+                  <option value={8}>8 {tx('كروت (صفحة A4)', 'cards (1 A4 sheet)', 'cartes (1 page A4)', 'Karten (1 A4)', 'carte (1 A4)')}</option>
+                  <option value={16}>16 {tx('كارت (صفحتين A4)', 'cards (2 A4 sheets)', 'cartes (2 pages A4)', 'Karten (2 A4)', 'carte (2 A4)')}</option>
+                  <option value={24}>24 {tx('كارت (3 صفحات A4)', 'cards (3 A4 sheets)', 'cartes (3 pages A4)', 'Karten (3 A4)', 'carte (3 A4)')}</option>
+                  <option value={50}>50 {tx('كارت (عمولة 15%)', 'cards (15% fee)', 'cartes (15% comm.)', 'Karten (15% Gebühr)', 'carte (15% comm.)')}</option>
+                  <option value={100}>100 {tx('كارت (عمولة 15%)', 'cards (15% fee)', 'cartes (15% comm.)', 'Karten (15% Gebühr)', 'carte (15% comm.)')}</option>
                 </select>
               </div>
 
               <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">السعر المطبوع على الكارت:</label>
+                <label className="block text-xs font-bold text-slate-700 mb-1">{tx('السعر المطبوع على الكارت:', 'Printed Card Price:', 'Prix imprimé :', 'Aufgedruckter Preis:', 'Prezzo stampato:')}</label>
                 <input
                   type="number"
                   value={voucherPrice}
@@ -2492,12 +2604,12 @@ export const AdminInstructorHub: React.FC<AdminInstructorHubProps> = ({
                   {isGeneratingVouchers ? (
                     <>
                       <RefreshCw className="w-4 h-4 animate-spin" />
-                      <span>جاري الخصم والإصدار...</span>
+                      <span>{tx('جاري الخصم والإصدار...', 'Issuing cards...', 'Émission...', 'Wird erstellt...', 'Emissione...')}</span>
                     </>
                   ) : (
                     <>
                       <Ticket className="w-4 h-4" />
-                      <span>إصدار الكروت وسداد العمولة ({totalCommissionAmount} ج.م)</span>
+                      <span>{tx(`إصدار الكروت وسداد العمولة (${totalCommissionAmount} ج.م)`, `Issue Cards & Pay Fee (${totalCommissionAmount} ${cp.currency})`, `Émettre (${totalCommissionAmount} ${cp.currency})`, `Ausgeben (${totalCommissionAmount} ${cp.currency})`, `Emetti (${totalCommissionAmount} ${cp.currency})`)}</span>
                     </>
                   )}
                 </button>
@@ -2511,7 +2623,7 @@ export const AdminInstructorHub: React.FC<AdminInstructorHubProps> = ({
               <div className="flex items-center justify-between pb-3 border-b border-gray-100 flex-wrap gap-2">
                 <div className="flex items-center gap-2">
                   <span className="font-black text-slate-900 text-sm">
-                    سجل الكروت الصادرة ({filteredVouchers.length} كارت):
+                    {tx(`سجل الكروت الصادرة (${filteredVouchers.length} كارت):`, `Issued Cards Log (${filteredVouchers.length}):`, `Journal des cartes (${filteredVouchers.length}) :`, `Kartenprotokoll (${filteredVouchers.length}):`, `Registro carte (${filteredVouchers.length}):`)}
                   </span>
                   
                   <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-xl text-xs font-bold">
@@ -2519,25 +2631,25 @@ export const AdminInstructorHub: React.FC<AdminInstructorHubProps> = ({
                       onClick={() => setVoucherFilter('all')}
                       className={`px-2.5 py-1 rounded-lg ${voucherFilter === 'all' ? 'bg-white shadow-2xs text-slate-900' : 'text-slate-500'}`}
                     >
-                      الكل ({generatedVouchers.length})
+                      {cp.filterAll} ({generatedVouchers.length})
                     </button>
                     <button
                       onClick={() => setVoucherFilter('active')}
                       className={`px-2.5 py-1 rounded-lg ${voucherFilter === 'active' ? 'bg-white shadow-2xs text-emerald-700' : 'text-slate-500'}`}
                     >
-                      النشطة ({activeVouchersCount})
+                      {tx('النشطة', 'Active', 'Actives', 'Aktiv', 'Attive')} ({activeVouchersCount})
                     </button>
                     <button
                       onClick={() => setVoucherFilter('used')}
                       className={`px-2.5 py-1 rounded-lg ${voucherFilter === 'used' ? 'bg-white shadow-2xs text-rose-700' : 'text-slate-500'}`}
                     >
-                      المستخدمة ({usedVouchersCount})
+                      {tx('المستخدمة', 'Used', 'Utilisées', 'Genutzt', 'Usate')} ({usedVouchersCount})
                     </button>
                     <button
                       onClick={() => setVoucherFilter('cancelled')}
                       className={`px-2.5 py-1 rounded-lg ${voucherFilter === 'cancelled' ? 'bg-white shadow-2xs text-gray-700' : 'text-slate-500'}`}
                     >
-                      الملغية والمستردة
+                      {tx('الملغية والمستردة', 'Cancelled & Refunded', 'Annulées et remboursées', 'Storniert & Erstattet', 'Annullate e rimborsate')}
                     </button>
                   </div>
                 </div>
@@ -2547,12 +2659,12 @@ export const AdminInstructorHub: React.FC<AdminInstructorHubProps> = ({
                   className="px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white font-black text-xs rounded-xl transition active:scale-95 cursor-pointer flex items-center gap-2"
                 >
                   {copiedAll ? <Check className="w-4 h-4 text-emerald-400" /> : <Copy className="w-4 h-4" />}
-                  <span>{copiedAll ? 'تم نسخ جميع الأكواد ✓' : 'نسخ الأكواد المعروضة'}</span>
+                  <span>{copiedAll ? tx('تم نسخ جميع الأكواد ✓', 'All Codes Copied ✓', 'Codes copiés ✓', 'Codes kopiert ✓', 'Codici copiati ✓') : tx('نسخ الأكواد المعروضة', 'Copy Displayed Codes', 'Copier les codes', 'Codes kopieren', 'Copia codici')}</span>
                 </button>
               </div>
 
               {filteredVouchers.length === 0 ? (
-                <div className="p-8 text-center text-slate-400">لا توجد كروت شحن مطابقة لهذا الفلتر.</div>
+                <div className="p-8 text-center text-slate-400">{tx('لا توجد كروت شحن مطابقة لهذا الفلتر.', 'No voucher cards match this filter.', 'Aucune carte correspondante.', 'Keine passenden Karten.', 'Nessuna carta corrispondente.')}</div>
               ) : (
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
                   {filteredVouchers.map((v, idx) => {
@@ -2573,7 +2685,11 @@ export const AdminInstructorHub: React.FC<AdminInstructorHubProps> = ({
                         <div>
                           <span className={`font-mono font-black text-sm block ${isCancelled ? 'line-through text-gray-500' : ''}`}>{code}</span>
                           <span className="text-[10px] text-slate-500 font-sans">
-                            {isCancelled ? 'ملغي ومسترد للمحفظة' : (isUsed ? `مستخدم بواسطة: ${v.used_by || 'طالب'}` : `نشط • عمولة: ${v.commission_amount || 15} ج.م`)}
+                            {isCancelled
+                              ? tx('ملغي ومسترد للمحفظة', 'Cancelled & refunded', 'Annulée et remboursée', 'Storniert & erstattet', 'Annullata e rimborsata')
+                              : (isUsed
+                                ? `${tx('مستخدم بواسطة:', 'Used by:', 'Utilisée par :', 'Genutzt von:', 'Usata da:')} ${v.used_by || tx('طالب', 'Student', 'Élève', 'Schüler', 'Studente')}`
+                                : `${tx('نشط • عمولة:', 'Active • Fee:', 'Active • Comm. :', 'Aktiv • Gebühr:', 'Attiva • Comm.:')} ${v.commission_amount || 15} ${cp.currency}`)}
                           </span>
                         </div>
 
@@ -2581,10 +2697,10 @@ export const AdminInstructorHub: React.FC<AdminInstructorHubProps> = ({
                           <button
                             onClick={() => handleCancelVoucher(code)}
                             className="px-2.5 py-1.5 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-xl text-[10px] font-black transition flex items-center gap-1 cursor-pointer shrink-0"
-                            title="إلغاء الكارت واسترداد العمولة لمحفظتك خلال 24 ساعة"
+                            title={tx('إلغاء الكارت واسترداد العمولة لمحفظتك خلال 24 ساعة', 'Cancel card and refund fee within 24h', 'Annuler et rembourser sous 24h', 'Innerhalb von 24 Std. stornieren', 'Annulla e rimborsa entro 24h')}
                           >
                             <RotateCcw className="w-3 h-3" />
-                            <span>إلغاء واسترجاع</span>
+                            <span>{tx('إلغاء واسترجاع', 'Cancel & Refund', 'Annuler', 'Stornieren', 'Annulla')}</span>
                           </button>
                         )}
                       </div>
@@ -2609,15 +2725,15 @@ export const AdminInstructorHub: React.FC<AdminInstructorHubProps> = ({
                   💰
                 </div>
                 <div>
-                  <h3 className="font-black text-lg text-slate-900">المحفظة المالية والحساب الجاري</h3>
-                  <p className="text-xs text-slate-500">شحن فوري بالبوابات الإلكترونية، سحب الأرباح، ومتابعة العمولات</p>
+                  <h3 className="font-black text-lg text-slate-900">{cp.walletTitle}</h3>
+                  <p className="text-xs text-slate-500">{tx('شحن فوري بالبوابات الإلكترونية، سحب الأرباح، ومتابعة العمولات', 'Instant wallet top-up, profit withdrawals, and fee tracking', 'Rechargement instantané, retraits et suivi des commissions', 'Sofort-Aufladung, Auszahlungen und Gebührenverfolgung', 'Ricarica istantanea, prelievi e monitoraggio commissioni')}</p>
                 </div>
               </div>
 
               <div className="flex items-center gap-4">
-                <div className="text-right sm:text-left">
-                  <div className="text-xs text-slate-400 font-bold">الرصيد المتاح حالياً</div>
-                  <div className="text-3xl font-black text-emerald-600 font-mono">{walletBalance} <span className="text-sm font-sans">ج.م</span></div>
+                <div className="text-end">
+                  <div className="text-xs text-slate-400 font-bold">{tx('الرصيد المتاح حالياً', 'Available Balance', 'Solde disponible', 'Verfügbares Guthaben', 'Saldo disponibile')}</div>
+                  <div className="text-3xl font-black text-emerald-600 font-mono">{walletBalance} <span className="text-sm font-sans">{cp.currency}</span></div>
                 </div>
 
                 <div className="flex items-center gap-2">
@@ -2626,7 +2742,7 @@ export const AdminInstructorHub: React.FC<AdminInstructorHubProps> = ({
                     className="px-4 py-2.5 bg-emerald-600 hover:bg-emerald-500 text-white font-black text-xs rounded-xl shadow-md transition flex items-center gap-1.5 cursor-pointer"
                   >
                     <ArrowDownLeft className="w-4 h-4" />
-                    <span>شحن رصيد 💳</span>
+                    <span>{tx('شحن رصيد 💳', 'Top Up 💳', 'Recharger 💳', 'Aufladen 💳', 'Ricarica 💳')}</span>
                   </button>
 
                   <button
@@ -2634,7 +2750,7 @@ export const AdminInstructorHub: React.FC<AdminInstructorHubProps> = ({
                     className="px-4 py-2.5 bg-slate-900 hover:bg-slate-800 text-white font-black text-xs rounded-xl shadow-md transition flex items-center gap-1.5 cursor-pointer"
                   >
                     <ArrowUpRight className="w-4 h-4" />
-                    <span>سحب الأرباح 🚀</span>
+                    <span>{tx('سحب الأرباح 🚀', 'Withdraw 🚀', 'Retirer 🚀', 'Auszahlen 🚀', 'Preleva 🚀')}</span>
                   </button>
                 </div>
               </div>
@@ -2643,21 +2759,21 @@ export const AdminInstructorHub: React.FC<AdminInstructorHubProps> = ({
             {/* 🛡️ EL MAESTRO AXIS 3: 85% INSTRUCTOR REVENUE LEDGER */}
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 p-4 bg-emerald-50/50 border border-emerald-200/80 rounded-2xl text-xs">
               <div className="space-y-0.5">
-                <span className="text-[10px] text-emerald-800 font-bold block">إجمالي مبيعات مقرراتك</span>
+                <span className="text-[10px] text-emerald-800 font-bold block">{tx('إجمالي مبيعات مقرراتك', 'Total Course Sales', 'Ventes totales', 'Gesamtumsatz', 'Vendite totali')}</span>
                 <span className="text-xl font-black text-slate-900 font-mono">
-                  {instructorWallet?.totalEarnings || Math.round(walletBalance * 1.18)} <span className="text-[10px] font-sans">ج.م</span>
+                  {instructorWallet?.totalEarnings || Math.round(walletBalance * 1.18)} <span className="text-[10px] font-sans">{cp.currency}</span>
                 </span>
               </div>
               <div className="space-y-0.5">
-                <span className="text-[10px] text-emerald-800 font-bold block">عمولة المنصة الثابتة (15%)</span>
+                <span className="text-[10px] text-emerald-800 font-bold block">{tx('عمولة المنصة الثابتة (15%)', 'Fixed Platform Fee (15%)', 'Commission plateforme (15%)', 'Plattformgebühr (15%)', 'Commissione piattaforma (15%)')}</span>
                 <span className="text-xl font-black text-slate-500 font-mono">
-                  {instructorWallet?.totalEarnings ? Math.round(instructorWallet.totalEarnings * (instructorWallet.platformFeePercent / 100)) : Math.round(walletBalance * 0.15)} <span className="text-[10px] font-sans">ج.م</span>
+                  {instructorWallet?.totalEarnings ? Math.round(instructorWallet.totalEarnings * (instructorWallet.platformFeePercent / 100)) : Math.round(walletBalance * 0.15)} <span className="text-[10px] font-sans">{cp.currency}</span>
                 </span>
               </div>
               <div className="space-y-0.5">
-                <span className="text-[10px] text-emerald-800 font-bold block">صافي أرباحك الصافية (85%)</span>
+                <span className="text-[10px] text-emerald-800 font-bold block">{tx('صافي أرباحك الصافية (85%)', 'Your Net Earnings (85%)', 'Revenus nets (85%)', 'Nettoeinnahmen (85%)', 'Guadagni netti (85%)')}</span>
                 <span className="text-xl font-black text-emerald-700 font-mono">
-                  {instructorWallet?.availableBalance || walletBalance} <span className="text-[10px] font-sans">ج.م مؤكدة</span>
+                  {instructorWallet?.availableBalance || walletBalance} <span className="text-[10px] font-sans">{cp.currency} {tx('مؤكدة', 'confirmed', 'confirmés', 'bestätigt', 'confermati')}</span>
                 </span>
               </div>
             </div>
@@ -2668,7 +2784,7 @@ export const AdminInstructorHub: React.FC<AdminInstructorHubProps> = ({
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-2">
                     <ShieldCheck className="w-5 h-5 text-indigo-600" />
-                    <h4 className="font-black text-sm text-slate-900">مركز مراجعة واعتماد طلبات السحب للمدرسين</h4>
+                    <h4 className="font-black text-sm text-slate-900">{tx('مركز مراجعة واعتماد طلبات السحب للمدرسين', 'Instructor Withdrawal Requests Center', 'Centre des demandes de retrait', 'Auszahlungsanträge der Lehrkräfte', 'Centro richieste di prelievo')}</h4>
                   </div>
                   <button
                     onClick={loadWithdrawals}
@@ -2676,13 +2792,13 @@ export const AdminInstructorHub: React.FC<AdminInstructorHubProps> = ({
                     className="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs rounded-xl transition flex items-center gap-1 cursor-pointer"
                   >
                     <RefreshCw className={`w-3.5 h-3.5 ${isLoadingWithdrawals ? 'animate-spin text-indigo-600' : ''}`} />
-                    <span>تحديث الطلبات</span>
+                    <span>{tx('تحديث الطلبات', 'Refresh Requests', 'Actualiser', 'Aktualisieren', 'Aggiorna')}</span>
                   </button>
                 </div>
 
                 {withdrawalsList.length === 0 ? (
                   <div className="p-6 text-center text-slate-400 bg-slate-50 rounded-2xl text-xs">
-                    لا توجد طلبات سحب معلقة أو مسجلة حالياً.
+                    {tx('لا توجد طلبات سحب معلقة أو مسجلة حالياً.', 'No pending or recorded withdrawal requests.', 'Aucune demande de retrait.', 'Keine Auszahlungsanträge.', 'Nessuna richiesta di prelievo.')}
                   </div>
                 ) : (
                   <div className="border border-slate-200 rounded-2xl overflow-hidden bg-white">
@@ -2697,15 +2813,15 @@ export const AdminInstructorHub: React.FC<AdminInstructorHubProps> = ({
                           <div key={w.id} className="p-4 space-y-2.5">
                             <div className="flex items-center justify-between">
                               <span className="font-bold text-xs text-slate-900">
-                                {w.profiles?.full_name || w.user_name || w.user_email || 'معلم'}
+                                {w.profiles?.full_name || w.user_name || w.user_email || cp.defaultTeacher}
                               </span>
                               <span className="font-mono font-black text-emerald-600 text-sm">
-                                {w.amount} ج.م
+                                {w.amount} {cp.currency}
                               </span>
                             </div>
 
                             <div className="text-[11px] text-slate-600 flex items-center justify-between">
-                              <span>{w.payout_method === 'vodafone_cash' ? '📱 فودافون كاش' : (w.payout_method === 'instapay' ? '⚡ إنستاباي' : '🏛️ تحويل بنكي')}</span>
+                              <span>{w.payout_method === 'vodafone_cash' ? tx('📱 فودافون كاش', '📱 Vodafone Cash', '📱 Vodafone Cash', '📱 Vodafone Cash', '📱 Vodafone Cash') : (w.payout_method === 'instapay' ? '⚡ InstaPay' : tx('🏛️ تحويل بنكي', '🏛️ Bank Transfer', '🏛️ Virement', '🏛️ Banküberweisung', '🏛️ Bonifico'))}</span>
                               <span className="font-mono bg-slate-50 px-2 py-0.5 rounded border border-slate-200">{w.payout_details}</span>
                             </div>
 
@@ -2713,7 +2829,7 @@ export const AdminInstructorHub: React.FC<AdminInstructorHubProps> = ({
                               <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
                                 isApproved ? 'bg-emerald-100 text-emerald-800' : (isRejected ? 'bg-rose-100 text-rose-800' : 'bg-amber-100 text-amber-800')
                               }`}>
-                                {isApproved ? '✓ تم التحويل' : (isRejected ? '✕ مرفوض' : '⏳ قيد المراجعة')}
+                                {isApproved ? tx('✓ تم التحويل', '✓ Transferred', '✓ Transféré', '✓ Überwiesen', '✓ Trasferito') : (isRejected ? tx('✕ مرفوض', '✕ Rejected', '✕ Refusé', '✕ Abgelehnt', '✕ Rifiutato') : cp.statusPending)}
                               </span>
 
                               {isPending && (
@@ -2722,13 +2838,13 @@ export const AdminInstructorHub: React.FC<AdminInstructorHubProps> = ({
                                     onClick={() => handleApproveWithdrawal(w.id)}
                                     className="px-2.5 py-1 bg-emerald-600 text-white rounded-lg text-xs font-bold"
                                   >
-                                    اعتماد ✓
+                                    {tx('اعتماد ✓', 'Approve ✓', 'Approuver ✓', 'Genehmigen ✓', 'Approva ✓')}
                                   </button>
                                   <button
                                     onClick={() => handleRejectWithdrawal(w.id)}
                                     className="px-2 py-1 bg-rose-50 text-rose-700 border border-rose-200 rounded-lg text-xs font-bold"
                                   >
-                                    رفض
+                                    {tx('رفض', 'Reject', 'Refuser', 'Ablehnen', 'Rifiuta')}
                                   </button>
                                 </div>
                               )}
@@ -2740,16 +2856,16 @@ export const AdminInstructorHub: React.FC<AdminInstructorHubProps> = ({
 
                     {/* 💻 DESKTOP TABLE VIEW */}
                     <div className="hidden md:block overflow-x-auto">
-                      <table className="w-full text-right text-xs">
+                      <table className="w-full text-start text-xs">
                         <thead className="bg-slate-50 text-slate-600 font-black border-b border-slate-200">
                           <tr>
-                            <th className="py-3 px-4">المعلم / الحساب</th>
-                            <th className="py-3 px-4">المبلغ</th>
-                            <th className="py-3 px-4">طريقة الاستلام</th>
-                            <th className="py-3 px-4">بيانات التحويل</th>
-                            <th className="py-3 px-4">التاريخ</th>
-                            <th className="py-3 px-4">الحالة</th>
-                            <th className="py-3 px-4 text-center">الإجراءات</th>
+                            <th className="py-3 px-4">{tx('المعلم / الحساب', 'Instructor / Account', 'Enseignant / Compte', 'Lehrkraft / Konto', 'Docente / Account')}</th>
+                            <th className="py-3 px-4">{tx('المبلغ', 'Amount', 'Montant', 'Betrag', 'Importo')}</th>
+                            <th className="py-3 px-4">{tx('طريقة الاستلام', 'Method', 'Méthode', 'Methode', 'Metodo')}</th>
+                            <th className="py-3 px-4">{tx('بيانات التحويل', 'Transfer Details', 'Détails', 'Überweisungsdaten', 'Dettagli')}</th>
+                            <th className="py-3 px-4">{cp.dateCol}</th>
+                            <th className="py-3 px-4">{tx('الحالة', 'Status', 'Statut', 'Status', 'Stato')}</th>
+                            <th className="py-3 px-4 text-center">{tx('الإجراءات', 'Actions', 'Actions', 'Aktionen', 'Azioni')}</th>
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-slate-100">
@@ -2764,16 +2880,16 @@ export const AdminInstructorHub: React.FC<AdminInstructorHubProps> = ({
                                   {w.profiles?.full_name || w.user_name || w.user_email || w.profiles?.email || w.user_id?.substring(0, 8)}
                                 </td>
                                 <td className="py-3 px-4 font-black font-mono text-emerald-600 text-sm">
-                                  {w.amount} ج.م
+                                  {w.amount} {cp.currency}
                                 </td>
                                 <td className="py-3 px-4 text-slate-700 font-bold">
-                                  {w.payout_method === 'vodafone_cash' ? '📱 فودافون كاش / محفظة' : (w.payout_method === 'instapay' ? '⚡ إنستاباي' : '🏛️ تحويل بنكي')}
+                                  {w.payout_method === 'vodafone_cash' ? tx('📱 فودافون كاش / محفظة', '📱 Vodafone Cash / Wallet', '📱 Vodafone Cash', '📱 Vodafone Cash', '📱 Vodafone Cash') : (w.payout_method === 'instapay' ? '⚡ InstaPay' : tx('🏛️ تحويل بنكي', '🏛️ Bank Transfer', '🏛️ Virement', '🏛️ Banküberweisung', '🏛️ Bonifico'))}
                                 </td>
                                 <td className="py-3 px-4 font-mono text-slate-800 font-bold select-all bg-slate-50 rounded-lg px-2">
                                   {w.payout_details}
                                 </td>
                                 <td className="py-3 px-4 text-slate-500 text-[11px]">
-                                  {w.created_at ? new Date(w.created_at).toLocaleDateString('ar-EG') : 'الآن'}
+                                  {w.created_at ? new Date(w.created_at).toLocaleDateString(dateLocale) : tx('الآن', 'Now', 'Maintenant', 'Jetzt', 'Ora')}
                                 </td>
                                 <td className="py-3 px-4">
                                   <span className={`px-2.5 py-1 rounded-full text-[11px] font-black inline-flex items-center gap-1 ${
@@ -2781,10 +2897,10 @@ export const AdminInstructorHub: React.FC<AdminInstructorHubProps> = ({
                                       ? 'bg-emerald-100 text-emerald-800 border border-emerald-200' 
                                       : (isRejected ? 'bg-rose-100 text-rose-800 border border-rose-200' : 'bg-amber-100 text-amber-800 border border-amber-200 animate-pulse')
                                   }`}>
-                                    {isApproved ? '✓ تم الاعتماد والتحويل' : (isRejected ? '✕ تم الرفض' : '⏳ قيد المراجعة')}
+                                    {isApproved ? tx('✓ تم الاعتماد والتحويل', '✓ Approved & Transferred', '✓ Approuvé', '✓ Überwiesen', '✓ Approvato') : (isRejected ? tx('✕ تم الرفض', '✕ Rejected', '✕ Refusé', '✕ Abgelehnt', '✕ Rifiutato') : cp.statusPending)}
                                   </span>
                                   {w.reference_number && (
-                                    <div className="text-[10px] text-emerald-700 font-mono mt-1 font-bold">مرجع: {w.reference_number}</div>
+                                    <div className="text-[10px] text-emerald-700 font-mono mt-1 font-bold">{tx('مرجع:', 'Ref:', 'Réf :', 'Ref:', 'Rif:')} {w.reference_number}</div>
                                   )}
                                   {w.admin_notes && (
                                     <div className="text-[10px] text-slate-500 mt-0.5">{w.admin_notes}</div>
@@ -2796,21 +2912,21 @@ export const AdminInstructorHub: React.FC<AdminInstructorHubProps> = ({
                                       <button
                                         onClick={() => handleApproveWithdrawal(w.id)}
                                         className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-black shadow-xs transition cursor-pointer flex items-center gap-1"
-                                        title="اعتماد وتأكيد التحويل"
+                                        title={tx('اعتماد وتأكيد التحويل', 'Approve & Confirm Transfer', 'Approuver', 'Genehmigen', 'Approva')}
                                       >
-                                        <span>اعتماد ✓</span>
+                                        <span>{tx('اعتماد ✓', 'Approve ✓', 'Approuver ✓', 'Genehmigen ✓', 'Approva ✓')}</span>
                                       </button>
                                       <button
                                         onClick={() => handleRejectWithdrawal(w.id)}
                                         className="px-2.5 py-1.5 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-xl text-xs font-black transition cursor-pointer"
-                                        title="رفض وإرجاع الرصيد للمحفظة"
+                                        title={tx('رفض وإرجاع الرصيد للمحفظة', 'Reject & Refund Balance', 'Refuser', 'Ablehnen', 'Rifiuta')}
                                       >
-                                        <span>رفض ✕</span>
+                                        <span>{tx('رفض ✕', 'Reject ✕', 'Refuser ✕', 'Ablehnen ✕', 'Rifiuta ✕')}</span>
                                       </button>
                                     </div>
                                   ) : (
                                     <span className="text-[11px] font-bold text-slate-400 bg-slate-100 px-2.5 py-1 rounded-lg">
-                                      {isApproved ? 'معتمد ومحوّل ✓' : 'مرفوض ✕'}
+                                      {isApproved ? tx('معتمد ومحوّل ✓', 'Approved ✓', 'Approuvé ✓', 'Genehmigt ✓', 'Approvato ✓') : tx('مرفوض ✕', 'Rejected ✕', 'Refusé ✕', 'Abgelehnt ✕', 'Rifiutato ✕')}
                                     </span>
                                   )}
                                 </td>
@@ -2828,14 +2944,14 @@ export const AdminInstructorHub: React.FC<AdminInstructorHubProps> = ({
                   <div className="flex items-center gap-2 pb-2 border-b border-white/10">
                     <DollarSign className="w-5 h-5 text-indigo-400" />
                     <div>
-                      <h4 className="font-black text-sm text-white">تسوية وتعديل رصيد محفظة مستخدم يدوياً</h4>
-                      <p className="text-[11px] text-slate-300">يمكنك كمسؤول المنصة إضافة مكافأة أو خصم رصيد لأي بريد إلكتروني مسجل مع تسجيل السبب فورياً.</p>
+                      <h4 className="font-black text-sm text-white">{tx('تسوية وتعديل رصيد محفظة مستخدم يدوياً', 'Manual User Wallet Adjustment', 'Ajustement manuel du solde', 'Manuelle Guthaben-Anpassung', 'Regolazione manuale saldo')}</h4>
+                      <p className="text-[11px] text-slate-300">{tx('يمكنك كمسؤول المنصة إضافة مكافأة أو خصم رصيد لأي بريد إلكتروني مسجل مع تسجيل السبب فورياً.', 'As admin, credit or debit any registered user email with an instant audit reason.', 'Créditez ou débitez tout compte enregistré.', 'Guthaben für registrierte E-Mails anpassen.', 'Accredita o addebita qualsiasi account registrato.')}</p>
                     </div>
                   </div>
 
                   <form onSubmit={handleAdjustCreditSubmit} className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-end">
                     <div className="sm:col-span-4">
-                      <label className="block text-[11px] font-bold text-slate-300 mb-1">البريد الإلكتروني للمستخدم:</label>
+                      <label className="block text-[11px] font-bold text-slate-300 mb-1">{tx('البريد الإلكتروني للمستخدم:', 'User Email:', 'E-mail utilisateur :', 'Benutzer-E-Mail:', 'Email utente:')}</label>
                       <input
                         type="email"
                         required
@@ -2847,19 +2963,19 @@ export const AdminInstructorHub: React.FC<AdminInstructorHubProps> = ({
                     </div>
 
                     <div className="sm:col-span-2">
-                      <label className="block text-[11px] font-bold text-slate-300 mb-1">نوع العملية:</label>
+                      <label className="block text-[11px] font-bold text-slate-300 mb-1">{tx('نوع العملية:', 'Operation Type:', 'Type :', 'Vorgang:', 'Tipo:')}</label>
                       <select
                         value={adminCreditType}
                         onChange={(e) => setAdminCreditType(e.target.value as any)}
                         className="w-full px-3 py-2 bg-slate-800 border border-white/20 rounded-xl text-xs font-bold text-white outline-none cursor-pointer"
                       >
-                        <option value="credit">➕ شحن / إيداع</option>
-                        <option value="debit">➖ خصم / تسوية</option>
+                        <option value="credit">{tx('➕ شحن / إيداع', '➕ Credit / Deposit', '➕ Crédit', '➕ Gutschrift', '➕ Accredito')}</option>
+                        <option value="debit">{tx('➖ خصم / تسوية', '➖ Debit / Deduct', '➖ Débit', '➖ Abzug', '➖ Addebito')}</option>
                       </select>
                     </div>
 
                     <div className="sm:col-span-2">
-                      <label className="block text-[11px] font-bold text-slate-300 mb-1">المبلغ (ج.م):</label>
+                      <label className="block text-[11px] font-bold text-slate-300 mb-1">{tx(`المبلغ (${cp.currency}):`, `Amount (${cp.currency}):`, `Montant (${cp.currency}) :`, `Betrag (${cp.currency}):`, `Importo (${cp.currency}):`)}</label>
                       <input
                         type="number"
                         min="1"
@@ -2871,13 +2987,13 @@ export const AdminInstructorHub: React.FC<AdminInstructorHubProps> = ({
                     </div>
 
                     <div className="sm:col-span-3">
-                      <label className="block text-[11px] font-bold text-slate-300 mb-1">سبب المعاملة:</label>
+                      <label className="block text-[11px] font-bold text-slate-300 mb-1">{tx('سبب المعاملة:', 'Reason:', 'Motif :', 'Grund:', 'Motivo:')}</label>
                       <input
                         type="text"
                         required
                         value={adminCreditReason}
                         onChange={(e) => setAdminCreditReason(e.target.value)}
-                        placeholder="مكافأة تميز / تسوية رصيد"
+                        placeholder={tx('مكافأة تميز / تسوية رصيد', 'Bonus / Balance adjustment', 'Bonus / Ajustement', 'Bonus / Anpassung', 'Bonus / Regolazione')}
                         className="w-full px-3 py-2 bg-white/10 border border-white/20 rounded-xl text-xs font-bold text-white placeholder:text-slate-400 focus:bg-white/20 outline-none"
                       />
                     </div>
@@ -2887,9 +3003,9 @@ export const AdminInstructorHub: React.FC<AdminInstructorHubProps> = ({
                         type="submit"
                         disabled={isAdjustingCredit}
                         className="w-full py-2 bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-xs rounded-xl shadow-md transition disabled:opacity-50 cursor-pointer flex items-center justify-center"
-                        title="تنفيذ التسوية وتحديث الرصيد"
+                        title={tx('تنفيذ التسوية وتحديث الرصيد', 'Apply adjustment', 'Appliquer', 'Anwenden', 'Applica')}
                       >
-                        {isAdjustingCredit ? '...' : 'تنفيذ ✓'}
+                        {isAdjustingCredit ? '...' : tx('تنفيذ ✓', 'Apply ✓', 'Valider ✓', 'Anwenden ✓', 'Applica ✓')}
                       </button>
                     </div>
                   </form>
@@ -2903,7 +3019,7 @@ export const AdminInstructorHub: React.FC<AdminInstructorHubProps> = ({
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-2">
                     <Clock className="w-5 h-5 text-indigo-600" />
-                    <h4 className="font-black text-sm text-slate-900">متابعة طلبات سحب الأرباح الخاصة بي</h4>
+                    <h4 className="font-black text-sm text-slate-900">{tx('متابعة طلبات سحب الأرباح الخاصة بي', 'My Withdrawal Requests', 'Mes demandes de retrait', 'Meine Auszahlungsanträge', 'Le mie richieste di prelievo')}</h4>
                   </div>
                   <button
                     onClick={loadWithdrawals}
@@ -2911,13 +3027,13 @@ export const AdminInstructorHub: React.FC<AdminInstructorHubProps> = ({
                     className="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs rounded-xl transition flex items-center gap-1 cursor-pointer"
                   >
                     <RefreshCw className={`w-3.5 h-3.5 ${isLoadingWithdrawals ? 'animate-spin text-indigo-600' : ''}`} />
-                    <span>تحديث</span>
+                    <span>{tx('تحديث', 'Refresh', 'Actualiser', 'Aktualisieren', 'Aggiorna')}</span>
                   </button>
                 </div>
 
                 {withdrawalsList.length === 0 ? (
                   <div className="p-6 text-center text-slate-400 bg-slate-50 rounded-2xl text-xs">
-                    لم تقم بتقديم أي طلبات سحب أرباح حتى الآن.
+                    {tx('لم تقم بتقديم أي طلبات سحب أرباح حتى الآن.', 'No withdrawal requests submitted yet.', 'Aucune demande soumise.', 'Noch keine Auszahlungsanträge.', 'Nessuna richiesta inviata.')}
                   </div>
                 ) : (
                   <div className="divide-y divide-slate-100 border border-slate-200 rounded-2xl overflow-hidden bg-white">
@@ -2964,29 +3080,29 @@ export const AdminInstructorHub: React.FC<AdminInstructorHubProps> = ({
 
             {/* WALLET TRANSACTIONS TABLE */}
             <div className="space-y-3 pt-6 border-t border-gray-100">
-              <h4 className="font-black text-sm text-slate-900">سجل المعاملات والتحويلات المالية</h4>
+              <h4 className="font-black text-sm text-slate-900">{tx('سجل المعاملات والتحويلات المالية', 'Transactions & Transfers Log', 'Journal des transactions', 'Transaktionsprotokoll', 'Registro transazioni')}</h4>
               {walletTransactions.length === 0 ? (
                 <div className="p-8 text-center text-slate-400 bg-slate-50 rounded-2xl">
-                  لا توجد حركات سحب أو إيداع مسجلة في المحفظة حتى الآن.
+                  {tx('لا توجد حركات سحب أو إيداع مسجلة في المحفظة حتى الآن.', 'No wallet transactions recorded yet.', 'Aucune transaction enregistrée.', 'Keine Transaktionen vorhanden.', 'Nessuna transazione registrata.')}
                 </div>
               ) : (
                 <div className="divide-y divide-gray-100">
-                  {walletTransactions.map((tx, idx) => (
+                  {walletTransactions.map((wt, idx) => (
                     <div key={idx} className="py-3.5 flex items-center justify-between text-xs font-bold">
                       <div className="flex items-center gap-2.5">
                         <span className={`px-2 py-0.5 rounded-md text-[10px] ${
-                          tx.transaction_type === 'refund' 
+                          wt.transaction_type === 'refund' 
                             ? 'bg-emerald-100 text-emerald-800' 
-                            : (tx.transaction_type === 'deposit' 
+                            : (wt.transaction_type === 'deposit' 
                               ? 'bg-teal-100 text-teal-800' 
                               : 'bg-rose-100 text-rose-800')
                         }`}>
-                          {tx.transaction_type === 'refund' ? 'استرداد عمولة' : (tx.transaction_type === 'deposit' ? 'إيداع وشحن' : 'سحب أرباح')}
+                          {wt.transaction_type === 'refund' ? tx('استرداد عمولة', 'Fee Refund', 'Remboursement', 'Rückerstattung', 'Rimborso') : (wt.transaction_type === 'deposit' ? tx('إيداع وشحن', 'Deposit / Top-up', 'Dépôt', 'Einzahlung', 'Deposito') : tx('سحب أرباح', 'Withdrawal', 'Retrait', 'Auszahlung', 'Prelievo'))}
                         </span>
-                        <span className="text-slate-900">{tx.description || 'معاملة مالية'}</span>
+                        <span className="text-slate-900">{wt.description || tx('معاملة مالية', 'Financial Transaction', 'Transaction', 'Transaktion', 'Transazione')}</span>
                       </div>
-                      <div className={`font-mono font-black ${tx.transaction_type === 'withdrawal' ? 'text-rose-600' : 'text-emerald-700'}`}>
-                        {tx.transaction_type === 'withdrawal' ? `-${tx.amount}` : `+${tx.amount}`} ج.م
+                      <div className={`font-mono font-black ${wt.transaction_type === 'withdrawal' ? 'text-rose-600' : 'text-emerald-700'}`}>
+                        {wt.transaction_type === 'withdrawal' ? `-${wt.amount}` : `+${wt.amount}`} {cp.currency}
                       </div>
                     </div>
                   ))}
@@ -3004,7 +3120,7 @@ export const AdminInstructorHub: React.FC<AdminInstructorHubProps> = ({
             <div className="flex items-center justify-between pb-3 border-b border-slate-100">
               <div className="flex items-center gap-2">
                 <Wallet className="w-5 h-5 text-emerald-600" />
-                <h3 className="font-black text-slate-900 text-base">شحن رصيد المحفظة الفوري</h3>
+                <h3 className="font-black text-slate-900 text-base">{tx('شحن رصيد المحفظة الفوري', 'Instant Wallet Top-Up', 'Rechargement instantané', 'Sofort-Aufladung', 'Ricarica istantanea')}</h3>
               </div>
               <button
                 onClick={() => setIsRechargeModalOpen(false)}
@@ -3016,7 +3132,7 @@ export const AdminInstructorHub: React.FC<AdminInstructorHubProps> = ({
 
             <form onSubmit={handleRechargeSubmit} className="space-y-4">
               <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1.5">اختر أو اكتب مبلغ الشحن (ج.م):</label>
+                <label className="block text-xs font-bold text-slate-700 mb-1.5">{tx(`اختر أو اكتب مبلغ الشحن (${cp.currency}):`, `Select or enter top-up amount (${cp.currency}):`, `Montant (${cp.currency}) :`, `Betrag (${cp.currency}):`, `Importo (${cp.currency}):`)}</label>
                 <div className="grid grid-cols-4 gap-2 mb-2">
                   {[50, 100, 200, 500].map(amt => (
                     <button
@@ -3029,7 +3145,7 @@ export const AdminInstructorHub: React.FC<AdminInstructorHubProps> = ({
                           : 'bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100'
                       }`}
                     >
-                      {amt} ج.م
+                      {amt} {cp.currency}
                     </button>
                   ))}
                 </div>
@@ -3044,14 +3160,14 @@ export const AdminInstructorHub: React.FC<AdminInstructorHubProps> = ({
               </div>
 
               <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1.5">طريقة الدفع والشحن المعتمدة:</label>
+                <label className="block text-xs font-bold text-slate-700 mb-1.5">{tx('طريقة الدفع والشحن المعتمدة:', 'Approved Payment Method:', 'Mode de paiement :', 'Zahlungsmethode:', 'Metodo di pagamento:')}</label>
                 <div className="p-3 bg-rose-50 border border-rose-200 rounded-2xl flex items-center gap-3">
                   <div className="w-10 h-10 rounded-xl bg-rose-600 text-white flex items-center justify-center font-black">
                     <Smartphone className="w-5 h-5" />
                   </div>
                   <div>
-                    <h5 className="font-black text-xs text-rose-950">المحافظ الإلكترونية (فودافون / أورنج / اتصالات / وي كاش)</h5>
-                    <p className="text-[11px] text-rose-800">الدفع المباشر الفوري وإضافة الرصيد لمحفظتك في ثوانٍ 📱</p>
+                    <h5 className="font-black text-xs text-rose-950">{tx('المحافظ الإلكترونية (فودافون / أورنج / اتصالات / وي كاش)', 'Mobile Wallets (Vodafone / Orange / Etisalat / WE Cash)', 'Portefeuilles mobiles', 'Mobile Wallets', 'Portafogli mobili')}</h5>
+                    <p className="text-[11px] text-rose-800">{tx('الدفع المباشر الفوري وإضافة الرصيد لمحفظتك في ثوانٍ 📱', 'Instant direct payment credited in seconds 📱', 'Paiement direct instantané 📱', 'Sofortige Gutschrift 📱', 'Pagamento istantaneo in secondi 📱')}</p>
                   </div>
                 </div>
               </div>
@@ -3062,14 +3178,14 @@ export const AdminInstructorHub: React.FC<AdminInstructorHubProps> = ({
                   onClick={() => setIsRechargeModalOpen(false)}
                   className="px-4 py-2.5 bg-slate-100 text-slate-700 rounded-xl text-xs font-bold"
                 >
-                  إلغاء
+                  {tx('إلغاء', 'Cancel', 'Annuler', 'Abbrechen', 'Annulla')}
                 </button>
                 <button
                   type="submit"
                   disabled={isProcessingRecharge}
                   className="px-6 py-2.5 bg-rose-600 hover:bg-rose-500 text-white rounded-xl text-xs font-black shadow-md transition disabled:opacity-50 cursor-pointer"
                 >
-                  {isProcessingRecharge ? 'جاري التوجيه للدفع...' : `تأكيد شحن (${rechargeAmount} ج.م) بـ فودافون كاش ✓`}
+                  {isProcessingRecharge ? tx('جاري التوجيه للدفع...', 'Redirecting to payment...', 'Redirection...', 'Weiterleitung...', 'Reindirizzamento...') : tx(`تأكيد شحن (${rechargeAmount} ج.م) بـ فودافون كاش ✓`, `Confirm Top-Up (${rechargeAmount} ${cp.currency}) ✓`, `Confirmer (${rechargeAmount} ${cp.currency}) ✓`, `Aufladung bestätigen (${rechargeAmount} ${cp.currency}) ✓`, `Conferma ricarica (${rechargeAmount} ${cp.currency}) ✓`)}
                 </button>
               </div>
             </form>
@@ -3085,7 +3201,7 @@ export const AdminInstructorHub: React.FC<AdminInstructorHubProps> = ({
             <div className="flex items-center justify-between pb-3 border-b border-slate-100">
               <div className="flex items-center gap-2">
                 <ArrowUpRight className="w-5 h-5 text-indigo-600" />
-                <h3 className="font-black text-slate-900 text-base">طلب سحب الأرباح من المحفظة</h3>
+                <h3 className="font-black text-slate-900 text-base">{tx('طلب سحب الأرباح من المحفظة', 'Request Wallet Withdrawal', 'Demande de retrait', 'Auszahlung anfordern', 'Richiedi prelievo')}</h3>
               </div>
               <button
                 onClick={() => setIsWithdrawModalOpen(false)}
@@ -3098,7 +3214,7 @@ export const AdminInstructorHub: React.FC<AdminInstructorHubProps> = ({
             <form onSubmit={handleWithdrawSubmit} className="space-y-4">
               <div>
                 <label className="block text-xs font-bold text-slate-700 mb-1">
-                  المبلغ المطلوب سحبه (الرصيد المتاح: <strong>{walletBalance} ج.م</strong>):
+                  {tx('المبلغ المطلوب سحبه (الرصيد المتاح:', 'Amount to withdraw (Available:', 'Montant à retirer (Disponible :', 'Auszahlungsbetrag (Verfügbar:', 'Importo da prelevare (Disponibile:')} <strong>{walletBalance} {cp.currency}</strong>):
                 </label>
                 <input
                   type="number"
@@ -3112,20 +3228,20 @@ export const AdminInstructorHub: React.FC<AdminInstructorHubProps> = ({
               </div>
 
               <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">طريقة استلام الأرباح:</label>
+                <label className="block text-xs font-bold text-slate-700 mb-1">{tx('طريقة استلام الأرباح:', 'Payout Method:', 'Méthode de retrait :', 'Auszahlungsmethode:', 'Metodo di prelievo:')}</label>
                 <select
                   value={withdrawMethod}
                   onChange={(e) => setWithdrawMethod(e.target.value as any)}
                   className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-900 focus:bg-white outline-none"
                 >
-                  <option value="vodafone_cash">📱 فودافون كاش / محافظ المحمول الإلكترونية</option>
-                  <option value="instapay">⚡ إنستاباي InstaPay</option>
+                  <option value="vodafone_cash">{tx('📱 فودافون كاش / محافظ المحمول الإلكترونية', '📱 Vodafone Cash / Mobile Wallets', '📱 Portefeuilles mobiles', '📱 Mobile Wallets', '📱 Portafogli mobili')}</option>
+                  <option value="instapay">⚡ InstaPay</option>
                 </select>
               </div>
 
               <div>
                 <label className="block text-xs font-bold text-slate-700 mb-1">
-                  {withdrawMethod === 'vodafone_cash' ? 'رقم محفظة الكاش (010 / 011 / 012 / 015):' : 'عنوان الدفع اللحظي (IPA / Mobile):'}
+                  {withdrawMethod === 'vodafone_cash' ? tx('رقم محفظة الكاش (010 / 011 / 012 / 015):', 'Mobile Wallet Number:', 'Numéro de portefeuille :', 'Wallet-Nummer:', 'Numero Wallet:') : tx('عنوان الدفع اللحظي (IPA / Mobile):', 'Instant Payment Address (IPA / Mobile):', 'Adresse InstaPay :', 'InstaPay-Adresse:', 'Indirizzo InstaPay:')}
                 </label>
                 <input
                   type="text"
@@ -3143,14 +3259,14 @@ export const AdminInstructorHub: React.FC<AdminInstructorHubProps> = ({
                   onClick={() => setIsWithdrawModalOpen(false)}
                   className="px-4 py-2.5 bg-slate-100 text-slate-700 rounded-xl text-xs font-bold"
                 >
-                  إلغاء
+                  {tx('إلغاء', 'Cancel', 'Annuler', 'Abbrechen', 'Annulla')}
                 </button>
                 <button
                   type="submit"
                   disabled={isProcessingWithdraw || walletBalance < withdrawAmount || withdrawAmount <= 0}
                   className="px-6 py-2.5 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-black shadow-md transition disabled:opacity-50 cursor-pointer"
                 >
-                  {isProcessingWithdraw ? 'جاري الإرسال...' : `تأكيد طلب سحب ${withdrawAmount} ج.م`}
+                  {isProcessingWithdraw ? tx('جاري الإرسال...', 'Submitting...', 'Envoi...', 'Wird gesendet...', 'Invio...') : tx(`تأكيد طلب سحب ${withdrawAmount} ج.م`, `Confirm Withdrawal (${withdrawAmount} ${cp.currency})`, `Confirmer retrait (${withdrawAmount} ${cp.currency})`, `Auszahlung bestätigen (${withdrawAmount} ${cp.currency})`, `Conferma prelievo (${withdrawAmount} ${cp.currency})`)}
                 </button>
               </div>
             </form>
@@ -3171,7 +3287,7 @@ export const AdminInstructorHub: React.FC<AdminInstructorHubProps> = ({
                   <div className="w-8 h-8 rounded-xl bg-purple-100 text-purple-700 flex items-center justify-center font-black">
                     🎬
                   </div>
-                  <h3 className="text-lg font-black text-slate-900">استوديو صناعة وتوليد الريلز التفاعلية (EduReels Engine)</h3>
+                  <h3 className="text-lg font-black text-slate-900">{cp.reelsTitle}</h3>
                 </div>
                 <p className="text-xs text-slate-500">
                   توليد فيديوهات ريلز تعليمية بنمط تيك توك 9:16 مع ترجمة كاريوكي حية، كروت منبثقة، واختبار فلاش تفاعلي لكل فصل.
@@ -3290,12 +3406,12 @@ export const AdminInstructorHub: React.FC<AdminInstructorHubProps> = ({
           <div className="bg-white border border-gray-200 rounded-3xl p-6 shadow-sm space-y-4">
             <h4 className="font-black text-slate-900 text-sm flex items-center gap-2">
               <Film className="w-4 h-4 text-purple-600" />
-              <span>فصول المذكرة والتحكم في إخراج وتوليد الريل ({selectedReelsBook?.chapters?.length || 0} فصول)</span>
+              <span>{tx(`فصول المذكرة والتحكم في إخراج وتوليد الريل (${selectedReelsBook?.chapters?.length || 0} فصول)`, `Course Chapters & Reel Production (${selectedReelsBook?.chapters?.length || 0})`, `Chapitres et production de Reels (${selectedReelsBook?.chapters?.length || 0})`, `Kapitel & Reel-Produktion (${selectedReelsBook?.chapters?.length || 0})`, `Capitoli e produzione Reel (${selectedReelsBook?.chapters?.length || 0})`)}</span>
             </h4>
 
             {(!selectedReelsBook?.chapters || selectedReelsBook.chapters.length === 0) ? (
               <div className="text-center py-12 text-slate-400 text-xs">
-                لا توجد فصول مسجلة في هذه المذكرة حالياً.
+                {tx('لا توجد فصول مسجلة في هذه المذكرة حالياً.', 'No chapters registered in this course yet.', 'Aucun chapitre disponible.', 'Keine Kapitel vorhanden.', 'Nessun capitolo registrato.')}
               </div>
             ) : (
               <div className="divide-y divide-gray-100">
@@ -3318,16 +3434,16 @@ export const AdminInstructorHub: React.FC<AdminInstructorHubProps> = ({
                           {reel ? (
                             <span className="px-2 py-0.5 bg-emerald-100 text-emerald-800 border border-emerald-200 rounded-md text-[10px] font-black flex items-center gap-1">
                               <CheckCircle2 className="w-3 h-3 text-emerald-600" />
-                              <span>ريل جاهز ({reel.duration_seconds || 45} ث)</span>
+                              <span>{tx(`ريل جاهز (${reel.duration_seconds || 45} ث)`, `Reel Ready (${reel.duration_seconds || 45}s)`, `Reel prêt (${reel.duration_seconds || 45}s)`, `Reel bereit (${reel.duration_seconds || 45}s)`, `Reel pronto (${reel.duration_seconds || 45}s)`)}</span>
                             </span>
                           ) : (
                             <span className="px-2 py-0.5 bg-slate-100 text-slate-600 rounded-md text-[10px] font-bold">
-                              لم يتم التوليد بعد
+                              {tx('لم يتم التوليد بعد', 'Not Generated Yet', 'Non généré', 'Noch nicht erstellt', 'Non ancora generato')}
                             </span>
                           )}
                         </div>
                         <p className="text-[11px] text-slate-500 line-clamp-1">
-                          {ch.content ? ch.content.substring(0, 100) + '...' : 'محتوى الفصل جاهز للمعالجة والتوليد التلقائي.'}
+                          {ch.content ? ch.content.substring(0, 100) + '...' : tx('محتوى الفصل جاهز للمعالجة والتوليد التلقائي.', 'Chapter content ready for automatic generation.', 'Contenu prêt pour la génération.', 'Kapitelinhalt bereit zur Generierung.', 'Contenuto pronto per la generazione.')}
                         </p>
                       </div>
 
@@ -3335,43 +3451,43 @@ export const AdminInstructorHub: React.FC<AdminInstructorHubProps> = ({
                       <div className="flex flex-wrap items-center gap-2.5 w-full md:w-auto justify-end">
                         {/* VOICE PICKER */}
                         <div className="flex items-center gap-1.5">
-                          <span className="text-[11px] font-bold text-slate-500">🎙️ الصوت:</span>
+                          <span className="text-[11px] font-bold text-slate-500">{tx('🎙️ الصوت:', '🎙️ Voice:', '🎙️ Voix :', '🎙️ Stimme:', '🎙️ Voce:')}</span>
                           <select
                             value={currentVoice}
                             onChange={(e) => setChapterVoices(prev => ({ ...prev, [ch.id]: e.target.value }))}
                             className="px-2.5 py-1.5 bg-indigo-50/80 border border-indigo-200 rounded-lg text-xs font-bold text-indigo-950 focus:bg-white outline-none cursor-pointer max-w-[160px] sm:max-w-none"
-                            title="اختيار المعلق الصوتي لهذا الفصل"
+                            title={tx('اختيار المعلق الصوتي لهذا الفصل', 'Select voiceover for this chapter', 'Choisir la voix', 'Stimme wählen', 'Seleziona voce')}
                           >
-                            <optgroup label="🌟 أصوات فائقة النقاء (Chirp 3 HD)">
-                              <option value="ar-XA-Chirp3-HD-Fenrir">🌟 صوت كريم (طبيعي وواضح)</option>
-                              <option value="ar-XA-Chirp3-HD-Aoede">🌟 صوت فرح (تعليمي وهادئ)</option>
-                              <option value="ar-XA-Chirp3-HD-Puck">🌟 صوت أحمد (حماسي وتفاعلي)</option>
-                              <option value="ar-XA-Chirp3-HD-Kore">🌟 صوت سارة (شرح مبسط)</option>
-                              <option value="ar-XA-Chirp3-HD-Charon">🌟 صوت أستاذ محمود (وقور ورزين)</option>
+                            <optgroup label="🌟 Chirp 3 HD">
+                              <option value="ar-XA-Chirp3-HD-Fenrir">🌟 Karim (Chirp 3 HD)</option>
+                              <option value="ar-XA-Chirp3-HD-Aoede">🌟 Farah (Chirp 3 HD)</option>
+                              <option value="ar-XA-Chirp3-HD-Puck">🌟 Ahmed (Chirp 3 HD)</option>
+                              <option value="ar-XA-Chirp3-HD-Kore">🌟 Sara (Chirp 3 HD)</option>
+                              <option value="ar-XA-Chirp3-HD-Charon">🌟 Mahmoud (Chirp 3 HD)</option>
                             </optgroup>
-                            <optgroup label="🎙️ أصوات طبيعية (Edge Neural)">
-                              <option value="ar-SA-HamedNeural">🇸🇦 حامد (سعودي فخم)</option>
-                              <option value="ar-EG-ShakirNeural">🇪🇬 شاكر (مصري دافئ)</option>
-                              <option value="ar-JO-TaimNeural">🇯🇴 تيم (أردني شبابي)</option>
-                              <option value="ar-EG-SalmaNeural">🇪🇬 سلمى (مصرية حيوية)</option>
-                              <option value="ar-SA-ZariyahNeural">🇸🇦 زارية (سعودية هادئة)</option>
-                              <option value="ar-AE-HamdanNeural">🇦🇪 حمدان (إماراتي متزن)</option>
+                            <optgroup label="🎙️ Edge Neural">
+                              <option value="ar-SA-HamedNeural">🇸🇦 Hamed (SA)</option>
+                              <option value="ar-EG-ShakirNeural">🇪🇬 Shakir (EG)</option>
+                              <option value="ar-JO-TaimNeural">🇯🇴 Taim (JO)</option>
+                              <option value="ar-EG-SalmaNeural">🇪🇬 Salma (EG)</option>
+                              <option value="ar-SA-ZariyahNeural">🇸🇦 Zariyah (SA)</option>
+                              <option value="ar-AE-HamdanNeural">🇦🇪 Hamdan (AE)</option>
                             </optgroup>
                           </select>
                         </div>
 
                         {/* STYLE PICKER */}
                         <div className="flex items-center gap-1.5">
-                          <span className="text-[11px] font-bold text-slate-500">الستايل:</span>
+                          <span className="text-[11px] font-bold text-slate-500">{tx('الستايل:', 'Style:', 'Style :', 'Stil:', 'Stile:')}</span>
                           <select
                             value={currentStyle}
                             onChange={(e) => setChapterStyles(prev => ({ ...prev, [ch.id]: e.target.value as EduReelStyle }))}
                             className="px-2.5 py-1.5 bg-slate-100 border border-slate-200 rounded-lg text-xs font-bold text-slate-800 focus:bg-white outline-none cursor-pointer"
                           >
-                            <option value="cyberpunk">⚡ سايبربانك (تكنولوجيا)</option>
-                            <option value="chalkboard">📐 سبورة (أكاديمي)</option>
-                            <option value="cinematic">🎬 سينمائي (وثائقي)</option>
-                            <option value="gamified">🎮 تفاعلي (جيمينج)</option>
+                            <option value="cyberpunk">{tx('⚡ سايبربانك (تكنولوجيا)', '⚡ Cyberpunk', '⚡ Cyberpunk', '⚡ Cyberpunk', '⚡ Cyberpunk')}</option>
+                            <option value="chalkboard">{tx('📐 سبورة (أكاديمي)', '📐 Chalkboard', '📐 Tableau noir', '📐 Tafel', '📐 Lavagna')}</option>
+                            <option value="cinematic">{tx('🎬 سينمائي (وثائقي)', '🎬 Cinematic', '🎬 Cinématique', '🎬 Kinematisch', '🎬 Cinematografico')}</option>
+                            <option value="gamified">{tx('🎮 تفاعلي (جيمينج)', '🎮 Gamified', '🎮 Gamifié', '🎮 Gamifiziert', '🎮 Gamificato')}</option>
                           </select>
                         </div>
 
@@ -3382,7 +3498,7 @@ export const AdminInstructorHub: React.FC<AdminInstructorHubProps> = ({
                             className="px-3 py-1.5 bg-purple-50 hover:bg-purple-100 text-purple-700 border border-purple-200 rounded-lg text-xs font-bold transition flex items-center gap-1 cursor-pointer"
                           >
                             <Play className="w-3.5 h-3.5 fill-purple-600 text-purple-600" />
-                            <span>معاينة</span>
+                            <span>{tx('معاينة', 'Preview', 'Aperçu', 'Vorschau', 'Anteprima')}</span>
                           </button>
                         )}
 
@@ -3392,17 +3508,17 @@ export const AdminInstructorHub: React.FC<AdminInstructorHubProps> = ({
                             onClick={() => handleDownloadReelVideo(reel, ch.title)}
                             disabled={exportingReelId === reel.id}
                             className="px-3 py-1.5 bg-gradient-to-r from-teal-50 to-emerald-50 hover:from-teal-100 hover:to-emerald-100 text-teal-800 border border-teal-200 rounded-lg text-xs font-bold transition flex items-center gap-1 cursor-pointer shadow-sm disabled:opacity-50"
-                            title="تنزيل فيديو الريل كاملاً بجودة عالية 1080p MP4"
+                            title={tx('تنزيل فيديو الريل كاملاً بجودة عالية 1080p MP4', 'Download 1080p MP4 Reel', 'Télécharger MP4', 'MP4 herunterladen', 'Scarica MP4')}
                           >
                             {exportingReelId === reel.id ? (
                               <>
                                 <RefreshCw className="w-3.5 h-3.5 animate-spin text-teal-600" />
-                                <span>جاري التصيير...</span>
+                                <span>{tx('جاري التصيير...', 'Rendering...', 'Rendu...', 'Rendering...', 'Rendering...')}</span>
                               </>
                             ) : (
                               <>
                                 <Download className="w-3.5 h-3.5 text-teal-600" />
-                                <span>تنزيل MP4</span>
+                                <span>{tx('تنزيل MP4', 'Download MP4', 'Télécharger MP4', 'MP4 laden', 'Scarica MP4')}</span>
                               </>
                             )}
                           </button>
@@ -3421,12 +3537,12 @@ export const AdminInstructorHub: React.FC<AdminInstructorHubProps> = ({
                           {isGeneratingThis ? (
                             <>
                               <RefreshCw className="w-3.5 h-3.5 animate-spin" />
-                              <span>جاري التوليد...</span>
+                              <span>{tx('جاري التوليد...', 'Generating...', 'Génération...', 'Wird erstellt...', 'Generazione...')}</span>
                             </>
                           ) : (
                             <>
                               <Sparkles className="w-3.5 h-3.5" />
-                              <span>{reel ? 'إعادة توليد AI' : 'توليد ريل AI ⚡'}</span>
+                              <span>{reel ? tx('إعادة توليد AI', 'Regenerate AI', 'Régénérer IA', 'KI neu generieren', 'Rigenera IA') : tx('توليد ريل AI ⚡', 'Generate AI Reel ⚡', 'Générer Reel IA ⚡', 'KI-Reel erstellen ⚡', 'Genera Reel IA ⚡')}</span>
                             </>
                           )}
                         </button>
@@ -3436,7 +3552,7 @@ export const AdminInstructorHub: React.FC<AdminInstructorHubProps> = ({
                           <button
                             onClick={() => handleDeleteReel(reel.id, ch.title)}
                             className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition cursor-pointer"
-                            title="حذف الريل"
+                            title={tx('حذف الريل', 'Delete Reel', 'Supprimer', 'Löschen', 'Elimina')}
                           >
                             <Trash2 className="w-4 h-4" />
                           </button>

@@ -19,6 +19,7 @@ if (typeof (globalThis as any).Path2D === 'undefined') {
 }
 
 import express from "express";
+import http from "http";
 import path from "path";
 import fs from "fs";
 import os from "os";
@@ -1835,7 +1836,7 @@ app.delete("/api/ebooks/:id", async (req, res) => {
   ebooks = ebooks.filter((e) => e.id !== bookId);
   saveEbooks(ebooks);
 
-  // 1. Delete associated reels from local reels.json
+  // 1. Delete associated reels from local reels.json & LumReels book-reals-jobs.json (+ local jobs + GCS)
   try {
     let allReels = loadReels();
     const prevCount = allReels.length;
@@ -1846,6 +1847,26 @@ app.delete("/api/ebooks/:id", async (req, res) => {
     }
   } catch (err) {
     console.warn("[Book Delete] Error cleaning local reels:", err);
+  }
+
+  try {
+    const allLumReels = loadBookRealsJobs();
+    const toDelete = allLumReels.filter((m) => m.bookId === bookId);
+    if (toDelete.length > 0) {
+      const remaining = allLumReels.filter((m) => m.bookId !== bookId);
+      saveBookRealsJobs(remaining);
+      for (const item of toDelete) {
+        try {
+          const jobFolder = path.join(process.cwd(), "reals", "jobs", item.jobId);
+          if (fs.existsSync(jobFolder)) {
+            fs.rmSync(jobFolder, { recursive: true, force: true });
+          }
+        } catch {}
+      }
+      console.log(`[Book Delete] Cascade removed ${toDelete.length} LumReels for book ${bookId}`);
+    }
+  } catch (err) {
+    console.warn("[Book Delete] Error cleaning LumReels:", err);
   }
 
   // 2. Delete associated reels and book from Supabase cloud database
@@ -4370,7 +4391,7 @@ export async function generateLessonVideoCore(params: {
 
     const defaultFormulaColor = (activeTheme === 'midnight') ? 'yellow' : '#1e3a8a';
 
-    const scenesJs = compileExplainrooScenesJs({ chapter, scriptData, isVertical, centerX, centerY, width, height, teacherBrandText, defaultFormulaColor, activeTheme, projDir, stagedAssets: stagedFigures, bookletPageCount: stagedFigures.length, stagedFigures, isShakhbata, esc, bidiEsc, sanitizeTexFormula });
+    const scenesJs = compileExplainrooScenesJs({ chapter, scriptData, bookLanguage: book?.language, isVertical, centerX, centerY, width, height, teacherBrandText, defaultFormulaColor, activeTheme, projDir, stagedAssets: stagedFigures, bookletPageCount: stagedFigures.length, stagedFigures, isShakhbata, esc, bidiEsc, sanitizeTexFormula });
     fs.writeFileSync(path.join(projDir, "scenes.js"), scenesJs);
 
     // 5. Synthesize high-purity Arabic audio with Google Cloud Chirp3-HD
@@ -4853,7 +4874,10 @@ export async function generateLessonVideoCore(params: {
 }
 
 function compileExplainrooScenesJs(opts: any): string {
-  const { chapter, scriptData, isVertical, centerX, centerY, width, height, teacherBrandText, defaultFormulaColor, activeTheme, projDir, stagedAssets, bookletPageCount, stagedFigures, isShakhbata, esc, bidiEsc, sanitizeTexFormula } = opts;
+  const { chapter, scriptData, bookLanguage, isVertical, centerX, centerY, width, height, teacherBrandText, defaultFormulaColor, activeTheme, projDir, stagedAssets, bookletPageCount, stagedFigures, isShakhbata, esc, bidiEsc, sanitizeTexFormula } = opts;
+    const _bookLang = String(bookLanguage || '').toLowerCase();
+    const _isAr = _bookLang ? _bookLang === 'ar' : /[\u0600-\u06FF]/.test(`${chapter?.title || ''} ${scriptData?.title || ''}`);
+    const tr = (arText: string, enText: string) => (_isAr ? arText : enText);
     let scenesJs = `// Auto-generated High-Fidelity Pedagogical Scenes for ${chapter.title}\n`;
     scenesJs += `function drawDynamicStickman(s, pose, o = {}) {\n`;
     scenesJs += `  const poseMap = {\n`;
@@ -5093,9 +5117,9 @@ function compileExplainrooScenesJs(opts: any): string {
             scenesJs += `    drawDynamicStickman(s, 'pointing', { id: 'stick_${sc.id}', x: ${isVertical ? (centerX + 340) : (centerX - 820)}, y: ${isVertical ? 360 : 540}, size: 210, at: 0.2 });\n`;
             scenesJs += `    s.focus('phys_crop_${sc.id}', { at: '#m1' });\n`;
 
-            const b0 = boxes[0] || { label: 'مصدر الحرارة والتسخين بالقاع', icon: heatIcon, color: 'orange' };
-            const b1 = boxes[1] || { label: 'تمدد السائل ونقصان الكثافة -> صعود لأعلى', icon: riseIcon, color: 'red' };
-            const b2 = boxes[2] || { label: 'تبريد السطح وزيادة الكثافة -> هبوط لأسفل', icon: sinkIcon, color: 'blue' };
+            const b0 = boxes[0] || { label: tr('مصدر الحرارة والتسخين بالقاع', 'Heat Source at Bottom'), icon: heatIcon, color: 'orange' };
+            const b1 = boxes[1] || { label: tr('تمدد السائل ونقصان الكثافة -> صعود لأعلى', 'Warm Fluid Expands & Rises'), icon: riseIcon, color: 'red' };
+            const b2 = boxes[2] || { label: tr('تبريد السطح وزيادة الكثافة -> هبوط لأسفل', 'Cool Fluid Contracts & Sinks'), icon: sinkIcon, color: 'blue' };
 
             const cardX = isVertical ? centerX : (centerX + 440);
             const cardW = isVertical ? 920 : 660;
@@ -5107,16 +5131,16 @@ function compileExplainrooScenesJs(opts: any): string {
 
             scenesJs += emitIconLabelBox(`${bidiEsc(b0.label)}`, { id: `p_box_0_${sc.id}`, x: cardX, y: `s.reserveTop(Math.max(${cardY1}, ${ppFormulaBottomExpr} + 80), 120)`, w: cardW, icon: ic0, color: 'orange', at: `'#m2'` });
             scenesJs += `    s.annotate('p_box_0_${sc.id}', { type: 'highlight', color: 'yellow', at: '#m2' });\n`;
-            scenesJs += `    s.arrow('phys_crop_${sc.id}', 'p_box_0_${sc.id}', { color: 'orange', label: 'بدء التسخين', labelSize: 26, bend: 0.14, at: '#m2' });\n`;
+            scenesJs += `    s.arrow('phys_crop_${sc.id}', 'p_box_0_${sc.id}', { color: 'orange', label: '${tr('بدء التسخين', 'Heating Starts')}', labelSize: 26, bend: 0.14, at: '#m2' });\n`;
 
             scenesJs += emitIconLabelBox(`${bidiEsc(b1.label)}`, { id: `p_box_1_${sc.id}`, x: cardX, y: isVertical ? 1280 : 630, w: cardW, icon: ic1, color: 'red', at: `'#m3'` });
-            scenesJs += `    s.arrow('p_box_0_${sc.id}', 'p_box_1_${sc.id}', { color: 'red', label: 'صعود السائل الساخن', labelSize: 26, at: '#m3' });\n`;
+            scenesJs += `    s.arrow('p_box_0_${sc.id}', 'p_box_1_${sc.id}', { color: 'red', label: '${tr('صعود السائل الساخن', 'Warm Fluid Rises')}', labelSize: 26, at: '#m3' });\n`;
 
             scenesJs += emitIconLabelBox(`${bidiEsc(b2.label)}`, { id: `p_box_2_${sc.id}`, x: cardX, y: isVertical ? 1500 : 840, w: cardW, icon: ic2, color: 'blue', at: `'#m4'` });
-            scenesJs += `    s.arrow('p_box_1_${sc.id}', 'p_box_2_${sc.id}', { color: 'blue', label: 'هبوط السائل البارد', labelSize: 26, at: '#m4' });\n`;
-            scenesJs += `    s.arrow('p_box_2_${sc.id}', 'p_box_0_${sc.id}', { color: 'orange', bend: 0.25, label: 'دورة الحمل الحراري', labelSize: 26, at: '#m5' });\n`;
+            scenesJs += `    s.arrow('p_box_1_${sc.id}', 'p_box_2_${sc.id}', { color: 'blue', label: '${tr('هبوط السائل البارد', 'Cool Fluid Sinks')}', labelSize: 26, at: '#m4' });\n`;
+            scenesJs += `    s.arrow('p_box_2_${sc.id}', 'p_box_0_${sc.id}', { color: 'orange', bend: 0.25, label: '${tr('دورة الحمل الحراري', 'Convection Cycle')}', labelSize: 26, at: '#m5' });\n`;
 
-            const takeaway = esc(sc.takeaway || boxes[3]?.label || 'الخلاصة الفيزيائية: تيارات الحمل تنقل الحرارة عبر حركة جزيئات المائع');
+            const takeaway = esc(sc.takeaway || boxes[3]?.label || tr('الخلاصة الفيزيائية: تيارات الحمل تنقل الحرارة عبر حركة جزيئات المائع', 'Takeaway: Convection currents transfer heat through fluid motion'));
             scenesJs += emitIconLabelBox(`${bidiEsc(takeaway)}`, { id: `p_take_${sc.id}`, x: centerX, y: isVertical ? 1500 : 880, w: isVertical ? 920 : 1060, icon: cycleIcon, color: 'teal', at: `'#m6'` });
             scenesJs += `    s.annotate('p_take_${sc.id}', { type: 'circle', color: 'teal', padding: 18, at: '#m7' });\n`;
             scenesJs += `    s.focus('p_take_${sc.id}', { at: '#m8' });\n`;
@@ -5124,9 +5148,9 @@ function compileExplainrooScenesJs(opts: any): string {
             // Layout B: Dynamic physical cycle diagram (Heat Source -> Rising Current -> Cooling -> Sinking Current -> Circulation)
             scenesJs += `    drawDynamicStickman(s, 'pointing', { id: 'stick_${sc.id}', x: ${isVertical ? (centerX + 340) : (centerX - 740)}, y: ${isVertical ? 360 : 540}, size: 220, at: 0.2 });\n`;
 
-            const bHeat = boxes[0] || { label: 'مصدر الحرارة والتسخين بالقاع', icon: 'flame', color: 'orange' };
-            const bRise = boxes[1] || { label: 'سائل ساخن: يتمدد وتقل كثافته فيرتفع لأعلى', icon: 'arrow-up', color: 'red' };
-            const bSink = boxes[2] || { label: 'سائل بارد: يفقد حرارته وتزداد كثافته فيهبط لأسفل', icon: 'arrow-down', color: 'blue' };
+            const bHeat = boxes[0] || { label: tr('مصدر الحرارة والتسخين بالقاع', 'Heat Source at Bottom'), icon: 'flame', color: 'orange' };
+            const bRise = boxes[1] || { label: tr('سائل ساخن: يتمدد وتقل كثافته فيرتفع لأعلى', 'Warm Fluid: Expands & Rises'), icon: 'arrow-up', color: 'red' };
+            const bSink = boxes[2] || { label: tr('سائل بارد: يفقد حرارته وتزداد كثافته فيهبط لأسفل', 'Cool Fluid: Contracts & Sinks'), icon: 'arrow-down', color: 'blue' };
 
             const icHeat = resolveContextualIcon(bHeat.icon, `${bHeat.label} ${scText}`);
             const icRise = resolveContextualIcon(bRise.icon, `${bRise.label} ${scText}`);
@@ -5136,12 +5160,12 @@ function compileExplainrooScenesJs(opts: any): string {
               scenesJs += emitIconLabelBox(`${bidiEsc(bHeat.label)}`, { id: `d_heat_${sc.id}`, x: centerX, y: 520, w: 900, icon: icHeat, color: 'orange', at: '0.2' });
               scenesJs += `    s.annotate('d_heat_${sc.id}', { type: 'highlight', color: 'yellow', at: '#m1' });\n`;
               scenesJs += emitIconLabelBox(`${bidiEsc(bRise.label)}`, { id: `d_rise_${sc.id}`, x: centerX, y: 840, w: 900, icon: icRise, color: 'red', at: `'#m2'` });
-              scenesJs += `    s.arrow('d_heat_${sc.id}', 'd_rise_${sc.id}', { color: 'red', label: 'تيار صاعد (كثافة أقل)', labelSize: 26, at: '#m3' });\n`;
+              scenesJs += `    s.arrow('d_heat_${sc.id}', 'd_rise_${sc.id}', { color: 'red', label: '${tr('تيار صاعد (كثافة أقل)', 'Rising Current')}', labelSize: 26, at: '#m3' });\n`;
               scenesJs += emitIconLabelBox(`${bidiEsc(bSink.label)}`, { id: `d_sink_${sc.id}`, x: centerX, y: 1180, w: 900, icon: icSink, color: 'blue', at: `'#m4'` });
-              scenesJs += `    s.arrow('d_rise_${sc.id}', 'd_sink_${sc.id}', { color: 'blue', label: 'تيار هابط (كثافة أكبر)', labelSize: 26, at: '#m5' });\n`;
-              scenesJs += `    s.arrow('d_sink_${sc.id}', 'd_heat_${sc.id}', { color: 'orange', bend: 0.28, label: 'دوران دوري مستمر', labelSize: 26, at: '#m6' });\n`;
+              scenesJs += `    s.arrow('d_rise_${sc.id}', 'd_sink_${sc.id}', { color: 'blue', label: '${tr('تيار هابط (كثافة أكبر)', 'Sinking Current')}', labelSize: 26, at: '#m5' });\n`;
+              scenesJs += `    s.arrow('d_sink_${sc.id}', 'd_heat_${sc.id}', { color: 'orange', bend: 0.28, label: '${tr('دوران دوري مستمر', 'Continuous Cycle')}', labelSize: 26, at: '#m6' });\n`;
 
-              const pTake = esc(sc.takeaway || boxes[3]?.label || 'القاعدة: تستمر تيارات الحمل حتى تسخن المادة بالكامل');
+              const pTake = esc(sc.takeaway || boxes[3]?.label || tr('القاعدة: تستمر تيارات الحمل حتى تسخن المادة بالكامل', 'Rule: Convection continues until heat is distributed evenly'));
               scenesJs += emitIconLabelBox(`${bidiEsc(pTake)}`, { id: `d_take_${sc.id}`, x: centerX, y: 1500, w: 900, icon: cycleIcon, color: 'teal', at: `'#m7'` });
               scenesJs += `    s.annotate('d_take_${sc.id}', { type: 'circle', color: 'teal', padding: 18, at: '#m8' });\n`;
             } else {
@@ -5155,13 +5179,13 @@ function compileExplainrooScenesJs(opts: any): string {
               scenesJs += `    s.annotate('d_heat_${sc.id}', { type: 'highlight', color: 'yellow', at: '#m1' });\n`;
 
               scenesJs += emitIconLabelBox(`${bidiEsc(bRise.label)}`, { id: `d_rise_${sc.id}`, x: leftX, y: topY, w: 460, icon: icRise, color: 'red', base: 26, at: `'#m2'` });
-              scenesJs += `    s.arrow('d_heat_${sc.id}', 'd_rise_${sc.id}', { color: 'red', bend: -0.2, label: 'تيار صاعد (أقل كثافة)', labelSize: 26, at: '#m3' });\n`;
+              scenesJs += `    s.arrow('d_heat_${sc.id}', 'd_rise_${sc.id}', { color: 'red', bend: -0.2, label: '${tr('تيار صاعد (أقل كثافة)', 'Rising Current')}', labelSize: 26, at: '#m3' });\n`;
 
               scenesJs += emitIconLabelBox(`${bidiEsc(bSink.label)}`, { id: `d_sink_${sc.id}`, x: rightX, y: topY, w: 460, icon: icSink, color: 'blue', base: 26, at: `'#m4'` });
-              scenesJs += `    s.arrow('d_rise_${sc.id}', 'd_sink_${sc.id}', { color: 'teal', label: 'تبريد السطح', labelSize: 22, at: '#m5' });\n`;
-              scenesJs += `    s.arrow('d_sink_${sc.id}', 'd_heat_${sc.id}', { color: 'blue', bend: -0.2, label: 'تيار هابط (أكبر كثافة)', labelSize: 26, at: '#m6' });\n`;
+              scenesJs += `    s.arrow('d_rise_${sc.id}', 'd_sink_${sc.id}', { color: 'teal', label: '${tr('تبريد السطح', 'Surface Cooling')}', labelSize: 22, at: '#m5' });\n`;
+              scenesJs += `    s.arrow('d_sink_${sc.id}', 'd_heat_${sc.id}', { color: 'blue', bend: -0.2, label: '${tr('تيار هابط (أكبر كثافة)', 'Sinking Current')}', labelSize: 26, at: '#m6' });\n`;
 
-              const pTake = esc(sc.takeaway || boxes[3]?.label || 'القاعدة: تستمر تيارات الحمل حتى تتوزع الحرارة بالتساوي');
+              const pTake = esc(sc.takeaway || boxes[3]?.label || tr('القاعدة: تستمر تيارات الحمل حتى تتوزع الحرارة بالتساوي', 'Rule: Convection currents continue until thermal equilibrium'));
               scenesJs += emitIconLabelBox(`${bidiEsc(pTake)}`, { id: `d_take_${sc.id}`, x: centerX, y: 880, w: 980, icon: cycleIcon, color: 'teal', at: `'#m7'` });
               scenesJs += `    s.annotate('d_take_${sc.id}', { type: 'circle', color: 'teal', padding: 18, at: '#m8' });\n`;
             }
@@ -5230,7 +5254,7 @@ function compileExplainrooScenesJs(opts: any): string {
           } else {
             // No staged figure/page at all -> concept-only layout (drawn diagram on the RIGHT + mind-map on the LEFT).
             anchorId = `crop_hero_${sc.id}`;
-            const heroLabel = esc(sc.heading || sc.takeaway || 'المفهوم المحوري' );
+            const heroLabel = esc(sc.heading || sc.takeaway || tr('المفهوم المحوري', 'Core Concept'));
             const heroX = isVertical ? centerX : (centerX + 440);
             const heroW = isVertical ? 940 : 820;
             const heroIcon = resolveContextualIcon(sc.icon, `${heroLabel} ${scText}`);
@@ -5241,9 +5265,9 @@ function compileExplainrooScenesJs(opts: any): string {
           // Real bottom of the visual anchor (image band) so mind-map nodes never overlap it.
           const anchorBottomExpr = `(function(){var _ab=s.get('${anchorId}');return _ab?Math.round(_ab.y+_ab.h/2):0;})()`;
 
-          const b0 = boxes[0] || { label: _isFigureScene ? 'قراءة الشكل: تحديد المعطيات الأساسية من الرسم' : 'استيعاب الفكرة: تحديد المعطيات الأساسية من المذكرة', icon: 'search', color: 'teal' };
-          const b1 = boxes[1] || { label: 'استخراج العلاقة الرياضية والقانون', icon: 'check', color: 'orange' };
-          const b2 = boxes[2] || sc.takeaway || 'الخلاصة: الربط المباشر بين المفهوم وقانون الحل';
+          const b0 = boxes[0] || { label: _isFigureScene ? tr('قراءة الشكل: تحديد المعطيات الأساسية من الرسم', 'Diagram Analysis: Identify key elements') : tr('استيعاب الفكرة: تحديد المعطيات الأساسية من المذكرة', 'Core Idea: Identify key principles'), icon: 'search', color: 'teal' };
+          const b1 = boxes[1] || { label: tr('استخراج العلاقة الرياضية والقانون', 'Extract Key Relationship & Rule'), icon: 'check', color: 'orange' };
+          const b2 = boxes[2] || sc.takeaway || tr('الخلاصة: الربط المباشر بين المفهوم وقانون الحل', 'Summary: Connect the concept to practical application');
           const ic0 = resolveContextualIcon(b0.icon || "search", `${b0.label} ${scText}`);
           const ic1 = resolveContextualIcon(b1.icon || "check", `${b1.label} ${scText}`);
           const ic2 = resolveContextualIcon(b2.icon || "award", `${b2.label || b2} ${scText}`);
@@ -5273,7 +5297,7 @@ function compileExplainrooScenesJs(opts: any): string {
           const n1Y = stackBelowExpr(n0, `s.reserveTop(Math.min(${nodeY0 + nodeGap}, ${_bottomClamp}), 120)`);
           scenesJs += emitIconLabelBox(`${bidiEsc(b1.label)}`, { id: n1, x: nodeX, y: n1Y, w: nodeW, icon: ic1, color: esc(b1.color || "orange"), base: nodeSize, at: `'#m4'` });
           scenesJs += `    s.arrow('${anchorId}', '${n1}', { color: '${esc(b1.color || "orange")}', bend: 0.05, at: '#m4' });\n`;
-          scenesJs += `    s.arrow('${n0}', '${n1}', { color: 'muted', label: 'يربط', labelSize: 24, bend: 0.14, at: '#m5' });\n`;
+          scenesJs += `    s.arrow('${n0}', '${n1}', { color: 'muted', label: '${tr('يربط', 'Connects')}', labelSize: 24, bend: 0.14, at: '#m5' });\n`;
           scenesJs += `    s.annotate('${n1}', { type: 'highlight', color: 'orange', at: '#m5' });\n`;
 
           const n2Y0 = isVertical ? 1500 : 920;
@@ -5289,13 +5313,13 @@ function compileExplainrooScenesJs(opts: any): string {
           scenesJs += emitFormulaCode(isVertical ? 460 : 270, isVertical ? 48 : 52, 0.2);
           scenesJs += `    drawDynamicStickman(s, 'thinking', { id: 'stick_${sc.id}', x: ${isVertical ? (centerX + 340) : (centerX - 720)}, y: ${isVertical ? 380 : 540}, size: 220, at: 0.2 });\n`;
 
-          const gridTitle = esc(sc.heading || 'جدول المقارنة والتصنيف العلمي');
+          const gridTitle = esc(sc.heading || tr('جدول المقارنة والتصنيف العلمي', 'Comparison & Classification Matrix'));
           scenesJs += `    s.box('${gridTitle}', { id: 'grid_head_${sc.id}', x: ${centerX}, y: s.keepBelowTop({ y: ${isVertical ? (hasValidMath ? 580 : 500) : (hasValidMath ? 380 : 340)}, h: 110 }).y, w: ${isVertical ? 920 : 1000}, size: ${CARD_LABEL_BASE}, iconSize: ${Math.round(CARD_LABEL_BASE * 1.7)}, icon: 'grid', color: 'indigo', at: 0.2 });\n`;
 
           const gridItems = boxes.length >= 2 ? boxes.slice(0, 3) : [
-            { label: 'المدخل الأول والشروط الأساسية', color: 'teal', icon: 'check' },
-            { label: 'العملية التحويلية والتطبيق العملي', color: 'orange', icon: 'cpu' },
-            { label: 'النتيجة المباشرة والأثر النهائي', color: 'purple', icon: 'award' }
+            { label: tr('المدخل الأول والشروط الأساسية', 'Primary Input & Conditions'), color: 'teal', icon: 'check' },
+            { label: tr('العملية التحويلية والتطبيق العملي', 'Processing & Practical Application'), color: 'orange', icon: 'cpu' },
+            { label: tr('النتيجة المباشرة والأثر النهائي', 'Direct Outcome & Impact'), color: 'purple', icon: 'award' }
           ];
 
           gridItems.forEach((item: any, gIdx: number) => {
@@ -5317,7 +5341,7 @@ function compileExplainrooScenesJs(opts: any): string {
           });
 
           scenesJs += `    s.annotate('grid_row_${sc.id}_0', { type: 'highlight', color: 'yellow', at: '#m4' });\n`;
-          const takeLabel = esc(sc.takeaway || 'الخلاصة: ترتيب المعطيات في جدول يحسم الحل في ثوانٍ');
+          const takeLabel = esc(sc.takeaway || tr('الخلاصة: ترتيب المعطيات في جدول يحسم الحل في ثوانٍ', 'Summary: Organizing data in a matrix clarifies the solution'));
           const takeawayY0 = isVertical ? 1480 : 870;
           const takeawayY = stackBelowExpr(`grid_row_${sc.id}_${gridItems.length - 1}`, `${takeawayY0}`);
           scenesJs += emitIconLabelBox(`${bidiEsc(takeLabel)}`, { id: `grid_takeaway_${sc.id}`, x: centerX, y: takeawayY, w: isVertical ? 900 : 1040, icon: 'star', color: 'teal', at: `'#m5'` });
@@ -5348,7 +5372,7 @@ function compileExplainrooScenesJs(opts: any): string {
           // #m3: Step 2 Revealed
           scenesJs += `    s.math('${esc(step2Math)}', { id: '${step2Id}', x: ${centerX}, y: ${isVertical ? 760 : 520}, size: ${isVertical ? 54 : 62}, color: '${defaultFormulaColor}', at: '#m3' });\n`;
           // #m4: Arrow connecting step 1 to step 2 with label
-          scenesJs += `    s.arrow('${step1Id}', '${step2Id}', { color: 'orange', label: 'تبسيط واختصار', at: '#m4' });\n`;
+          scenesJs += `    s.arrow('${step1Id}', '${step2Id}', { color: 'orange', label: '${tr('تبسيط واختصار', 'Simplify')}', at: '#m4' });\n`;
 
           // #m5: Final Result Badge
           scenesJs += `    s.box('${bidiEsc(finalMath)}', { id: '${resId}', x: ${centerX}, y: ${isVertical ? 1120 : 720}, w: ${isVertical ? 880 : 820}, size: 34, iconSize: 58, icon: 'check', color: 'teal', at: '#m5' });\n`;
@@ -5356,7 +5380,7 @@ function compileExplainrooScenesJs(opts: any): string {
           scenesJs += `    s.annotate('${resId}', { type: 'circle', color: 'green', padding: 22, at: '#m6' });\n`;
 
           // #m7: Golden math rule takeaway
-          const mathRule = esc(sc.takeaway || 'قاعدة الاختصار: نقسم البسط والمقام على العامل المشترك غير الصفري');
+          const mathRule = esc(sc.takeaway || tr('قاعدة الاختصار: نقسم البسط والمقام على العامل المشترك غير الصفري', 'Rule: Divide numerator and denominator by their common factor'));
           scenesJs += `    s.box('${bidiEsc(mathRule)}', { id: 'math_rule_${sc.id}', x: ${centerX}, y: ${isVertical ? 1440 : 870}, w: ${isVertical ? 920 : 1020}, size: 30, iconSize: 51, icon: 'award', color: 'orange', at: '#m7' });\n`;
           // #m8: Camera focus on final result
           scenesJs += `    s.focus('${resId}', { at: '#m8' });\n`;
@@ -5369,13 +5393,13 @@ function compileExplainrooScenesJs(opts: any): string {
           scenesJs += emitFormulaCode(isVertical ? 460 : 270, isVertical ? 48 : 52, 0.2, '#38bdf8');
           scenesJs += `    drawDynamicStickman(s, 'pointing', { id: 'stick_${sc.id}', x: ${isVertical ? (centerX + 340) : (centerX - 720)}, y: ${isVertical ? 380 : 540}, size: 220, color: 'white', at: 0.2 });\n`;
 
-          const bpTitle = esc(sc.heading || 'مخطط التحليل الهندسي والمفاهيمي');
+          const bpTitle = esc(sc.heading || tr('مخطط التحليل الهندسي والمفاهيمي', 'Conceptual & System Diagram'));
           scenesJs += `    s.box('${bpTitle}', { id: 'bp_core_${sc.id}', x: ${centerX}, y: s.keepBelowTop({ y: ${isVertical ? (hasValidMath ? 580 : 500) : (hasValidMath ? 380 : 340)}, h: 110 }).y, w: ${isVertical ? 920 : 900}, size: 32, iconSize: 54, icon: 'compass', color: 'teal', at: 0.2 });\n`;
           scenesJs += `    s.annotate('bp_core_${sc.id}', { type: 'circle', color: 'teal', padding: 20, at: '#m1' });\n`;
 
-          const b0 = boxes[0] || { label: 'العنصر الأول: التغذية والمدخلات الرئيسية', color: 'teal', icon: 'zap' };
-          const b1 = boxes[1] || { label: 'العنصر الثاني: المعالجة والتطبيق الحرج', color: 'orange', icon: 'cpu' };
-          const b2 = boxes[2] || { label: 'تنبيه الامتحان: احذر الوقوع في الفخ الشائع', color: 'yellow', icon: 'alert-triangle' };
+          const b0 = boxes[0] || { label: tr('العنصر الأول: التغذية والمدخلات الرئيسية', 'Stage 1: Primary Inputs'), color: 'teal', icon: 'zap' };
+          const b1 = boxes[1] || { label: tr('العنصر الثاني: المعالجة والتطبيق الحرج', 'Stage 2: Processing & Application'), color: 'orange', icon: 'cpu' };
+          const b2 = boxes[2] || { label: tr('تنبيه الامتحان: احذر الوقوع في الفخ الشائع', 'Exam Alert: Watch out for common traps'), color: 'yellow', icon: 'alert-triangle' };
 
           const bpCardW = isVertical ? 900 : 860;
           const ic0 = resolveContextualIcon(b0.icon || "zap", `${b0.label} ${scText}`);
@@ -5383,14 +5407,14 @@ function compileExplainrooScenesJs(opts: any): string {
           const ic2 = resolveContextualIcon(b2.icon || "alert-triangle", `${b2.label} ${scText}`);
 
           scenesJs += `    s.box('${bidiEsc(b0.label)}', { id: 'bp_box0_${sc.id}', x: ${centerX}, y: ${isVertical ? 760 : 500}, w: ${bpCardW}, size: 30, iconSize: 51, icon: '${ic0}', color: 'teal', at: '#m2' });\n`;
-          scenesJs += `    s.arrow('bp_core_${sc.id}', 'bp_box0_${sc.id}', { color: 'teal', label: 'مسار الإشارة', at: '#m3' });\n`;
+          scenesJs += `    s.arrow('bp_core_${sc.id}', 'bp_box0_${sc.id}', { color: 'teal', label: '${tr('مسار الإشارة', 'Signal Path')}', at: '#m3' });\n`;
           scenesJs += `    s.box('${bidiEsc(b1.label)}', { id: 'bp_box1_${sc.id}', x: ${centerX}, y: ${isVertical ? 1020 : 660}, w: ${bpCardW}, size: 30, iconSize: 51, icon: '${ic1}', color: 'orange', at: '#m4' });\n`;
-          scenesJs += `    s.arrow('bp_box0_${sc.id}', 'bp_box1_${sc.id}', { color: 'orange', label: 'الاستجابة', at: '#m5' });\n`;
+          scenesJs += `    s.arrow('bp_box0_${sc.id}', 'bp_box1_${sc.id}', { color: 'orange', label: '${tr('الاستجابة', 'Response')}', at: '#m5' });\n`;
 
           scenesJs += `    s.box('${bidiEsc(b2.label)}', { id: 'bp_alert_${sc.id}', x: ${centerX}, y: ${isVertical ? 1300 : 820}, w: ${bpCardW}, size: 30, iconSize: 51, icon: '${ic2}', color: 'yellow', at: '#m6' });\n`;
           scenesJs += `    s.annotate('bp_alert_${sc.id}', { type: 'highlight', color: 'yellow', at: '#m7' });\n`;
 
-          const bpTakeaway = esc(sc.takeaway || 'الخلاصة الهندسية: التوازن الدقيق بين المعطيات يحقق أعلى درجة');
+          const bpTakeaway = esc(sc.takeaway || tr('الخلاصة الهندسية: التوازن الدقيق بين المعطيات يحقق أعلى درجة', 'Key Takeaway: Balancing system inputs yields optimal results'));
           scenesJs += `    s.box('${bidiEsc(bpTakeaway)}', { id: 'bp_take_${sc.id}', x: ${centerX}, y: ${isVertical ? 1500 : 880}, w: ${isVertical ? 920 : 1000}, size: 30, iconSize: 51, icon: 'star', color: 'green', at: '#m8' });\n`;
           scenesJs += `    s.focus('bp_take_${sc.id}', { at: '#m8' });\n`;
           break;
@@ -5408,15 +5432,15 @@ function compileExplainrooScenesJs(opts: any): string {
           scenesJs += `    s.code('${codeSnippet}', { id: 'code_win_${sc.id}', x: ${centerX}, y: s.reserveTop(${winY}, 120), w: ${winW}, title: '${winTitle}', lang: 'js', at: 0.2 });\n`;
           scenesJs += `    s.annotate('code_win_${sc.id}', { type: 'box', color: 'teal', padding: 12, at: '#m1' });\n`;
 
-          const b1 = boxes[1] || { label: 'تحليل السطر البرمجي وشروط التنفيذ', color: 'teal', icon: 'cpu' };
-          const b2 = boxes[2] || { label: 'التطبيق العملي وتفادي الأخطاء البرمجية', color: 'orange', icon: 'check' };
+          const b1 = boxes[1] || { label: tr('تحليل السطر البرمجي وشروط التنفيذ', 'Analyze logic & execution conditions'), color: 'teal', icon: 'cpu' };
+          const b2 = boxes[2] || { label: tr('التطبيق العملي وتفادي الأخطاء البرمجية', 'Practical application & error handling'), color: 'orange', icon: 'check' };
 
           scenesJs += `    s.box('${bidiEsc(b1.label)}', { id: 'mac_box1_${sc.id}', x: ${centerX}, y: ${isVertical ? 980 : 640}, w: ${winW}, size: 30, iconSize: 51, icon: 'cpu', color: 'teal', at: '#m2' });\n`;
-          scenesJs += `    s.arrow('code_win_${sc.id}', 'mac_box1_${sc.id}', { color: 'orange', label: 'تنفيذ', at: '#m3' });\n`;
+          scenesJs += `    s.arrow('code_win_${sc.id}', 'mac_box1_${sc.id}', { color: 'orange', label: '${tr('تنفيذ', 'Execute')}', at: '#m3' });\n`;
           scenesJs += `    s.box('${bidiEsc(b2.label)}', { id: 'mac_box2_${sc.id}', x: ${centerX}, y: ${isVertical ? 1240 : 780}, w: ${winW}, size: 30, iconSize: 51, icon: 'check', color: 'orange', at: '#m4' });\n`;
           scenesJs += `    s.annotate('mac_box2_${sc.id}', { type: 'highlight', color: 'yellow', at: '#m5' });\n`;
 
-          const macTakeaway = esc(sc.takeaway || 'الخلاصة: التزام المنطق الصارم يضمن صحة المخرجات 100%');
+          const macTakeaway = esc(sc.takeaway || tr('الخلاصة: التزام المنطق الصارم يضمن صحة المخرجات 100%', 'Takeaway: Strict logic guarantees accurate outputs'));
           scenesJs += `    s.box('${bidiEsc(macTakeaway)}', { id: 'mac_take_${sc.id}', x: ${centerX}, y: ${isVertical ? 1500 : 880}, w: ${winW}, size: 30, iconSize: 51, icon: 'star', color: 'purple', at: '#m6' });\n`;
           scenesJs += `    s.annotate('mac_take_${sc.id}', { type: 'circle', color: 'teal', padding: 18, at: '#m7' });\n`;
           scenesJs += `    s.focus('mac_take_${sc.id}', { at: '#m8' });\n`;
@@ -5427,9 +5451,9 @@ function compileExplainrooScenesJs(opts: any): string {
           scenesJs += emitFormulaCode(isVertical ? 460 : 270, isVertical ? 48 : 52, 0.2);
           scenesJs += `    drawDynamicStickman(s, 'celebrating', { id: 'stick_${sc.id}', x: ${isVertical ? (centerX + 340) : (centerX - 720)}, y: ${isVertical ? 380 : 540}, size: 220, at: 0.2 });\n`;
 
-          const kw0 = esc(boxes[0]?.label || 'المفهوم الأساسي');
-          const kw1 = esc(boxes[1]?.label || 'القانون التطبيقي');
-          const kw2 = esc(boxes[2]?.label || 'الشرط الحاكم');
+          const kw0 = esc(boxes[0]?.label || tr('المفهوم الأساسي', 'Core Concept'));
+          const kw1 = esc(boxes[1]?.label || tr('القانون التطبيقي', 'Applied Rule'));
+          const kw2 = esc(boxes[2]?.label || tr('الشرط الحاكم', 'Key Condition'));
 
           const kwY0 = isVertical ? (hasValidMath ? 600 : 540) : (hasValidMath ? 390 : 360);
           const kwY1 = isVertical ? 800 : 520;
@@ -5440,12 +5464,12 @@ function compileExplainrooScenesJs(opts: any): string {
 
           scenesJs += `    s.text('✦ ${bidiEsc(kw1)}', { id: 'kw1_${sc.id}', x: ${centerX}, y: ${kwY1}, size: ${isVertical ? 44 : 50}, font: 'display', color: 'teal', at: '#m2' });\n`;
           scenesJs += `    s.annotate('kw1_${sc.id}', { type: 'circle', color: 'teal', padding: 22, at: '#m3' });\n`;
-          scenesJs += `    s.arrow('kw0_${sc.id}', 'kw1_${sc.id}', { color: 'orange', label: 'يستلزم', at: '#m4' });\n`;
+          scenesJs += `    s.arrow('kw0_${sc.id}', 'kw1_${sc.id}', { color: 'orange', label: '${tr('يستلزم', 'Requires')}', at: '#m4' });\n`;
 
           scenesJs += `    s.text('✦ ${bidiEsc(kw2)}', { id: 'kw2_${sc.id}', x: ${centerX}, y: ${kwY2}, size: ${isVertical ? 42 : 48}, font: 'display', color: 'orange', at: '#m5' });\n`;
           scenesJs += `    s.annotate('kw2_${sc.id}', { type: 'underline', color: 'orange', at: '#m6' });\n`;
 
-          const kwTakeaway = esc(sc.takeaway || 'الخلاصة الذهبية: الربط الثلاثي بين المصطلحات سر الامتياز');
+          const kwTakeaway = esc(sc.takeaway || tr('الخلاصة الذهبية: الربط الثلاثي بين المصطلحات سر الامتياز', 'Golden Rule: Connecting core terms unlocks full mastery'));
           scenesJs += `    s.box('${bidiEsc(kwTakeaway)}', { id: 'kw_take_${sc.id}', x: ${centerX}, y: ${isVertical ? 1420 : 870}, w: ${isVertical ? 920 : 1060}, size: 30, iconSize: 51, icon: 'star', color: 'purple', at: '#m7' });\n`;
           scenesJs += `    s.focus('kw_take_${sc.id}', { at: '#m8' });\n`;
           break;
@@ -5526,7 +5550,7 @@ function compileExplainrooScenesJs(opts: any): string {
             vars: sc.kmap?.vars || (kType === '2x2' ? ['A', 'B'] : ['A', 'BC']),
             cells: kCells,
             groups: kGroups,
-            title: esc(sc.kmap?.title || 'خريطة كارنوف للتبسيط المنطقي'),
+            title: esc(sc.kmap?.title || tr('خريطة كارنوف للتبسيط المنطقي', 'Karnaugh Map Simplification')),
             at: 0.2
           }, null, 2);
 
@@ -5590,12 +5614,12 @@ function compileExplainrooScenesJs(opts: any): string {
           const tHeaders = sc.truthTable?.headers || ['A', 'B', 'Y (A·B)'];
           const tRows = sc.truthTable?.rows || [[0, 0, 0], [0, 1, 0], [1, 0, 0], [1, 1, 1]];
           const tHighlights = sc.truthTable?.highlights || [
-            { row: tRows.length - 1, color: 'teal', label: 'الحالة المحققة', at: '#m3' }
+            { row: tRows.length - 1, color: 'teal', label: tr('الحالة المحققة', 'Active State'), at: '#m3' }
           ];
           const ttCfg = JSON.stringify({
             x: isVertical ? centerX : (centerX + 180),
             y: isVertical ? (hasValidMath ? 720 : 640) : (hasValidMath ? 550 : 500),
-            title: esc(sc.truthTable?.title || 'جدول الحقيقة المنطقي'),
+            title: esc(sc.truthTable?.title || tr('جدول الحقيقة المنطقي', 'Logic Truth Table')),
             headers: tHeaders,
             rows: tRows,
             splitCol: sc.truthTable?.splitCol ?? (tHeaders.length - 2),
@@ -5669,7 +5693,7 @@ function compileExplainrooScenesJs(opts: any): string {
           }
 
           const spokes = boxes.slice(1, 3).length > 0 ? boxes.slice(1, 3) : boxes.slice(0, 2);
-          const arrowText = esc(sc.arrowLabel || 'يرتبط بـ');
+          const arrowText = esc(sc.arrowLabel || tr('يرتبط بـ', 'Relates to'));
           spokes.forEach((sp: any, idx: number) => {
             const spokeId = `spoke_${sc.id}_${idx}`;
             const isLeft = idx % 2 === 0;
@@ -5688,7 +5712,7 @@ function compileExplainrooScenesJs(opts: any): string {
         case "causal_flow": {
           // --- 3. CAUSAL FLOW LAYOUT (Steps with Dynamic Action Arrows, RTL-aware) ---
           scenesJs += emitFormulaCode(isVertical ? 460 : 270, isVertical ? 54 : 56, 0.2);
-          const arrowText = esc(sc.arrowLabel || 'يؤدي إلى');
+          const arrowText = esc(sc.arrowLabel || tr('يؤدي إلى', 'Leads to'));
           const flowBoxes = boxes.slice(0, 3);
           if (isVertical) {
             flowBoxes.forEach((b: any, bIdx: number) => {
@@ -5759,15 +5783,15 @@ function compileExplainrooScenesJs(opts: any): string {
         const chosenDoodle = esc(sc.doodleId || iconToDoodle[resolvedScIcon] || 'lightbulb_idea');
         const chosenPose = esc(sc.stickmanPose || 'explaining');
 
-        const b0 = boxes[0] || { label: 'المفهوم العلمي', icon: resolvedScIcon, color: 'teal' };
-        const b1 = boxes[1] || { label: 'التشبيه الواقعي الملموس', icon: 'lightbulb', color: 'orange' };
+        const b0 = boxes[0] || { label: tr('المفهوم العلمي', 'Core Concept'), icon: resolvedScIcon, color: 'teal' };
+        const b1 = boxes[1] || { label: tr('التشبيه الواقعي الملموس', 'Real-World Analogy'), icon: 'lightbulb', color: 'orange' };
         const ic0 = resolveContextualIcon(b0.icon, `${b0.label} ${scText}`);
         const ic1 = resolveContextualIcon(b1.icon, `${b1.label} ${scText}`);
         const id0 = `doodle_${sc.id}_0`;
         const id1 = `doodle_${sc.id}_1`;
         const stickId = `stick_${sc.id}`;
         const doodleElemId = `illus_${sc.id}`;
-        const arrowText = esc(sc.arrowLabel || 'يشبه في الواقع');
+        const arrowText = esc(sc.arrowLabel || tr('يشبه في الواقع', 'Analogous to'));
 
         if (isVertical) {
           scenesJs += `    drawDynamicStickman(s, '${chosenPose}', { id: '${stickId}', x: ${centerX - 220}, y: 560, size: 220, at: 0.2 });\n`;
@@ -5818,7 +5842,7 @@ function compileExplainrooScenesJs(opts: any): string {
           }
           boxes.forEach((b: any, bIdx: number) => {
             const boxId = `hero_box_${sc.id}_${bIdx}`;
-            const boxLabel = bidiEsc(b.label || `الفكرة الأساسية`);
+            const boxLabel = bidiEsc(b.label || tr('الفكرة الأساسية', 'Key Idea'));
             const boxIcon = resolveContextualIcon(b.icon || (bIdx === boxes.length - 1 ? 'check' : sceneIcon), `${b.label} ${scText}`);
             const boxColor = esc(b.color || (bIdx === 0 ? "teal" : "purple"));
             const markTag = `m${bIdx + 1}`;
@@ -5836,7 +5860,7 @@ function compileExplainrooScenesJs(opts: any): string {
           // Vertical layout: elegant top-to-bottom pipeline with connecting vertical arrows
           boxes.forEach((b: any, bIdx: number) => {
             const boxId = `pipe_${sc.id}_${bIdx}`;
-            const boxLabel = bidiEsc(b.label || `المرحلة ${bIdx + 1}`);
+            const boxLabel = bidiEsc(b.label || tr(`المرحلة ${bIdx + 1}`, `Step ${bIdx + 1}`));
             const boxIcon = resolveContextualIcon(b.icon || (bIdx === boxes.length - 1 ? 'check' : 'refresh-cw'), `${b.label} ${scText}`);
             const boxColor = esc(b.color || (bIdx === 0 ? 'teal' : (bIdx === 1 ? 'orange' : 'purple')));
             const markTag = `m${bIdx + 1}`;
@@ -5862,7 +5886,7 @@ function compileExplainrooScenesJs(opts: any): string {
 
           boxes.forEach((b: any, bIdx: number) => {
             const boxId = `pipe_${sc.id}_${bIdx}`;
-            const boxLabel = bidiEsc(b.label || `المرحلة ${bIdx + 1}`);
+            const boxLabel = bidiEsc(b.label || tr(`المرحلة ${bIdx + 1}`, `Step ${bIdx + 1}`));
             const boxIcon = resolveContextualIcon(b.icon || (bIdx === boxes.length - 1 ? 'check' : 'refresh-cw'), `${b.label} ${scText}`);
             const boxColor = esc(b.color || (bIdx === 0 ? 'teal' : (bIdx === 1 ? 'orange' : 'purple')));
             const markTag = `m${bIdx + 1}`;
@@ -5900,12 +5924,12 @@ function compileExplainrooScenesJs(opts: any): string {
             scenesJs += `    s.focus('hero_box_${sc.id}_0', { at: '#m1' });\n`;
           }
           scenesJs += `    s.annotate('hero_box_${sc.id}_0', { type: 'highlight', color: 'yellow', at: '#m2' });\n`;
-          const takeText1 = esc(boxes[1]?.label || 'لاحظ العلاقة الرياضية بدقة');
+          const takeText1 = esc(boxes[1]?.label || tr('لاحظ العلاقة الرياضية بدقة', 'Observe the relationship carefully'));
           const take1Y0 = isVertical ? 1220 : 780;
           const take1Y = stackBelowExpr(`hero_box_${sc.id}_0`, `${take1Y0}`);
           scenesJs += `    s.box('${bidiEsc(takeText1)}', { id: 'takeaway_${sc.id}_m3', x: ${centerX}, y: ${take1Y}, w: ${isVertical ? 920 : 960}, size: 30, iconSize: 51, icon: 'arrow-right', color: 'orange', at: '#m3' });\n`;
           scenesJs += `    s.focus('takeaway_${sc.id}_m3', { at: '#m3' });\n`;
-          const takeText2 = esc(boxes[2]?.label || sc.takeaway || 'قاعدة أساسية: احفظ الصيغة وطبق مباشرة');
+          const takeText2 = esc(boxes[2]?.label || sc.takeaway || tr('قاعدة أساسية: احفظ الصيغة وطبق مباشرة', 'Core Rule: Apply the formula directly'));
           const take2Y0 = isVertical ? 1480 : 870;
           const take2Y = stackBelowExpr(`takeaway_${sc.id}_m3`, `${take2Y0}`);
           scenesJs += `    s.box('${bidiEsc(takeText2)}', { id: 'takeaway_${sc.id}_m4', x: ${centerX}, y: ${take2Y}, w: ${isVertical ? 900 : 920}, size: 30, iconSize: 51, icon: 'star', color: 'teal', at: '#m4' });\n`;
@@ -5921,17 +5945,17 @@ function compileExplainrooScenesJs(opts: any): string {
         }
         scenesJs += `    s.annotate('${mathId}', { type: 'circle', color: 'teal', padding: 24, at: '#m1' });\n`;
         const noteY = isVertical ? 920 : 660;
-        const noteLabel = esc(boxes[0]?.label || 'الملاحظة التطبيقية الرئيسية على القانون');
+        const noteLabel = esc(boxes[0]?.label || tr('الملاحظة التطبيقية الرئيسية على القانون', 'Key Application Note'));
         const noteIcon = resolveContextualIcon('lightbulb', `${noteLabel} ${scText}`);
         scenesJs += `    s.box('${bidiEsc(noteLabel)}', { id: 'note_${sc.id}', x: ${centerX}, y: ${noteY}, w: ${isVertical ? 920 : 1060}, size: 32, iconSize: 54, icon: '${noteIcon}', color: 'teal', at: '#m2' });\n`;
         scenesJs += `    s.focus('note_${sc.id}', { at: '#m2' });\n`;
 
         // #m3: Connective arrow & pulsing highlight on formula
-        scenesJs += `    s.arrow('${mathId}', 'note_${sc.id}', { color: 'orange', label: 'تطبيق القانون', at: '#m3' });\n`;
+        scenesJs += `    s.arrow('${mathId}', 'note_${sc.id}', { color: 'orange', label: '${tr('تطبيق القانون', 'Apply Rule')}', at: '#m3' });\n`;
         scenesJs += `    s.annotate('${mathId}', { type: 'highlight', color: 'yellow', at: '#m3' });\n`;
 
         // #m4: Key takeaway badge & camera focus (stacked on note_'s REAL bottom)
-        const takeawayFormula = esc(boxes[1]?.label || sc.takeaway || 'قاعدة ذهبية: انتبه للوحدات والتعويض المباشر');
+        const takeawayFormula = esc(boxes[1]?.label || sc.takeaway || tr('قاعدة ذهبية: انتبه للوحدات والتعويض المباشر', 'Golden Rule: Check units and substitute carefully'));
         const takeawayY0 = isVertical ? 1460 : 860;
         const takeawayY = stackBelowExpr(`note_${sc.id}`, `${takeawayY0}`);
         scenesJs += emitIconLabelBox(`${bidiEsc(takeawayFormula)}`, { id: `takeaway_${sc.id}`, x: centerX, y: takeawayY, w: isVertical ? 920 : 980, icon: 'star', color: 'teal', base: 32, at: `'#m4'` });
@@ -5964,7 +5988,7 @@ function compileExplainrooScenesJs(opts: any): string {
           const split1Y = stackBelowExpr(id0, '1040');
           scenesJs += emitIconLabelBox(`${bidiEsc(b1.label)}`, { id: id1, x: centerX, y: split1Y, w: 920, icon: b1Icon, color: esc(b1.color || "orange"), base: 34, at: `'#m2'` });
           scenesJs += `    s.focus('${id1}', { at: '#m2' });\n`;
-          scenesJs += `    s.arrow('${id0}', '${id1}', { color: 'orange', label: 'مقارنة', at: '#m2' });\n`;
+          scenesJs += `    s.arrow('${id0}', '${id1}', { color: 'orange', label: '${tr('مقارنة', 'Compare')}', at: '#m2' });\n`;
         } else {
           const compY = hasValidMath ? 580 : 540;
           scenesJs += `    drawDynamicStickman(s, 'explaining', { id: 'stick_${sc.id}', x: ${centerX - 720}, y: ${compY}, size: 220, at: 0.2 });\n`;
@@ -5972,8 +5996,8 @@ function compileExplainrooScenesJs(opts: any): string {
           scenesJs += `    s.focus('${id0}', { at: '#m1' });\n`;
           scenesJs += emitIconLabelBox(`${bidiEsc(b1.label)}`, { id: id1, x: centerX + 400, y: compY, w: 640, icon: b1Icon, color: esc(b1.color || "orange"), base: 32, at: `'#m2'` });
           scenesJs += `    s.focus('${id1}', { at: '#m2' });\n`;
-          scenesJs += `    s.box('مقابل', { x: ${centerX + 50}, y: ${compY}, minW: 130, size: 30, iconSize: 51, icon: 'scale', color: 'purple', at: '#m2' });\n`;
-          scenesJs += `    s.arrow('${id0}', '${id1}', { color: 'orange', label: 'مقارنة', at: '#m2' });\n`;
+          scenesJs += `    s.box('${tr('مقابل', 'VS')}', { x: ${centerX + 50}, y: ${compY}, minW: 130, size: 30, iconSize: 51, icon: 'scale', color: 'purple', at: '#m2' });\n`;
+          scenesJs += `    s.arrow('${id0}', '${id1}', { color: 'orange', label: '${tr('مقارنة', 'Compare')}', at: '#m2' });\n`;
         }
 
         // #m3: Highlight key distinction / annotate first box
@@ -5992,7 +6016,7 @@ function compileExplainrooScenesJs(opts: any): string {
         }
 
         // #m5: Key takeaway comparison badge & final focus (stacked on split box REAL bottom)
-        const compTakeaway = esc(boxes[3]?.label || sc.takeaway || 'الخلاصة: لاحظ الفرق الجوهري وتأثيره في الحل');
+        const compTakeaway = esc(boxes[3]?.label || sc.takeaway || tr('الخلاصة: لاحظ الفرق الجوهري وتأثيره في الحل', 'Summary: Note the key distinction and its impact'));
         const takeawayCompY0 = isVertical ? 1500 : 870;
         const splitAnchorId = `split_${sc.id}_${boxes.length >= 3 ? 2 : (isVertical ? 1 : 0)}`;
         const takeawayCompY = stackBelowExpr(splitAnchorId, `${takeawayCompY0}`);
@@ -6004,7 +6028,7 @@ function compileExplainrooScenesJs(opts: any): string {
       case "question_solution": {
         // --- SMART MCQ & QUESTION SOLVER LAYOUT (expressive elimination) ---
         const qId = `q_box_${sc.id}`;
-        const qText = esc(sc.questionText || sc.heading || 'سؤال تطبيقي من امتحانات المنهج');
+        const qText = esc(sc.questionText || sc.heading || tr('سؤال تطبيقي من امتحانات المنهج', 'Applied Curriculum Exam Question'));
         const qY = isVertical ? (hasValidMath ? 600 : 500) : (hasValidMath ? 460 : 370);
         const qW = isVertical ? 960 : 1180;
         const qIcon = resolveContextualIcon(sc.icon || 'help-circle', `${qText} ${scText}`);
@@ -6021,7 +6045,7 @@ function compileExplainrooScenesJs(opts: any): string {
 
         const options = Array.isArray(sc.options) && sc.options.length > 0
           ? sc.options
-          : (Array.isArray(sc.boxes) && sc.boxes.length >= 2 ? sc.boxes.map((b: any) => b.label) : ['الخيار (أ)', 'الخيار (ب)', 'الخيار (ج)', 'الخيار (د)']);
+          : (Array.isArray(sc.boxes) && sc.boxes.length >= 2 ? sc.boxes.map((b: any) => b.label) : (_isAr ? ['الخيار (أ)', 'الخيار (ب)', 'الخيار (ج)', 'الخيار (د)'] : ['Option A', 'Option B', 'Option C', 'Option D']));
         const correctIndex = typeof sc.correctOptionIndex === 'number' ? sc.correctOptionIndex : 0;
         const wrongIdxs = [0, 1, 2, 3].filter(idx => idx !== correctIndex && idx < Math.min(4, options.length));
         const elimAt = ['#m2', '#m3'];
@@ -6032,8 +6056,8 @@ function compileExplainrooScenesJs(opts: any): string {
         options.slice(0, 4).forEach((opt: any, oIdx: number) => {
           const optId = `opt_${sc.id}_${oIdx}`;
           optIds.push(optId);
-          const optText = esc(typeof opt === 'string' ? opt : (opt.text || opt.label || `الخيار ${oIdx + 1}`));
-          const optLetter = ['أ', 'ب', 'ج', 'د'][oIdx] || `${oIdx + 1}`;
+          const optText = esc(typeof opt === 'string' ? opt : (opt.text || opt.label || tr(`الخيار ${oIdx + 1}`, `Option ${oIdx + 1}`)));
+          const optLetter = (_isAr ? ['أ', 'ب', 'ج', 'د'] : ['A', 'B', 'C', 'D'])[oIdx] || `${oIdx + 1}`;
           const elimRank = wrongIdxs.indexOf(oIdx);
           const isWrong = elimRank >= 0;
           const crossAt = isWrong ? elimAt[Math.min(elimRank, elimAt.length - 1)] : '#m1';
@@ -6078,7 +6102,7 @@ function compileExplainrooScenesJs(opts: any): string {
         }
 
         // #m5/#m6: a short 'why' callout under the options.
-        const whyText = esc(sc.why || sc.takeaway || 'السرّ: طبّق القاعدة الأساسية بدقة على المعطيات');
+        const whyText = esc(sc.why || sc.takeaway || tr('السرّ: طبّق القاعدة الأساسية بدقة على المعطيات', 'Key Tip: Apply the core principle accurately'));
         const whyY = isVertical ? Math.min(gridStart + 4 * 240 - 90, 1500) : Math.min(gridStart + 310, 870);
         scenesJs += `    s.box('${bidiEsc(whyText)}', { id: 'why_${sc.id}', x: ${centerX}, y: ${whyY}, w: ${isVertical ? 940 : 1000}, size: ${isVertical ? 30 : 32}, icon: 'lightbulb', color: 'teal', at: '#m5' });\n`;
         scenesJs += `    s.underline('why_${sc.id}', { color: 'teal', at: '#m6', dur: 1.4 });\n`;
@@ -6092,7 +6116,7 @@ function compileExplainrooScenesJs(opts: any): string {
           scenesJs += `    s.doodle('exam_trap_warning', { id: 'doodle_${sc.id}', x: ${centerX + 660}, y: 560, size: 220, boil: 5, at: 0.25 });\n`;
         }
         scenesJs += emitFormulaCode(isVertical ? 640 : 440, isVertical ? 56 : 60, 0.3, 'red');
-        const alertLabel = esc(boxes[0]?.label || 'تنبيه هام: تجنب الوقوع في أخطاء الامتحانات الشائعة!');
+        const alertLabel = esc(boxes[0]?.label || tr('تنبيه هام: تجنب الوقوع في أخطاء الامتحانات الشائعة!', 'Important Alert: Avoid common exam mistakes!'));
         const alertY0 = isVertical ? (hasValidMath ? 880 : 740) : (hasValidMath ? 660 : 540);
         const alertY = `Math.max(${alertY0}, ${titleBottomExpr} + 170)`;
         const b0Icon = resolveContextualIcon(boxes[0]?.icon || "check", `${alertLabel} ${scText}`);
@@ -6105,17 +6129,17 @@ function compileExplainrooScenesJs(opts: any): string {
         // #m3: Exam trap detail box & connecting arrow.
         // Stack on the REAL bottom of alert_box (id-based runtime expr) so a wrapped
         // label can never overlap the next box; fixed y stays as a lower bound.
-        const trapDetail = esc(boxes[1]?.label || 'احذر الفخ المتكرر: راجع الوحدات والإشارات بدقة');
+        const trapDetail = esc(boxes[1]?.label || tr('احذر الفخ المتكرر: راجع الوحدات والإشارات بدقة', 'Watch out for this trap: double-check details carefully'));
         const trapFixed = `((${alertY}) + ${isVertical ? 240 : (hasValidMath ? 130 : 120)})`;
         const trapY = stackBelowExpr(`alert_box_${sc.id}`, trapFixed);
         const trapIcon = resolveContextualIcon(boxes[1]?.icon || "alert-triangle", `${trapDetail} ${scText}`);
         scenesJs += emitIconLabelBox(`${bidiEsc(trapDetail)}`, { id: `alert_trap_${sc.id}`, x: centerX, y: trapY, w: isVertical ? 920 : 880, icon: trapIcon, color: 'orange', base: 30, at: `'#m3'` });
-        scenesJs += `    s.arrow('alert_box_${sc.id}', 'alert_trap_${sc.id}', { color: 'orange', label: 'توضيح', at: '#m3' });\n`;
+        scenesJs += `    s.arrow('alert_box_${sc.id}', 'alert_trap_${sc.id}', { color: 'orange', label: '${tr('توضيح', 'Details')}', at: '#m3' });\n`;
         scenesJs += `    s.focus('alert_trap_${sc.id}', { at: '#m3' });\n`;
 
         // #m4: Key takeaway badge & golden rule focus.
         // Stack on the REAL bottom of alert_trap (id-based runtime expr), clamped to bottom margin.
-        const goldenRule = esc(boxes[2]?.label || sc.takeaway || 'قاعدة الامتحان الذهبية: ركز في المعطيات ولا تتسرع');
+        const goldenRule = esc(boxes[2]?.label || sc.takeaway || tr('قاعدة الامتحان الذهبية: ركز في المعطيات ولا تتسرع', 'Golden Exam Rule: Read every constraint carefully'));
         const takeawayFixed = `((${alertY}) + ${isVertical ? 460 : (hasValidMath ? 240 : 230)})`;
         const takeawayY = stackBelowExpr(`alert_trap_${sc.id}`, takeawayFixed);
         const goldenIcon = resolveContextualIcon(boxes[2]?.icon || "award", `${goldenRule} ${scText}`);
@@ -6499,6 +6523,10 @@ app.get("/api/promo-video/:role", (req, res) => {
   const objectPath = objectMap[role];
   if (!objectPath) {
     return res.status(404).json({ error: "Unknown promo role. Use 'teacher' or 'student'." });
+  }
+  const localPromo = path.join(process.cwd(), "public", objectPath);
+  if (fs.existsSync(localPromo)) {
+    return res.sendFile(localPromo);
   }
   const bucket = process.env.GCS_BUCKET_NAME || "ebookstoreg-osaera";
   const rawUrl = `https://storage.googleapis.com/${bucket}/${objectPath}`;
@@ -16782,7 +16810,8 @@ app.get("/api/reels/feed", async (req, res) => {
       reelsFeedCache = { reels: baseReels, createdAt: Date.now() };
     }
 
-    let reels = baseReels;
+    const lumReels = await getPersistedLumReelsForFeed();
+    let reels = [...lumReels, ...baseReels];
     if (category && category !== "all") {
       reels = reels.filter((r: any) => (r.category || "").toLowerCase() === String(category).toLowerCase());
     }
@@ -16826,6 +16855,9 @@ app.get("/api/reels/book/:bookId", async (req, res) => {
         if (!error && data) reels = data;
       } catch (e) { }
     }
+
+    const lumReels = await getPersistedLumReelsForFeed(bookId);
+    reels = [...lumReels, ...reels];
 
     res.json({ success: true, reels });
   } catch (error: any) {
@@ -16919,6 +16951,542 @@ app.delete("/api/reels/all", async (req, res) => {
     res.status(500).json({ error: e.message });
   }
 });
+
+// =========================================================================
+// 🎬 LUMREELS (reals) STANDALONE SERVICE PROXY & BOOK JOB MAPPING
+// =========================================================================
+const REALS_BASE_URL = (process.env.REALS_URL || "http://127.0.0.1:4400").replace(/\/+$/, "");
+const BOOK_REALS_JOBS_FILE = path.join(process.cwd(), "data", "book-reals-jobs.json");
+const BOOK_REALS_GCS_KEY = "metadata/book-reals-jobs.json";
+let bookRealsHydratedFromGcs = false;
+const bookRealsUploading = new Set<string>();
+
+interface BookRealsJobMap {
+  jobId: string;
+  bookId: string;
+  chapterId?: string;
+  chapterTitle?: string;
+  templateId?: string;
+  templateName?: string;
+  status?: string;
+  durationS?: number;
+  videoUrl?: string;
+  createdAt: string;
+}
+
+async function getPersistedLumReelsForFeed(filterBookId?: string): Promise<any[]> {
+  try {
+    const all = await hydrateBookRealsJobsFromGcs();
+    const bookById = new Map<string, any>(ebooks.map((b: any) => [b.id, b]));
+    return all
+      .filter((m) => {
+        if (filterBookId && m.bookId !== filterBookId) return false;
+        if (m.bookId !== "eshrahly_studio" && !bookById.has(m.bookId)) return false;
+        return m.status === "done" || Boolean(m.videoUrl);
+      })
+      .map((m) => {
+        const book = bookById.get(m.bookId);
+        const titleStr = m.chapterTitle || m.templateName || book?.title || "AI Educational Reel";
+        const isAr = /[\u0600-\u06FF]/.test(`${titleStr} ${book?.title || ""}`);
+        return {
+          id: m.jobId,
+          book_id: m.bookId,
+          book_title: book?.title || (m.bookId === "eshrahly_studio" ? "Eshrahly Studio" : "Osera Book"),
+          chapter_id: m.chapterId || m.jobId,
+          chapter_title: m.chapterTitle || m.templateName || titleStr,
+          title: m.templateName || m.chapterTitle || titleStr,
+          style_type: m.templateId || "lumreels",
+          category: book?.category || "ai-reels",
+          language: isAr ? "ar" : "en",
+          duration_seconds: m.durationS || 30,
+          videoUrl: m.videoUrl || `/reals-media/jobs/${m.jobId}/out.mp4`,
+          isLumReel: true,
+          likes_count: 12,
+          views_count: 120,
+          completions_count: 45,
+          created_at: m.createdAt,
+        };
+      })
+      .reverse();
+  } catch {
+    return [];
+  }
+}
+
+function loadBookRealsJobs(): BookRealsJobMap[] {
+  try {
+    if (fs.existsSync(BOOK_REALS_JOBS_FILE)) {
+      const parsed = JSON.parse(fs.readFileSync(BOOK_REALS_JOBS_FILE, "utf-8"));
+      if (Array.isArray(parsed)) return parsed;
+    }
+  } catch (e) {
+    console.warn("Failed to load book-reals-jobs.json:", e);
+  }
+  return [];
+}
+
+async function hydrateBookRealsJobsFromGcs(): Promise<BookRealsJobMap[]> {
+  const local = loadBookRealsJobs();
+  if (bookRealsHydratedFromGcs || local.length > 0) return local;
+  bookRealsHydratedFromGcs = true;
+  const s3 = getEshrahlyGcsClient();
+  if (!s3) return local;
+  try {
+    const resp = await s3.send(new GetObjectCommand({
+      Bucket: process.env.GCS_BUCKET_NAME || "ebookstoreg-osaera",
+      Key: BOOK_REALS_GCS_KEY,
+    }));
+    const raw = await resp.Body?.transformToString("utf8");
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed) && parsed.length > 0) {
+        fs.mkdirSync(path.dirname(BOOK_REALS_JOBS_FILE), { recursive: true });
+        fs.writeFileSync(BOOK_REALS_JOBS_FILE, JSON.stringify(parsed, null, 2), "utf-8");
+        return parsed;
+      }
+    }
+  } catch {}
+  return local;
+}
+
+function saveBookRealsJobs(items: BookRealsJobMap[]) {
+  try {
+    fs.mkdirSync(path.dirname(BOOK_REALS_JOBS_FILE), { recursive: true });
+    fs.writeFileSync(BOOK_REALS_JOBS_FILE, JSON.stringify(items, null, 2), "utf-8");
+  } catch (e) {
+    console.warn("Failed to save book-reals-jobs.json:", e);
+  }
+  const s3 = getEshrahlyGcsClient();
+  if (s3) {
+    s3.send(new PutObjectCommand({
+      Bucket: process.env.GCS_BUCKET_NAME || "ebookstoreg-osaera",
+      Key: BOOK_REALS_GCS_KEY,
+      Body: JSON.stringify(items, null, 2),
+      ContentType: "application/json",
+    })).catch((err) => console.warn("[Reals GCS Meta Sync Warning]:", err?.message || err));
+  }
+}
+
+function ensureRealsMp4BackedUp(entry: BookRealsJobMap) {
+  if (entry.videoUrl || bookRealsUploading.has(entry.jobId)) return;
+  const mp4Path = path.join(process.cwd(), "reals", "jobs", entry.jobId, "out.mp4");
+  if (!fs.existsSync(mp4Path)) return;
+  const s3 = getEshrahlyGcsClient();
+  if (!s3) return;
+  bookRealsUploading.add(entry.jobId);
+  const bucket = process.env.GCS_BUCKET_NAME || "ebookstoreg-osaera";
+  const gcsKey = `reals-videos/${entry.bookId}/${entry.jobId}.mp4`;
+  s3.send(new PutObjectCommand({
+    Bucket: bucket,
+    Key: gcsKey,
+    Body: fs.readFileSync(mp4Path),
+    ContentType: "video/mp4",
+  }))
+    .then(() => {
+      const publicUrl = `https://storage.googleapis.com/${bucket}/${gcsKey}`;
+      const all = loadBookRealsJobs();
+      let changed = false;
+      for (const item of all) {
+        if (item.jobId === entry.jobId) {
+          item.videoUrl = publicUrl;
+          item.status = "done";
+          changed = true;
+        }
+      }
+      if (changed) saveBookRealsJobs(all);
+    })
+    .catch((err) => console.warn(`[Reals GCS Video Upload] ${entry.jobId}:`, err?.message || err))
+    .finally(() => bookRealsUploading.delete(entry.jobId));
+}
+
+async function fetchRealsJson(targetPath: string, init?: RequestInit) {
+  const response = await fetch(`${REALS_BASE_URL}${targetPath}`, init);
+  const text = await response.text();
+  let data: any = null;
+  try {
+    data = text ? JSON.parse(text) : null;
+  } catch {
+    data = { raw: text };
+  }
+  return { ok: response.ok, status: response.status, data };
+}
+
+app.get("/api/reals/book/:bookId", async (req, res) => {
+  try {
+    const { bookId } = req.params;
+    const allMappings = await hydrateBookRealsJobsFromGcs();
+    const mappings = allMappings.filter((m) => m.bookId === bookId);
+
+    let jobById = new Map<string, any>();
+    try {
+      const liveRes = await fetchRealsJson("/api/jobs");
+      if (liveRes.ok && Array.isArray(liveRes.data)) {
+        jobById = new Map<string, any>(liveRes.data.map((j: any) => [j.id, j]));
+      }
+    } catch {
+      // If reals service is temporarily restarting, still serve persisted library videos
+    }
+
+    let dirty = false;
+    const jobs = mappings
+      .map((m) => {
+        const live = jobById.get(m.jobId);
+        if (live) {
+          if (live.status === "done" && m.status !== "done") {
+            m.status = "done";
+            m.durationS = live.durationS || m.durationS;
+            dirty = true;
+          }
+          if (live.status === "done" && !m.videoUrl) {
+            ensureRealsMp4BackedUp(m);
+          }
+          return {
+            ...live,
+            bookId: m.bookId,
+            chapterId: m.chapterId,
+            chapterTitle: m.chapterTitle,
+            templateName: m.templateName || live.templateName,
+            videoUrl: m.videoUrl || `/reals-media/jobs/${m.jobId}/out.mp4`,
+          };
+        }
+        // Fallback to persisted record so library never forgets generated videos
+        if (m.status === "done" || m.videoUrl) {
+          return {
+            id: m.jobId,
+            templateId: m.templateId || "001",
+            templateName: m.templateName || m.templateId,
+            status: m.status || "done",
+            durationS: m.durationS || 30,
+            bookId: m.bookId,
+            chapterId: m.chapterId,
+            chapterTitle: m.chapterTitle,
+            createdAt: m.createdAt,
+            videoUrl: m.videoUrl || `/reals-media/jobs/${m.jobId}/out.mp4`,
+          };
+        }
+        return null;
+      })
+      .filter(Boolean)
+      .reverse();
+
+    if (dirty) saveBookRealsJobs(allMappings);
+    res.json({ success: true, jobs });
+  } catch (error: any) {
+    res.status(502).json({ error: `Reals service unreachable: ${error.message}` });
+  }
+});
+
+app.post("/api/reals/book/:bookId/jobs", async (req, res) => {
+  try {
+    const { bookId } = req.params;
+    const { chapterId, chapterTitle, templateName, ...jobPayload } = req.body || {};
+    const upstream = await fetchRealsJson("/api/jobs", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(jobPayload),
+    });
+    if (!upstream.ok) {
+      return res.status(upstream.status).json(upstream.data || { error: "Failed to create job" });
+    }
+    const job = upstream.data;
+    const list = loadBookRealsJobs();
+    list.push({
+      jobId: job.id,
+      bookId,
+      chapterId,
+      chapterTitle,
+      templateId: job.templateId || jobPayload.templateId,
+      templateName: templateName || job.templateName,
+      createdAt: new Date().toISOString(),
+    });
+    saveBookRealsJobs(list);
+    res.status(201).json({ ...job, bookId, chapterId, chapterTitle, templateName });
+  } catch (error: any) {
+    res.status(502).json({ error: `Reals service unreachable: ${error.message}` });
+  }
+});
+
+app.post("/api/reals/book/:bookId/batch", async (req, res) => {
+  try {
+    const { bookId } = req.params;
+    const { chapterId, chapterTitle, templateNames = {}, ...batchPayload } = req.body || {};
+    const upstream = await fetchRealsJson("/api/jobs/batch", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(batchPayload),
+    });
+    if (!upstream.ok) {
+      return res.status(upstream.status).json(upstream.data || { error: "Failed to create batch" });
+    }
+    const createdJobs: any[] = Array.isArray(upstream.data?.jobs) ? upstream.data.jobs : [];
+    const list = loadBookRealsJobs();
+    const now = new Date().toISOString();
+    for (const job of createdJobs) {
+      list.push({
+        jobId: job.id,
+        bookId,
+        chapterId,
+        chapterTitle,
+        templateId: job.templateId,
+        templateName: templateNames[job.templateId] || job.templateName,
+        createdAt: now,
+      });
+    }
+    saveBookRealsJobs(list);
+    res.status(201).json({
+      jobs: createdJobs.map((j) => ({
+        ...j,
+        bookId,
+        chapterId,
+        chapterTitle,
+        templateName: templateNames[j.templateId] || j.templateName,
+      })),
+    });
+  } catch (error: any) {
+    res.status(502).json({ error: `Reals service unreachable: ${error.message}` });
+  }
+});
+
+app.delete("/api/reals/book/:bookId/jobs/:jobId", (req, res) => {
+  const { bookId, jobId } = req.params;
+  const next = loadBookRealsJobs().filter((m) => !(m.bookId === bookId && m.jobId === jobId));
+  saveBookRealsJobs(next);
+  res.json({ success: true });
+});
+
+app.post("/api/reals/book/:bookId/extract-ideas", async (req, res) => {
+  try {
+    const { chapterTitle = "", chapterContent = "", videoLang = "en" } = req.body || {};
+    const cleanContent = String(chapterContent || "")
+      .replace(/!\[[^\]]*\]\([^)]*\)/g, " ")
+      .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
+      .replace(/https?:\/\/\S+/g, " ")
+      .replace(/<[^>]+>/g, " ")
+      .replace(/\s+/g, " ")
+      .trim()
+      .slice(0, 6000);
+
+    if (!cleanContent && !chapterTitle) {
+      return res.status(400).json({ error: "Chapter content is empty" });
+    }
+
+    const rawKeys = [
+      ...(process.env.GEMINI_API_KEYS || "").split(","),
+      process.env.GEMINI_API_KEY || "",
+    ].map((k) => k.trim()).filter(Boolean);
+    const keys = Array.from(new Set(rawKeys));
+    if (!keys.length) return res.status(500).json({ error: "No GEMINI_API_KEYS configured" });
+
+    const isArabic = videoLang === "ar";
+    const prompt = `You are an expert educational content director creating viral, high-retention 9:16 Reels for students.
+Analyze the following lesson and split it into 4 to 7 focused, bite-sized Reels:
+- Mix of "idea" (explaining 1 core concept in an exciting, relatable way) and "question" (a tricky exam/curiosity question + clear reveal).
+- Language of all output fields (title, hook, script): ${isArabic ? "ARABIC (العربية الفصحى المبسطة الجذابة)" : "ENGLISH"}.
+- Auto-tune "recommendedDurationS" (integer between 20 and 45 seconds) so each Reel is tight, punchy, and NEVER boring.
+
+Return ONLY valid JSON:
+{
+  "items": [
+    {
+      "id": "idea_1",
+      "type": "idea",
+      "title": "...",
+      "hook": "...",
+      "script": "...",
+      "recommendedDurationS": 30
+    }
+  ]
+}
+
+Lesson Title: ${chapterTitle}
+Lesson Content:
+"""
+${cleanContent}
+"""`;
+
+    let lastErr = "AI extraction failed";
+    for (let attempt = 0; attempt < keys.length; attempt++) {
+      const idx = (realsLlmKeyIndex + attempt) % keys.length;
+      const key = keys[idx];
+      const upstream = await fetch("https://generativelanguage.googleapis.com/v1beta/openai/chat/completions", {
+        method: "POST",
+        headers: {
+          "Authorization": `Bearer ${key}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          model: "gemini-3-flash-preview",
+          messages: [{ role: "user", content: prompt }],
+          max_tokens: 4000,
+          temperature: 0.5,
+        }),
+      });
+      if (!upstream.ok) {
+        lastErr = `HTTP ${upstream.status}`;
+        if (![400, 401, 402, 403, 429].includes(upstream.status)) break;
+        continue;
+      }
+      realsLlmKeyIndex = (idx + 1) % keys.length;
+      const data: any = await upstream.json();
+      const rawText = String(data?.choices?.[0]?.message?.content || "");
+      const cleaned = rawText.replace(/```json\s*/gi, "").replace(/```/g, "").trim();
+      const match = cleaned.match(/\{[\s\S]*\}/);
+      const parsed = JSON.parse(match ? match[0] : cleaned);
+      const items = Array.isArray(parsed?.items) ? parsed.items : [];
+      return res.json({ success: true, items });
+    }
+    return res.status(502).json({ error: lastErr });
+  } catch (error: any) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+let realsLlmKeyIndex = 0;
+
+app.post("/api/reals-llm/chat/completions", async (req, res) => {
+  try {
+    const rawKeys = [
+      ...(process.env.GEMINI_API_KEYS || "").split(","),
+      process.env.GEMINI_API_KEY || "",
+    ]
+      .map((k) => k.trim())
+      .filter(Boolean);
+    const keys = Array.from(new Set(rawKeys));
+    if (keys.length === 0) {
+      return res.status(500).json({ error: { message: "No GEMINI_API_KEYS configured on server" } });
+    }
+
+    const bodyStr = typeof req.body === "string" ? req.body : JSON.stringify(req.body || {});
+    let lastStatus = 502;
+    let lastText = "";
+
+    for (let attempt = 0; attempt < keys.length; attempt++) {
+      const idx = (realsLlmKeyIndex + attempt) % keys.length;
+      const key = keys[idx];
+      const upstream = await fetch("https://generativelanguage.googleapis.com/v1beta/openai/chat/completions", {
+        method: "POST",
+        headers: {
+          "Authorization": `Bearer ${key}`,
+          "Content-Type": "application/json",
+        },
+        body: bodyStr,
+      });
+
+      const text = await upstream.text();
+      if (upstream.ok) {
+        realsLlmKeyIndex = (idx + 1) % keys.length;
+        res.status(upstream.status);
+        res.setHeader("Content-Type", upstream.headers.get("content-type") || "application/json");
+        return res.send(text);
+      }
+
+      lastStatus = upstream.status;
+      lastText = text;
+      // Rotate on 400 (invalid key), 401, 402, 403, 429 (rate limit / quota)
+      if (![400, 401, 402, 403, 429].includes(upstream.status)) {
+        break;
+      }
+      console.warn(`[reals-llm] Key #${idx + 1} returned HTTP ${upstream.status}, rotating...`);
+    }
+
+    res.status(lastStatus).setHeader("Content-Type", "application/json").send(lastText || JSON.stringify({ error: { message: "All Gemini keys failed" } }));
+  } catch (error: any) {
+    res.status(502).json({ error: { message: error.message } });
+  }
+});
+
+app.post("/api/reals-tts", async (req, res) => {
+  try {
+    const text = String(req.body?.text || "").trim();
+    const rawVoice = String(req.body?.voice || "en-US-Chirp3-HD-Fenrir").replace(/^edge:/, "").trim();
+    if (!text) return res.status(400).json({ error: "text is required" });
+
+    const langMatch = rawVoice.match(/^([a-z]{2}-[A-Z]{2})/);
+    const langCode = langMatch ? langMatch[1] : (/[\u0600-\u06FF]/.test(text) ? "ar-XA" : "en-US");
+    let audioBuffer: Buffer | null = null;
+
+    if (rawVoice.includes("Chirp3-HD")) {
+      audioBuffer = await synthesizeGoogleCloudTTS(text, rawVoice, langCode, "MP3");
+      if (!audioBuffer) {
+        await new Promise((r) => setTimeout(r, 350));
+        audioBuffer = await synthesizeGoogleCloudTTS(text, rawVoice, langCode, "MP3");
+      }
+    }
+
+    if (!audioBuffer) {
+      const isArText = langCode.startsWith("ar");
+      const fallbackEdgeVoice = rawVoice.includes("Neural")
+        ? rawVoice
+        : isArText
+        ? (rawVoice.includes("Aoede") || rawVoice.includes("Kore") ? "ar-EG-SalmaNeural" : "ar-EG-ShakirNeural")
+        : (rawVoice.includes("Aoede") || rawVoice.includes("Kore") ? "en-US-AvaMultilingualNeural" : "en-US-AndrewNeural");
+      const edgeLang = fallbackEdgeVoice.slice(0, 5);
+      const tmpFile = path.join(os.tmpdir(), `reals-tts-${Date.now()}-${Math.random().toString(36).slice(2, 7)}.mp3`);
+      try {
+        const tts = new EdgeTTS({
+          voice: fallbackEdgeVoice,
+          lang: edgeLang,
+          outputFormat: "audio-24khz-48kbitrate-mono-mp3",
+          timeout: 25000,
+        });
+        await tts.ttsPromise(text, tmpFile);
+        if (fs.existsSync(tmpFile) && fs.statSync(tmpFile).size > 100) {
+          audioBuffer = fs.readFileSync(tmpFile);
+        }
+      } finally {
+        try { if (fs.existsSync(tmpFile)) fs.unlinkSync(tmpFile); } catch {}
+      }
+    }
+
+    if (!audioBuffer) {
+      return res.status(502).json({ error: "All TTS providers failed for reals-tts" });
+    }
+    res.setHeader("Content-Type", "audio/mpeg");
+    res.send(audioBuffer);
+  } catch (error: any) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+app.use("/api/reals", async (req, res) => {
+  try {
+    const targetUrl = `${REALS_BASE_URL}/api${req.url}`;
+    const headers: Record<string, string> = {};
+    if (req.headers["content-type"]) headers["Content-Type"] = String(req.headers["content-type"]);
+    const init: RequestInit = { method: req.method, headers };
+    if (!["GET", "HEAD"].includes(req.method) && req.body !== undefined) {
+      init.body = typeof req.body === "string" ? req.body : JSON.stringify(req.body);
+    }
+    const upstream = await fetch(targetUrl, init);
+    res.status(upstream.status);
+    const ct = upstream.headers.get("content-type");
+    if (ct) res.setHeader("Content-Type", ct);
+    const buf = Buffer.from(await upstream.arrayBuffer());
+    res.send(buf);
+  } catch (error: any) {
+    res.status(502).json({ error: `Reals service unreachable: ${error.message}` });
+  }
+});
+
+app.use("/reals-media", async (req, res) => {
+  try {
+    const targetUrl = `${REALS_BASE_URL}${req.url}`;
+    const headers: Record<string, string> = {};
+    if (req.headers.range) headers["Range"] = String(req.headers.range);
+    const upstream = await fetch(targetUrl, { method: req.method, headers });
+    res.status(upstream.status);
+    for (const h of ["content-type", "content-length", "content-range", "accept-ranges", "cache-control"]) {
+      const val = upstream.headers.get(h);
+      if (val) res.setHeader(h, val);
+    }
+    const buf = Buffer.from(await upstream.arrayBuffer());
+    res.send(buf);
+  } catch (error: any) {
+    res.status(502).send(`Reals media unreachable: ${error.message}`);
+  }
+});
+
+
 
 
 
@@ -19333,7 +19901,8 @@ app.get("/sitemap.xml", (req, res) => {
   const staticRoutes = [
     { loc: `${baseUrl}/`, priority: "1.0", changefreq: "daily" },
     { loc: `${baseUrl}/marketplace`, priority: "0.9", changefreq: "hourly" },
-    { loc: `${baseUrl}/reels`, priority: "0.8", changefreq: "daily" },
+    { loc: `${baseUrl}/reels`, priority: "0.9", changefreq: "daily" },
+    { loc: `${baseUrl}/eshrahly`, priority: "0.9", changefreq: "weekly" },
     { loc: `${baseUrl}/faq`, priority: "0.7", changefreq: "weekly" },
     { loc: `${baseUrl}/about`, priority: "0.7", changefreq: "monthly" },
   ];
@@ -19898,8 +20467,47 @@ const startServer = async () => {
 
   app.listen(PORT, "0.0.0.0", () => {
     console.log(`Interactive Ebook Studio server running on http://0.0.0.0:${PORT}`);
+    ensureRealsServiceRunning(Number(PORT) || 3000);
   });
 };
+
+async function ensureRealsServiceRunning(appPort: number) {
+  const realsDir = path.join(process.cwd(), "reals");
+  const entry = path.join(realsDir, "server", "server.mjs");
+  if (!fs.existsSync(entry)) return;
+  try {
+    const check = await fetch(`${REALS_BASE_URL}/api/config`, { signal: AbortSignal.timeout(1200) });
+    if (check.ok) return;
+  } catch {
+    // Not running yet — spawn standalone reals service
+  }
+  try {
+    const child = spawn(process.execPath, [entry], {
+      cwd: realsDir,
+      stdio: "inherit",
+      windowsHide: true,
+      env: {
+        ...process.env,
+        PORT: "4400",
+        LUMREELS_SKIP_UPDATE: "1",
+        LLM_PROVIDER: "custom",
+        LLM_KIND: "openai-compatible",
+        LLM_BASE_URL: `http://127.0.0.1:${appPort}/api/reals-llm`,
+        LLM_API_KEY: "platform-rotator",
+        LLM_GEN_MODEL: "gemini-3-flash-preview",
+        LLM_REVIEW_MODEL: "gemini-3-flash-preview",
+        LLM_REWRITE_MODEL: "gemini-3-flash-preview",
+        LLM_VISION: "true",
+        PLATFORM_TTS_URL: `http://127.0.0.1:${appPort}/api/reals-tts`,
+        CHROME_PATH: process.env.CHROME_PATH || process.env.EXPLAINROO_CHROME || "",
+      },
+    });
+    child.on("error", (err) => console.error("[Reals] Failed to start:", err.message));
+    console.log(`[Reals] Auto-started standalone service on :4400 (API -> :${appPort})`);
+  } catch (err: any) {
+    console.error("[Reals] Spawn error:", err?.message || err);
+  }
+}
 
 if (!process.env.VERCEL) {
   const isCloudRunJob = Boolean(

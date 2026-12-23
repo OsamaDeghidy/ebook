@@ -19,8 +19,8 @@ export const SeoStructuredData: React.FC<SeoStructuredDataProps> = ({
   useEffect(() => {
     // 1. Update Title & Meta Tags dynamically
     const currentUrl = url || window.location.href;
-    let pageTitle = platformName;
-    let pageDescription = 'منصة Ebook Osera للتعلم التفاعلي الذكي والكتب والمناهج الدراسية المدعومة بالذكاء الاصطناعي';
+    let pageTitle = `${platformName} | كتب تفاعلية وفيديوهات شرح وريلز تعليمية بالذكاء الاصطناعي`;
+    let pageDescription = 'منصة Ebook Osera للتعلم التفاعلي الذكي: حوّل الكتب والدروس إلى فيديوهات شرح تفاعلية عبر استوديو اشرحلي وريلز تعليمية 9:16 بأكثر من 160 ستايل بصري وتعليق صوتي عربي وإنجليزي.';
     let ogImage = 'https://www.ebook.osera-ai.com/og-cover.png';
 
     if (type === 'book' && book) {
@@ -46,7 +46,7 @@ export const SeoStructuredData: React.FC<SeoStructuredDataProps> = ({
     };
 
     setMetaTag('name', 'description', pageDescription);
-    setMetaTag('name', 'keywords', `${book?.title || ''}, ${book?.stage || ''}, ${chapter?.title || ''}, كتب تعليمية, مذكرات دراسية, مراجعات وامتحانات, ذكاء اصطناعي تعليمي, ${platformName}`);
+    setMetaTag('name', 'keywords', `${book?.title || ''}, ${book?.stage || ''}, ${chapter?.title || ''}, استوديو اشرحلي, ريلز تعليمية, فيديوهات شرح بالذكاء الاصطناعي, كتب تعليمية, ذكاء اصطناعي تعليمي, ${platformName}`);
     setMetaTag('property', 'og:title', pageTitle);
     setMetaTag('property', 'og:description', pageDescription);
     setMetaTag('property', 'og:image', ogImage);
@@ -72,6 +72,22 @@ export const SeoStructuredData: React.FC<SeoStructuredDataProps> = ({
           'https://facebook.com/osera.ai',
           'https://twitter.com/osera_ai'
         ]
+      });
+
+      jsonLdScripts.push({
+        '@context': 'https://schema.org',
+        '@type': 'SoftwareApplication',
+        'name': `${platformName} — Eshrahly & AI Educational Reels Studio`,
+        'applicationCategory': 'EducationalApplication',
+        'operatingSystem': 'Web',
+        'description': 'Interactive AI textbook platform featuring Eshrahly Explanatory Video Studio and 160+ style 9:16 vertical Educational Reels with Arabic & English natural voiceover and automated lesson idea extraction.',
+        'featureList': [
+          '160+ AI-coded HTML/SVG/WebGL vertical 9:16 educational Reels',
+          'Automatic lesson breakdown into bite-sized ideas and exam questions',
+          'Eshrahly Teacher Studio for custom scripts and animated explainers',
+          'Arabic & English Chirp3-HD and Neural natural voiceovers'
+        ],
+        'url': currentUrl
       });
 
       jsonLdScripts.push({

@@ -31,6 +31,11 @@ export default defineConfig(() => {
           target: 'http://localhost:3000',
           changeOrigin: true,
           secure: false
+        },
+        '/reals-media': {
+          target: 'http://localhost:3000',
+          changeOrigin: true,
+          secure: false
         }
       },
       // HMR is disabled in AI Studio via DISABLE_HMR env var.
@@ -41,6 +46,8 @@ export default defineConfig(() => {
           '**/data/**',
           '**/data/*.json',
           '**/data/reels.json',
+          '**/reals/**',
+          '**/reals/jobs/**',
           '**/ebooks-db.json',
           '**/vouchers.json',
           '**/audio_cache/**',
