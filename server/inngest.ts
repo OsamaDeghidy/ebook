@@ -269,8 +269,44 @@ export const podcastGenerationFunction = inngest.createFunction(
   }
 );
 
+export interface LumReelRenderEventData {
+  jobId: string;
+  bookId: string;
+  chapterId?: string;
+  chapterTitle?: string;
+  templateId?: string;
+  templateName?: string;
+  jobPayload: Record<string, any>;
+}
+
+/**
+ * 🎬 6. Inngest Orchestrated LumReels Render Queue
+ * Concurrency: 1 video at a time across all users to prevent OOM & CPU saturation
+ */
+export const lumReelsRenderFunction = inngest.createFunction(
+  {
+    id: "orchestrated-lumreels-render",
+    name: "Orchestrated LumReels Video Render",
+    concurrency: {
+      limit: 1
+    },
+    retries: 1,
+    triggers: [{ event: "reals/render.requested" }]
+  },
+  async ({ event, step }) => {
+    const payload = event.data as LumReelRenderEventData;
+    const res = await step.run("render-lumreel", async () => {
+      console.log(`[Inngest Worker] Executing LumReel ${payload.jobId} for Book ${payload.bookId}...`);
+      const { executeLumReelJobInngest } = await import("../server");
+      return await executeLumReelJobInngest(payload);
+    });
+    return res;
+  }
+);
+
 export const allInngestFunctions = [
   videoRenderFunction,
+  lumReelsRenderFunction,
   ebookConversionFunction,
   expandChaptersFunction,
   transcribeChapterFunction,

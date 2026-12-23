@@ -16963,12 +16963,15 @@ const bookRealsUploading = new Set<string>();
 
 interface BookRealsJobMap {
   jobId: string;
+  realsJobId?: string;
   bookId: string;
   chapterId?: string;
   chapterTitle?: string;
   templateId?: string;
   templateName?: string;
   status?: string;
+  phase?: string;
+  error?: string;
   durationS?: number;
   videoUrl?: string;
   createdAt: string;
@@ -17025,9 +17028,9 @@ function loadBookRealsJobs(): BookRealsJobMap[] {
   return [];
 }
 
-async function hydrateBookRealsJobsFromGcs(): Promise<BookRealsJobMap[]> {
+async function hydrateBookRealsJobsFromGcs(forceRefresh = false): Promise<BookRealsJobMap[]> {
   const local = loadBookRealsJobs();
-  if (bookRealsHydratedFromGcs || local.length > 0) return local;
+  if (!forceRefresh && (bookRealsHydratedFromGcs || local.length > 0)) return local;
   bookRealsHydratedFromGcs = true;
   const s3 = getEshrahlyGcsClient();
   if (!s3) return local;
@@ -17111,10 +17114,118 @@ async function fetchRealsJson(targetPath: string, init?: RequestInit) {
   return { ok: response.ok, status: response.status, data };
 }
 
+function updateBookRealsJob(jobId: string, patch: Partial<BookRealsJobMap>) {
+  const all = loadBookRealsJobs();
+  let found = false;
+  for (const item of all) {
+    if (item.jobId === jobId) {
+      Object.assign(item, patch);
+      found = true;
+    }
+  }
+  if (found) saveBookRealsJobs(all);
+}
+
+async function uploadRealsMp4ToGcs(jobId: string, realsJobId: string, bookId: string): Promise<string | null> {
+  const mp4Path = path.join(process.cwd(), "reals", "jobs", realsJobId, "out.mp4");
+  if (!fs.existsSync(mp4Path)) return null;
+  const s3 = getEshrahlyGcsClient();
+  if (!s3) return null;
+  const bucket = process.env.GCS_BUCKET_NAME || "ebookstoreg-osaera";
+  const gcsKey = `reals-videos/${bookId}/${jobId}.mp4`;
+  await s3.send(new PutObjectCommand({
+    Bucket: bucket,
+    Key: gcsKey,
+    Body: fs.readFileSync(mp4Path),
+    ContentType: "video/mp4",
+  }));
+  return `https://storage.googleapis.com/${bucket}/${gcsKey}`;
+}
+
+export async function executeLumReelJobInngest(payload: {
+  jobId: string;
+  bookId: string;
+  chapterId?: string;
+  chapterTitle?: string;
+  templateId?: string;
+  templateName?: string;
+  jobPayload: Record<string, any>;
+}) {
+  const { jobId, bookId, jobPayload } = payload;
+  try {
+    updateBookRealsJob(jobId, { status: "generating", phase: "Inngest Queue -> Starting" });
+    await ensureRealsServiceRunning(Number(process.env.PORT) || 3000);
+
+    // Wait briefly for reals HTTP server to accept connections if just spawned
+    let ready = false;
+    for (let w = 0; w < 10; w++) {
+      try {
+        const chk = await fetch(`${REALS_BASE_URL}/api/config`, { signal: AbortSignal.timeout(1000) });
+        if (chk.ok) { ready = true; break; }
+      } catch {}
+      await new Promise((r) => setTimeout(r, 600));
+    }
+    if (!ready) throw new Error("Reals engine did not respond in time");
+
+    const upstream = await fetchRealsJson("/api/jobs", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(jobPayload),
+    });
+    if (!upstream.ok || !upstream.data?.id) {
+      throw new Error(upstream.data?.error || "Failed to enqueue job in reals engine");
+    }
+
+    const realsJobId = String(upstream.data.id);
+    updateBookRealsJob(jobId, { realsJobId, status: upstream.data.status || "generating", phase: "generating" });
+
+    // Poll until done or error (max ~15 mins)
+    let lastStatus = "";
+    for (let i = 0; i < 225; i++) {
+      await new Promise((r) => setTimeout(r, 4000));
+      const poll = await fetchRealsJson(`/api/jobs/${encodeURIComponent(realsJobId)}`);
+      if (!poll.ok || !poll.data) continue;
+      const live = poll.data;
+      if (live.status !== lastStatus) {
+        lastStatus = live.status;
+        updateBookRealsJob(jobId, { status: live.status, phase: live.phase || live.status, durationS: live.durationS || jobPayload.durationS });
+      }
+      if (live.status === "done") {
+        let gcsUrl: string | null = null;
+        try {
+          gcsUrl = await uploadRealsMp4ToGcs(jobId, realsJobId, bookId);
+        } catch (upErr: any) {
+          console.warn(`[Reals Inngest] GCS upload failed for ${jobId}:`, upErr?.message || upErr);
+        }
+        const finalUrl = gcsUrl || `/reals-media/jobs/${realsJobId}/out.mp4`;
+        updateBookRealsJob(jobId, {
+          status: "done",
+          phase: "done",
+          durationS: live.durationS || jobPayload.durationS || 30,
+          videoUrl: finalUrl,
+          error: undefined,
+        });
+        return { ok: true, jobId, realsJobId, videoUrl: finalUrl };
+      }
+      if (live.status === "error" || live.status === "failed") {
+        const errMsg = live.error || "Render failed";
+        updateBookRealsJob(jobId, { status: "error", phase: "error", error: errMsg });
+        return { ok: false, jobId, realsJobId, error: errMsg };
+      }
+    }
+    updateBookRealsJob(jobId, { status: "error", phase: "timeout", error: "Render timed out after 15 minutes" });
+    return { ok: false, jobId, error: "timeout" };
+  } catch (err: any) {
+    const msg = err?.message || String(err);
+    updateBookRealsJob(jobId, { status: "error", phase: "error", error: msg });
+    throw err;
+  }
+}
+
 app.get("/api/reals/book/:bookId", async (req, res) => {
   try {
     const { bookId } = req.params;
-    const allMappings = await hydrateBookRealsJobsFromGcs();
+    const allMappings = await hydrateBookRealsJobsFromGcs(true);
     const mappings = allMappings.filter((m) => m.bookId === bookId);
 
     let jobById = new Map<string, any>();
@@ -17124,13 +17235,14 @@ app.get("/api/reals/book/:bookId", async (req, res) => {
         jobById = new Map<string, any>(liveRes.data.map((j: any) => [j.id, j]));
       }
     } catch {
-      // If reals service is temporarily restarting, still serve persisted library videos
+      // If reals service is temporarily restarting or on another Cloud Run instance, serve persisted status
     }
 
     let dirty = false;
     const jobs = mappings
       .map((m) => {
-        const live = jobById.get(m.jobId);
+        const lookupId = m.realsJobId || m.jobId;
+        const live = jobById.get(lookupId);
         if (live) {
           if (live.status === "done" && m.status !== "done") {
             m.status = "done";
@@ -17138,35 +17250,34 @@ app.get("/api/reals/book/:bookId", async (req, res) => {
             dirty = true;
           }
           if (live.status === "done" && !m.videoUrl) {
-            ensureRealsMp4BackedUp(m);
+            ensureRealsMp4BackedUp({ ...m, jobId: lookupId });
           }
           return {
             ...live,
+            id: m.jobId,
             bookId: m.bookId,
             chapterId: m.chapterId,
             chapterTitle: m.chapterTitle,
             templateName: m.templateName || live.templateName,
-            videoUrl: m.videoUrl || `/reals-media/jobs/${m.jobId}/out.mp4`,
+            videoUrl: m.videoUrl || `/reals-media/jobs/${lookupId}/out.mp4`,
           };
         }
-        // Fallback to persisted record so library never forgets generated videos
-        if (m.status === "done" || m.videoUrl) {
-          return {
-            id: m.jobId,
-            templateId: m.templateId || "001",
-            templateName: m.templateName || m.templateId,
-            status: m.status || "done",
-            durationS: m.durationS || 30,
-            bookId: m.bookId,
-            chapterId: m.chapterId,
-            chapterTitle: m.chapterTitle,
-            createdAt: m.createdAt,
-            videoUrl: m.videoUrl || `/reals-media/jobs/${m.jobId}/out.mp4`,
-          };
-        }
-        return null;
+        // Always return persisted record (queued / generating / rendering / done / error) so jobs NEVER vanish
+        return {
+          id: m.jobId,
+          templateId: m.templateId || "001",
+          templateName: m.templateName || m.templateId,
+          status: m.status || "queued",
+          phase: m.phase || m.status || "queued",
+          error: m.error,
+          durationS: m.durationS || 30,
+          bookId: m.bookId,
+          chapterId: m.chapterId,
+          chapterTitle: m.chapterTitle,
+          createdAt: m.createdAt,
+          videoUrl: m.videoUrl || (m.status === "done" ? `/reals-media/jobs/${lookupId}/out.mp4` : undefined),
+        };
       })
-      .filter(Boolean)
       .reverse();
 
     if (dirty) saveBookRealsJobs(allMappings);
@@ -17176,74 +17287,100 @@ app.get("/api/reals/book/:bookId", async (req, res) => {
   }
 });
 
+async function enqueueLumReelWithInngest(entry: BookRealsJobMap, jobPayload: Record<string, any>) {
+  try {
+    await inngest.send({
+      name: "reals/render.requested",
+      data: {
+        jobId: entry.jobId,
+        bookId: entry.bookId,
+        chapterId: entry.chapterId,
+        chapterTitle: entry.chapterTitle,
+        templateId: entry.templateId,
+        templateName: entry.templateName,
+        jobPayload,
+      },
+    });
+  } catch (err: any) {
+    console.warn(`[Reals] Inngest send failed (${err?.message}), running locally in background...`);
+    executeLumReelJobInngest({
+      jobId: entry.jobId,
+      bookId: entry.bookId,
+      chapterId: entry.chapterId,
+      chapterTitle: entry.chapterTitle,
+      templateId: entry.templateId,
+      templateName: entry.templateName,
+      jobPayload,
+    }).catch((e) => console.error("[Reals Local Fallback Error]:", e?.message || e));
+  }
+}
+
 app.post("/api/reals/book/:bookId/jobs", async (req, res) => {
   try {
     const { bookId } = req.params;
     const { chapterId, chapterTitle, templateName, ...jobPayload } = req.body || {};
-    const upstream = await fetchRealsJson("/api/jobs", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(jobPayload),
-    });
-    if (!upstream.ok) {
-      return res.status(upstream.status).json(upstream.data || { error: "Failed to create job" });
-    }
-    const job = upstream.data;
-    const list = loadBookRealsJobs();
-    list.push({
-      jobId: job.id,
+    const jobId = `lum_${Date.now()}_${crypto.randomBytes(3).toString("hex")}`;
+    const entry: BookRealsJobMap = {
+      jobId,
       bookId,
       chapterId,
       chapterTitle,
-      templateId: job.templateId || jobPayload.templateId,
-      templateName: templateName || job.templateName,
+      templateId: jobPayload.templateId,
+      templateName: templateName || jobPayload.templateId,
+      status: "queued",
+      phase: "Inngest Queue",
+      durationS: Number(jobPayload.durationS) || 30,
       createdAt: new Date().toISOString(),
-    });
+    };
+    const list = await hydrateBookRealsJobsFromGcs();
+    list.push(entry);
     saveBookRealsJobs(list);
-    res.status(201).json({ ...job, bookId, chapterId, chapterTitle, templateName });
+    await enqueueLumReelWithInngest(entry, jobPayload);
+    res.status(201).json({
+      id: jobId,
+      ...entry,
+    });
   } catch (error: any) {
-    res.status(502).json({ error: `Reals service unreachable: ${error.message}` });
+    res.status(500).json({ error: error.message });
   }
 });
 
 app.post("/api/reals/book/:bookId/batch", async (req, res) => {
   try {
     const { bookId } = req.params;
-    const { chapterId, chapterTitle, templateNames = {}, ...batchPayload } = req.body || {};
-    const upstream = await fetchRealsJson("/api/jobs/batch", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(batchPayload),
-    });
-    if (!upstream.ok) {
-      return res.status(upstream.status).json(upstream.data || { error: "Failed to create batch" });
+    const { chapterId, chapterTitle, templateNames = {}, templateIds = [], ...commonPayload } = req.body || {};
+    if (!Array.isArray(templateIds) || templateIds.length === 0) {
+      return res.status(400).json({ error: "templateIds must be a non-empty array" });
     }
-    const createdJobs: any[] = Array.isArray(upstream.data?.jobs) ? upstream.data.jobs : [];
-    const list = loadBookRealsJobs();
+    const list = await hydrateBookRealsJobsFromGcs();
     const now = new Date().toISOString();
-    for (const job of createdJobs) {
-      list.push({
-        jobId: job.id,
+    const createdEntries: BookRealsJobMap[] = [];
+    for (const tplId of templateIds.slice(0, 12)) {
+      const jobId = `lum_${Date.now()}_${crypto.randomBytes(3).toString("hex")}`;
+      const entry: BookRealsJobMap = {
+        jobId,
         bookId,
         chapterId,
         chapterTitle,
-        templateId: job.templateId,
-        templateName: templateNames[job.templateId] || job.templateName,
+        templateId: tplId,
+        templateName: templateNames[tplId] || tplId,
+        status: "queued",
+        phase: "Inngest Queue",
+        durationS: Number(commonPayload.durationS) || 30,
         createdAt: now,
-      });
+      };
+      list.push(entry);
+      createdEntries.push(entry);
     }
     saveBookRealsJobs(list);
+    for (const entry of createdEntries) {
+      await enqueueLumReelWithInngest(entry, { ...commonPayload, templateId: entry.templateId });
+    }
     res.status(201).json({
-      jobs: createdJobs.map((j) => ({
-        ...j,
-        bookId,
-        chapterId,
-        chapterTitle,
-        templateName: templateNames[j.templateId] || j.templateName,
-      })),
+      jobs: createdEntries.map((e) => ({ id: e.jobId, ...e })),
     });
   } catch (error: any) {
-    res.status(502).json({ error: `Reals service unreachable: ${error.message}` });
+    res.status(500).json({ error: error.message });
   }
 });
 

@@ -219,5 +219,14 @@
     "status": "done",
     "durationS": 30,
     "videoUrl": "https://storage.googleapis.com/ebookstoreg-osaera/reals-videos/bf367a79-0186-4522-89cd-5ded9b0d94ea/261223140026-006-75cc.mp4"
+  },
+  {
+    "jobId": "261223164946-006-5ebb",
+    "bookId": "bf367a79-0186-4522-89cd-5ded9b0d94ea",
+    "chapterId": "ch-bf367a79-0186-4522-89cd-5ded9b0d94ea-2",
+    "chapterTitle": "Advanced Cyber Threats",
+    "templateId": "006",
+    "templateName": "Parchment map, chibi showdown",
+    "createdAt": "2026-12-23T16:49:46.215Z"
   }
 ]
