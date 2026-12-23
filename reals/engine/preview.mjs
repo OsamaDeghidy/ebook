@@ -38,14 +38,25 @@ export async function preview(sceneDir, outFile, log = console.log, { frame, res
     : Array.from({ length: 16 }, (_, i) => +((D / 16) * i).toFixed(3));
   const shotDir = path.join(sceneDir, '.hyperframes', single ? 'frame' : 'preview-frames');
   fs.rmSync(shotDir, { recursive: true, force: true });
-  const [r, fc] = await withCsp(sceneDir, () => Promise.all([
-    runHF(['snapshot', sceneDir, '--at', times.join(','), '--no-end', '-o', shotDir, '--json'], { cwd: sceneDir, env: offlineEnv(lock) }),
-    fontCheckOn() && !single ? fontCheck(sceneDir, { log }) : Promise.resolve(null),
-  ]), lock);
+  let r;
+  let fc = null;
+  await withCsp(sceneDir, async () => {
+    r = await runHF(['snapshot', sceneDir, '--at', times.join(','), '--no-end', '-o', shotDir, '--json'], { cwd: sceneDir, env: offlineEnv(lock) });
+    let countNow = fs.existsSync(shotDir) ? fs.readdirSync(shotDir).filter((f) => /^frame-\d+.*\.png$/.test(f)).length : 0;
+    if (countNow === 0) {
+      log('snapshot 0 frames, retrying once...');
+      fs.rmSync(shotDir, { recursive: true, force: true });
+      r = await runHF(['snapshot', sceneDir, '--at', times.join(','), '--no-end', '-o', shotDir, '--json'], { cwd: sceneDir, env: offlineEnv(lock) });
+    }
+    if (fontCheckOn() && !single) {
+      fc = await fontCheck(sceneDir, { log });
+    }
+  }, lock);
   const pngs = fs.existsSync(shotDir) ? fs.readdirSync(shotDir).filter((f) => /^frame-\d+.*\.png$/.test(f)).sort() : [];
   if (pngs.length < times.length) {
-    log(r.out.slice(-3000));
-    return { ok: false, errors: [`snapshot chỉ ra ${pngs.length}/${times.length} khung`] };
+    const tail = String(r?.out || '').trim().split(/\r?\n/).slice(-3).join(' | ').slice(0, 300);
+    log(String(r?.out || '').slice(-3000));
+    return { ok: false, errors: [`snapshot chỉ ra ${pngs.length}/${times.length} khung${tail ? ` (${tail})` : ''}`] };
   }
   if (single) {
     const f = await run('ffmpeg', ['-y', '-v', 'error', '-i', path.join(shotDir, pngs[0]), '-frames:v', '1', '-q:v', '2', outFile]);

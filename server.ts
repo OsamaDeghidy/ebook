@@ -6922,10 +6922,20 @@ app.get("/api/eshrahly/videos", async (req, res) => {
     ? all.filter((v) => !v.teacherEmail || String(v.teacherEmail).toLowerCase() === teacherEmail)
     : all;
 
-  const enriched = filtered.map((v) => ({
-    ...withSignedVideoUrls(v),
-    language: resolveEshrahlyVideoLanguage(v),
-  }));
+  const enriched = filtered
+    .filter((v) => {
+      const urlStr = String(v?.videoUrl || v?.url || "");
+      const m = urlStr.match(/^\/api\/osera-ai-projects\/([^/]+)\/video\.mp4/);
+      if (m) {
+        const localMp4 = path.join(process.cwd(), "explainroo", "projects", m[1], "video.mp4");
+        return fs.existsSync(localMp4);
+      }
+      return Boolean(urlStr);
+    })
+    .map((v) => ({
+      ...withSignedVideoUrls(v),
+      language: resolveEshrahlyVideoLanguage(v),
+    }));
 
   const finalVideos = langFilter && langFilter !== "all"
     ? enriched.filter((v) => v.language === langFilter)

@@ -228,5 +228,18 @@
     "templateId": "006",
     "templateName": "Parchment map, chibi showdown",
     "createdAt": "2026-12-23T16:49:46.215Z"
+  },
+  {
+    "jobId": "lum_1798059886363_6662f8",
+    "bookId": "2b912e13-db30-4156-94c8-982bee97e572",
+    "chapterId": "ch-2b912e13-db30-4156-94c8-982bee97e572-1",
+    "chapterTitle": "تغيرات الحالة",
+    "templateId": "003",
+    "templateName": "Bold-outline flat animation, time slipping by",
+    "status": "error",
+    "phase": "error",
+    "durationS": 45,
+    "createdAt": "2026-12-23T21:04:46.364Z",
+    "realsJobId": "261223210458-003-e105"
   }
 ]
