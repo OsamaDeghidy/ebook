@@ -100,8 +100,8 @@ function isArabicCompatibleTemplate(t: RealsTemplate): boolean {
 
 function computeAutoDuration(text: string, recommended?: number): number {
   const words = String(text || '').trim().split(/\s+/).filter(Boolean).length;
-  const byWords = Math.ceil(words / 2.2) + 4;
-  return Math.max(recommended || 30, Math.min(90, Math.max(25, byWords)));
+  const byWords = Math.ceil(words / 2.4) + 4;
+  return Math.max(recommended || 30, Math.min(45, Math.max(25, byWords)));
 }
 
 function stripHtmlAndMarkdown(raw: string): string {
