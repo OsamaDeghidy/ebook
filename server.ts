@@ -17002,7 +17002,7 @@ async function getPersistedLumReelsForFeed(filterBookId?: string): Promise<any[]
           category: book?.category || "ai-reels",
           language: isAr ? "ar" : "en",
           duration_seconds: m.durationS || 30,
-          videoUrl: m.videoUrl || `/reals-media/jobs/${m.jobId}/out.mp4`,
+          videoUrl: m.videoUrl ? signGcsReadUrlIfNeeded(m.videoUrl) : `/reals-media/jobs/${m.jobId}/out.mp4`,
           isLumReel: true,
           likes_count: 12,
           views_count: 120,
@@ -17270,7 +17270,7 @@ app.get("/api/reals/book/:bookId", async (req, res) => {
             chapterId: m.chapterId,
             chapterTitle: m.chapterTitle,
             templateName: m.templateName || live.templateName,
-            videoUrl: m.videoUrl || `/reals-media/jobs/${lookupId}/out.mp4`,
+            videoUrl: m.videoUrl ? signGcsReadUrlIfNeeded(m.videoUrl) : `/reals-media/jobs/${lookupId}/out.mp4`,
           };
         }
         // Always return persisted record (queued / generating / rendering / done / error) so jobs NEVER vanish
@@ -17286,7 +17286,7 @@ app.get("/api/reals/book/:bookId", async (req, res) => {
           chapterId: m.chapterId,
           chapterTitle: m.chapterTitle,
           createdAt: m.createdAt,
-          videoUrl: m.videoUrl || (m.status === "done" ? `/reals-media/jobs/${lookupId}/out.mp4` : undefined),
+          videoUrl: m.videoUrl ? signGcsReadUrlIfNeeded(m.videoUrl) : (m.status === "done" ? `/reals-media/jobs/${lookupId}/out.mp4` : undefined),
         };
       })
       .reverse();
