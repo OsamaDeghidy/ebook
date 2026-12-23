@@ -53,7 +53,7 @@ export async function fontCheck(sceneDir, { log = () => {}, times, readOnly = fa
   const srv = await serve(sceneDir);
   const port = srv.address().port;
   // Chromium không mạng: mọi thứ (kể cả 127.0.0.1 cổng khác) đi qua proxy chết, trừ đúng máy chủ cảnh ở trên.
-  const browser = await puppeteer.launch({ executablePath: chrome, headless: true, args: ['--no-first-run', '--no-default-browser-check', '--disable-extensions',
+  const browser = await puppeteer.launch({ executablePath: chrome, headless: true, args: ['--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage', '--no-first-run', '--no-default-browser-check', '--disable-extensions',
     '--proxy-server=http://127.0.0.1:9', `--proxy-bypass-list=<-loopback>;127.0.0.1:${port}`, '--disable-quic', '--force-webrtc-ip-handling-policy=disable_non_proxied_udp'] });
   const issues = [];
   const errors = [];

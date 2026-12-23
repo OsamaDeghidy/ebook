@@ -48,12 +48,16 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     fonts-dejavu-core \
     && rm -rf /var/lib/apt/lists/*
 
+# غلاف Chromium لتمرير --no-sandbox تلقائياً عند التشغيل بصلاحيات root داخل حاوية Cloud Run
+RUN printf '#!/bin/sh\nexec /usr/bin/chromium --no-sandbox --disable-setuid-sandbox --disable-dev-shm-usage "$@"\n' > /usr/local/bin/chromium-nosandbox \
+    && chmod +x /usr/local/bin/chromium-nosandbox
+
 # ضبط متغيرات البيئة الأساسية
 ENV NODE_ENV=production
 ENV PORT=8080
-ENV EXPLAINROO_CHROME=/usr/bin/chromium
-ENV CHROME_PATH=/usr/bin/chromium
-ENV PUPPETEER_EXECUTABLE_PATH=/usr/bin/chromium
+ENV EXPLAINROO_CHROME=/usr/local/bin/chromium-nosandbox
+ENV CHROME_PATH=/usr/local/bin/chromium-nosandbox
+ENV PUPPETEER_EXECUTABLE_PATH=/usr/local/bin/chromium-nosandbox
 
 # نسخ الحزم الجاهزة مباشرة من مرحلة البناء لتفادي تعارض esbuild
 COPY --from=builder /app/node_modules ./node_modules
