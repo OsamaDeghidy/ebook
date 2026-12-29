@@ -54,8 +54,10 @@ export async function preview(sceneDir, outFile, log = console.log, { frame, res
   }, lock);
   const pngs = fs.existsSync(shotDir) ? fs.readdirSync(shotDir).filter((f) => /^frame-\d+.*\.png$/.test(f)).sort() : [];
   if (pngs.length < times.length) {
-    const tail = String(r?.out || '').trim().split(/\r?\n/).slice(-3).join(' | ').slice(0, 300);
-    log(String(r?.out || '').slice(-3000));
+    const outStr = String(r?.out || '');
+    const msgMatch = outStr.match(/"message"\s*:\s*"([^"]{1,260})"/);
+    const tail = msgMatch ? msgMatch[1] : outStr.trim().split(/\r?\n/).slice(-3).join(' | ').slice(0, 300);
+    log(outStr.slice(-3000));
     return { ok: false, errors: [`snapshot chỉ ra ${pngs.length}/${times.length} khung${tail ? ` (${tail})` : ''}`] };
   }
   if (single) {

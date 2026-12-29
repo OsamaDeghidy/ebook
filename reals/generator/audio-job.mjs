@@ -46,16 +46,17 @@ export async function writeNarration(job, spec, duration, { log = () => {}, lang
   const s9 = (g.match(/##\s*9\.[^\n]*\n([\s\S]*?)(\n##\s|$)/) || [])[1] || '';
   const marks = (spec?.sfx || []).map((s) => `${s.t}s ${s.name}`).join(', ');
   const langLabel = ar ? 'ARABIC (العربية الفصحى المبسطة)' : en ? 'ENGLISH' : 'tiếng Việt';
-  const targetLines = Math.max(7, Math.min(28, Math.round(duration / 2.8)));
-  const prompt = `Write a HIGH-RETENTION, FAST-PACED EDUCATIONAL VOICEOVER SCRIPT in ${langLabel} that FILLS THE ENTIRE ${duration.toFixed(1)}-second vertical Reel (from 0.2s all the way to ${(duration - 1.5).toFixed(1)}s).
+  const targetLines = Math.max(4, Math.min(18, Math.floor((duration - 1.5) / 4.2)));
+  const lastStart = Math.max(1.5, duration - 4.8);
+  const prompt = `Write a HIGH-RETENTION, FAST-PACED EDUCATIONAL VOICEOVER SCRIPT in ${langLabel} that fits CLEANLY inside a ${duration.toFixed(1)}-second vertical Reel (starting at 0.3s and FINISHING COMPLETELY before ${(duration - 0.8).toFixed(1)}s).
 Return ONLY 1 valid JSON block, nothing else: {"lines":[{"t":<start_seconds>,"text":"<sentence>"}]}
 
-Rules for maximum student engagement (NO boring gaps, NO stopping early!):
-- Write EXACTLY ${targetLines} tight, energetic lines spaced evenly every ~2.6s–3.2s across the ENTIRE ${duration.toFixed(1)}s duration so the explanation continues all the way to ${(duration - 1.5).toFixed(1)}s without stopping early.
-- Line 1 (t: 0.2): A scroll-stopping HOOK (shocking question, bold claim, or "Wait—did you know..." directly from the lesson). NEVER start with "In this video" or "Today we will learn".
-- Middle lines: Break down the lesson's core concepts clearly with punchy, conversational storytelling, real-world analogies, and exact facts/terms from the content.
-- Final line (near ${(duration - 3.0).toFixed(1)}s): A memorable 1-sentence takeaway or curiosity punchline.
-- Each line must be 6–14 words so it finishes cleanly before the next "t" and before ${(duration - 0.3).toFixed(1)}s.
+Rules for maximum student engagement AND zero cut-off:
+- Write EXACTLY ${targetLines} tight, energetic lines spaced evenly from t=0.3s to t=${lastStart.toFixed(1)}s (~4.0s–4.5s apart).
+- CRITICAL LENGTH RULE: Each line MUST be 6 to 9 words ONLY (never longer than 10 words!) so it is spoken completely in ~3.0–3.6 seconds with zero overlap and zero cut-off at the end.
+- Line 1 (t: 0.3): A scroll-stopping HOOK (shocking question or bold claim directly from the lesson). NEVER start with "In this video" or "Today we will learn".
+- Middle lines: Explain the single core idea or question clearly and completely.
+- Final line (t: ${lastStart.toFixed(1)}): A crisp 6–9 word conclusion/takeaway that finishes completely before ${duration.toFixed(1)}s.
 ${s9 ? `- Style voice hint: ${s9.trim().slice(0, 600)}` : ''}
 
 Nội dung người dùng:
@@ -91,12 +92,13 @@ ${brief ? `\nbrief.json (ô nội dung trên màn hình):\n${brief}` : ''}`;
     const step = (duration - 1.5) / rawSents.length;
     lines = rawSents.map((s, idx) => ({ t: +(0.4 + idx * step).toFixed(2), text: s.slice(0, 180) }));
   }
+  const safeLastStart = duration >= 10 ? duration - 4.2 : Math.max(0.5, duration - 2.0);
   lines = (Array.isArray(lines) ? lines : []).filter((l) => typeof l?.t === 'number' && String(l.text || '').trim())
-    .map((l) => ({ t: Math.max(0, Math.min(duration - 0.5, +l.t.toFixed(2))), text: String(l.text).trim().slice(0, 200) }));
+    .map((l) => ({ t: Math.max(0.2, Math.min(safeLastStart, +l.t.toFixed(2))), text: String(l.text).trim().slice(0, 140) }));
   if (!lines.length) throw new Error('AI không trả câu lời đọc nào');
-  // Ensure narration spans the full selected duration if AI ended too early
-  if (lines.length >= 3 && lines[lines.length - 1].t < duration * 0.72) {
-    const step = (duration - 2.8) / lines.length;
+  // Evenly space lines between 0.3s and safeLastStart so no line overlaps or gets cut off at the end
+  if (lines.length >= 2) {
+    const step = (safeLastStart - 0.3) / (lines.length - 1);
     lines = lines.map((l, idx) => ({ ...l, t: +(0.3 + idx * step).toFixed(2) }));
   }
   return lines;

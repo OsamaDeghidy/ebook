@@ -17447,10 +17447,11 @@ app.post("/api/reals/book/:bookId/extract-ideas", async (req, res) => {
 
     const isArabic = videoLang === "ar";
     const prompt = `You are an expert educational content director creating viral, high-retention 9:16 Reels for students.
-Analyze the following lesson and split it into 4 to 7 focused, bite-sized Reels:
-- Mix of "idea" (explaining 1 core concept in an exciting, relatable way) and "question" (a tricky exam/curiosity question + clear reveal).
+Analyze the following lesson and split it into 4 to 6 focused, self-contained micro-Reels (each Reel explains ONE specific idea or exam question completely from start to finish):
+- Mix of "idea" (explaining 1 core concept in an exciting, relatable way) and "question" (a tricky exam/curiosity question + clear answer & reveal).
 - Language of all output fields (title, hook, script): ${isArabic ? "ARABIC (العربية الفصحى المبسطة الجذابة)" : "ENGLISH"}.
-- Auto-tune "recommendedDurationS" (integer between 20 and 45 seconds) so each Reel is tight, punchy, and NEVER boring.
+- CRITICAL LENGTH RULE: Each Reel's "hook" + "script" MUST be ${isArabic ? "45 to 65 words TOTAL" : "55 to 80 words TOTAL"} so the entire script is spoken completely with a strong conclusion inside 25–35 seconds (NEVER cut off mid-thought).
+- Set "recommendedDurationS" between 25 and 35 seconds matching the word count (~2.2 words/sec).
 
 Return ONLY valid JSON:
 {
@@ -17476,6 +17477,7 @@ ${cleanContent}
     for (let attempt = 0; attempt < keys.length; attempt++) {
       const idx = (realsLlmKeyIndex + attempt) % keys.length;
       const key = keys[idx];
+      if (isRealsKeyDead(key)) continue;
       const upstream = await fetch("https://generativelanguage.googleapis.com/v1beta/openai/chat/completions", {
         method: "POST",
         headers: {
@@ -17491,6 +17493,7 @@ ${cleanContent}
       });
       if (!upstream.ok) {
         lastErr = `HTTP ${upstream.status}`;
+        markRealsKeyDead(key, upstream.status);
         if (![400, 401, 402, 403, 429].includes(upstream.status)) break;
         continue;
       }
@@ -17510,6 +17513,21 @@ ${cleanContent}
 });
 
 let realsLlmKeyIndex = 0;
+const realsLlmDeadKeys = new Map<string, number>();
+function isRealsKeyDead(key: string): boolean {
+  const until = realsLlmDeadKeys.get(key);
+  if (!until) return false;
+  if (Date.now() > until) {
+    realsLlmDeadKeys.delete(key);
+    return false;
+  }
+  return true;
+}
+function markRealsKeyDead(key: string, status: number): void {
+  if ([401, 402, 403].includes(status)) {
+    realsLlmDeadKeys.set(key, Date.now() + 30 * 60 * 1000);
+  }
+}
 
 app.post("/api/reals-llm/chat/completions", async (req, res) => {
   try {
@@ -17524,37 +17542,52 @@ app.post("/api/reals-llm/chat/completions", async (req, res) => {
       return res.status(500).json({ error: { message: "No GEMINI_API_KEYS configured on server" } });
     }
 
-    const bodyStr = typeof req.body === "string" ? req.body : JSON.stringify(req.body || {});
+    const rawBody = typeof req.body === "string" ? JSON.parse(req.body || "{}") : { ...(req.body || {}) };
+    const requestedModel = String(rawBody.model || "gemini-3-flash-preview");
+    const candidateModels = Array.from(new Set([requestedModel, "gemini-3-flash-preview", "gemini-3.8-flash", "gemini-flash-latest"]));
     let lastStatus = 502;
     let lastText = "";
 
-    for (let attempt = 0; attempt < keys.length; attempt++) {
-      const idx = (realsLlmKeyIndex + attempt) % keys.length;
-      const key = keys[idx];
-      const upstream = await fetch("https://generativelanguage.googleapis.com/v1beta/openai/chat/completions", {
-        method: "POST",
-        headers: {
-          "Authorization": `Bearer ${key}`,
-          "Content-Type": "application/json",
-        },
-        body: bodyStr,
-      });
+    for (const modelName of candidateModels) {
+      const bodyStr = JSON.stringify({ ...rawBody, model: modelName });
+      let saw404 = false;
+      for (let attempt = 0; attempt < keys.length; attempt++) {
+        const idx = (realsLlmKeyIndex + attempt) % keys.length;
+        const key = keys[idx];
+        if (isRealsKeyDead(key)) continue;
+        const upstream = await fetch("https://generativelanguage.googleapis.com/v1beta/openai/chat/completions", {
+          method: "POST",
+          headers: {
+            "Authorization": `Bearer ${key}`,
+            "Content-Type": "application/json",
+          },
+          body: bodyStr,
+        });
 
-      const text = await upstream.text();
-      if (upstream.ok) {
-        realsLlmKeyIndex = (idx + 1) % keys.length;
-        res.status(upstream.status);
-        res.setHeader("Content-Type", upstream.headers.get("content-type") || "application/json");
-        return res.send(text);
+        const text = await upstream.text();
+        if (upstream.ok) {
+          realsLlmKeyIndex = (idx + 1) % keys.length;
+          res.status(upstream.status);
+          res.setHeader("Content-Type", upstream.headers.get("content-type") || "application/json");
+          return res.send(text);
+        }
+
+        lastStatus = upstream.status;
+        lastText = text;
+        markRealsKeyDead(key, upstream.status);
+        if (upstream.status === 404) {
+          saw404 = true;
+          break; // model not available on Gemini OpenAI endpoint — switch model immediately
+        }
+        if (![400, 401, 402, 403, 429, 503].includes(upstream.status)) {
+          break;
+        }
+        console.warn(`[reals-llm] Model ${modelName} Key #${idx + 1} returned HTTP ${upstream.status}, rotating...`);
       }
-
-      lastStatus = upstream.status;
-      lastText = text;
-      // Rotate on 400 (invalid key), 401, 402, 403, 429 (rate limit / quota)
-      if (![400, 401, 402, 403, 429].includes(upstream.status)) {
+      if (!saw404 && ![400, 429, 503].includes(lastStatus)) {
         break;
       }
-      console.warn(`[reals-llm] Key #${idx + 1} returned HTTP ${upstream.status}, rotating...`);
+      console.warn(`[reals-llm] Falling back from ${modelName} (HTTP ${lastStatus})...`);
     }
 
     res.status(lastStatus).setHeader("Content-Type", "application/json").send(lastText || JSON.stringify({ error: { message: "All Gemini keys failed" } }));
@@ -17562,6 +17595,8 @@ app.post("/api/reals-llm/chat/completions", async (req, res) => {
     res.status(502).json({ error: { message: error.message } });
   }
 });
+
+let googleTtsCooldownUntil = 0;
 
 app.post("/api/reals-tts", async (req, res) => {
   try {
@@ -17573,11 +17608,14 @@ app.post("/api/reals-tts", async (req, res) => {
     const langCode = langMatch ? langMatch[1] : (/[\u0600-\u06FF]/.test(text) ? "ar-XA" : "en-US");
     let audioBuffer: Buffer | null = null;
 
-    if (rawVoice.includes("Chirp3-HD")) {
+    if (rawVoice.includes("Chirp3-HD") && Date.now() > googleTtsCooldownUntil) {
       audioBuffer = await synthesizeGoogleCloudTTS(text, rawVoice, langCode, "MP3");
       if (!audioBuffer) {
-        await new Promise((r) => setTimeout(r, 350));
+        await new Promise((r) => setTimeout(r, 250));
         audioBuffer = await synthesizeGoogleCloudTTS(text, rawVoice, langCode, "MP3");
+      }
+      if (!audioBuffer) {
+        googleTtsCooldownUntil = Date.now() + 3 * 60 * 1000;
       }
     }
 
@@ -17613,6 +17651,58 @@ app.post("/api/reals-tts", async (req, res) => {
     res.send(audioBuffer);
   } catch (error: any) {
     res.status(500).json({ error: error.message });
+  }
+});
+
+app.post("/api/reals-image", async (req, res) => {
+  try {
+    const prompt = String(req.body?.prompt || "").trim();
+    if (!prompt) return res.status(400).json({ error: "prompt is required" });
+    const rawKeys = [
+      ...(process.env.GEMINI_API_KEYS || "").split(","),
+      process.env.GEMINI_API_KEY || "",
+    ]
+      .map((k) => k.trim())
+      .filter(Boolean);
+    const keys = Array.from(new Set(rawKeys));
+    if (keys.length === 0) return res.status(500).json({ error: "No GEMINI_API_KEYS configured" });
+
+    const imageModels = ["gemini-3.1-flash-image", "gemini-2.5-flash-image"];
+    let lastErr = "Image generation failed";
+
+    for (const model of imageModels) {
+      for (let attempt = 0; attempt < Math.min(keys.length, 3); attempt++) {
+        const idx = (realsLlmKeyIndex + attempt) % keys.length;
+        const key = keys[idx];
+        const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(key)}`;
+        const resp = await fetch(url, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            contents: [{ parts: [{ text: prompt }] }],
+            generationConfig: { responseModalities: ["IMAGE"] },
+          }),
+        });
+        if (!resp.ok) {
+          lastErr = `HTTP ${resp.status}`;
+          if (![400, 404, 429, 503].includes(resp.status)) break;
+          continue;
+        }
+        const data: any = await resp.json();
+        const parts = data?.candidates?.[0]?.content?.parts || [];
+        const imgPart = parts.find((p: any) => p?.inlineData?.data);
+        if (imgPart?.inlineData?.data) {
+          return res.json({
+            ok: true,
+            mimeType: imgPart.inlineData.mimeType || "image/png",
+            data: imgPart.inlineData.data,
+          });
+        }
+      }
+    }
+    res.status(502).json({ ok: false, error: lastErr });
+  } catch (error: any) {
+    res.status(500).json({ ok: false, error: error.message });
   }
 });
 
@@ -20669,11 +20759,12 @@ async function ensureRealsServiceRunning(appPort: number) {
         LLM_KIND: "openai-compatible",
         LLM_BASE_URL: `http://127.0.0.1:${appPort}/api/reals-llm`,
         LLM_API_KEY: "platform-rotator",
-        LLM_GEN_MODEL: "gemini-3-flash-preview",
-        LLM_REVIEW_MODEL: "gemini-3-flash-preview",
-        LLM_REWRITE_MODEL: "gemini-3-flash-preview",
+        LLM_GEN_MODEL: process.env.REALS_GEN_MODEL || "gemini-3-flash-preview",
+        LLM_REVIEW_MODEL: process.env.REALS_REVIEW_MODEL || "gemini-3-flash-preview",
+        LLM_REWRITE_MODEL: process.env.REALS_REWRITE_MODEL || "gemini-3-flash-preview",
         LLM_VISION: "true",
         PLATFORM_TTS_URL: `http://127.0.0.1:${appPort}/api/reals-tts`,
+        PLATFORM_IMAGE_URL: `http://127.0.0.1:${appPort}/api/reals-image`,
         CHROME_PATH: process.env.CHROME_PATH || process.env.EXPLAINROO_CHROME || "",
       },
     });

@@ -50,13 +50,6 @@ export const LanguageProvider: React.FC<{ children: ReactNode }> = ({ children }
       if (saved && ['ar', 'en', 'it', 'fr', 'de'].includes(saved)) {
         return saved;
       }
-      // Auto-detect browser language on first visit if non-Arabic
-      if (typeof navigator !== 'undefined' && navigator.language) {
-        const browserCode = navigator.language.slice(0, 2).toLowerCase();
-        if (['ar', 'en', 'it', 'fr', 'de'].includes(browserCode)) {
-          return browserCode as AppLanguage;
-        }
-      }
     } catch {}
     return 'ar';
   });

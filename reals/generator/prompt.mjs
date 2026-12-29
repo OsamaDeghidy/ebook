@@ -152,7 +152,7 @@ export function screenLangRule(screen, guidanceLang) {
   if (screen === 'ar') {
     return `
 ## ON-SCREEN TEXT LANGUAGE: ARABIC (THIS RULE OVERRIDES EVERYTHING ELSE)
-- ALL visible text on screen MUST be written in clear, natural ARABIC (with \`dir="rtl"\` and \`font-family: system-ui, sans-serif\`), even if the guidance or source content is in English or Vietnamese.
+- ALL visible text on screen MUST be written in clear, natural ARABIC (with \`dir="rtl"\` and \`font-family: 'Cairo', 'Tajawal', sans-serif\`), even if the guidance or source content is in English or Vietnamese.
 - CRITICAL ARABIC TYPOGRAPHY RULE: NEVER use \`letter-spacing\` or \`writing-mode: vertical-rl\` / \`vertical-lr\` on Arabic text (always use \`letter-spacing: 0 !important; writing-mode: horizontal-tb !important; line-height: 1.35;\`), because vertical writing-mode and letter-spacing disconnect Arabic letters!
 - ZERO OVERLAP RULE: Keep titles short (2–4 words) and NEVER place two text blocks at the same \`top\`/\`y\` coordinate. Use flex/grid or distinct non-overlapping vertical zones.
 - Do NOT leave any English or Vietnamese template labels (such as "FACT", "TIP", "PART 1", "CTA", "MUA NGAY") on screen — translate every badge, title, label, and caption into natural Arabic.
@@ -238,6 +238,12 @@ ${guidanceBlock}
 - **Đổi chủ thể**: người dùng có thể đổi nhân vật/đồ vật của mẫu (cây → heo đất, mèo → chó…). Giữ nguyên chất liệu, bảng màu nền, bố cục, nhịp và SỐ trạng thái của chủ thể như mẫu. Màu riêng của chủ thể được đổi cho hợp, nhưng độ tương phản giữa các trạng thái (vd khoẻ/héo, đầy/rỗng) phải rõ như mẫu.
 - **Đúng kỹ thuật**: frontmatter \`technique\` của guidance có \`three\` hoặc \`webgl-shader\` thì PHẢI dựng phần đó bằng Three.js / shader WebGL thật (./lib/vendor/three.module.js), không hạ xuống 2D phẳng. Chỉ được đổi nếu ghi rõ lý do trong brief.json (trường \`technique_note\`).
 - Font: chỉ dùng font trong AUTHORING §4, theo bảng ánh xạ ở đó.
+- **Sáng tạo & Chuyển động (GSAP + Custom SVG + Nhịp 3–4s)**:
+  - **KHÔNG BAO GIỜ ĐỂ TRỐNG GIỮA MÀN HÌNH**: tại mọi thời điểm \`0 <= t <= duration\` (kể cả giây cuối cùng \`t = duration\`), vùng trung tâm màn hình PHẢI luôn có khối nội dung/SVG/biểu đồ/thẻ đang hiển thị rõ ràng; tuyệt đối không ẩn hết các act cùng lúc.
+  - **Khớp phụ đề chính xác theo thời gian**: tìm beat đang nói bằng \`for (let i = beats.length - 1; i >= 0; i--) if (t >= beats[i].t) { active = beats[i]; break; }\` để câu nói ở đầu video KHÔNG bao giờ hiện nhầm ở cuối video.
+  - **Đổi cảnh/bố cục mỗi 3–4 giây**: tuyệt đối không để màn hình đứng yên hay lặp lại 1 bố cục suốt video. Mỗi beat (3–4s) phải có sự chuyển đổi rõ ràng (thẻ so sánh, số đếm tăng dần, sơ đồ, highlight từ khoá).
+  - **Tận dụng GSAP (\`./lib/vendor/gsap.min.js\` / \`window.gsap\`)**: tạo timeline \`const tl = gsap.timeline({ paused: true })\` một lần ngoài \`render(t)\` và gọi \`tl.seek(t, false)\` trong \`render(t)\` (hoặc dùng \`gsap.parseEase('back.out(1.7)')\`) để tạo chuyển động \`stagger\`, \`elastic\`, \`spring\` mượt mà, **tuyệt đối không** dùng \`gsap.to\` tự chạy không \`paused: true\`.
+  - **SVG minh hoạ riêng cho bài học**: vẽ các icon, sơ đồ, biểu đồ bằng \`<svg>\` inline sắc nét (có \`stroke-dashoffset\` / \`transform\` theo \`t\`) thay vì chỉ dùng khối chữ nhật đơn điệu.
 - **Âm thanh (bắt buộc)**: ghi kèm \`scene/audio.json\` theo AUTHORING §9 — thiếu file này video ra không tiếng. Chọn \`music.style\` hợp §9 "Âm thanh" của guidance; 6–15 sfx cho 8 giây (video dài hơn thì tăng theo tỉ lệ) đặt \`t\` đúng các mốc chuyển động mày vừa viết trong \`render(t)\`; \`voice\` chỉ khi frontmatter guidance có \`narration: true\`, mỗi câu ngắn, đọc xong trước mốc câu sau. Hệ thống tự trộn và ghép lúc render.
 ${audioRule(job.audio, job.content)}${ratioRule(job.aspect)}
 Chỉ được: đọc/ghi/sửa file TRONG thư mục job này (đường dẫn tương đối \`./…\`), chạy đúng lệnh preview ở bước 4 (đối số chỉ trỏ vào \`scene\` và file trong thư mục job). Không đọc file ngoài thư mục job, không cài gì, không gọi mạng.${longNote}

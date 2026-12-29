@@ -284,7 +284,7 @@ export async function runJob(id, { force = false } = {}) {
         const { voiceEngine } = await import('../engine/audio/prefs.mjs');
         const { writeNarration } = await import('./audio-job.mjs');
         const ve = voiceEngine(job.audio.voice);
-        const dur = Number(job.durationS) || 30;
+        let dur = Number(job.durationS) || 30;
         const targetLang = job.videoLang || ve.lang;
         let resolvedSpeaker = ve.speaker;
         if (targetLang === 'ar' && !/^ar-/i.test(resolvedSpeaker)) {
@@ -298,9 +298,30 @@ export async function runJob(id, { force = false } = {}) {
             ? `en-US-Chirp3-HD-${suffix}`
             : 'en-US-Chirp3-HD-Fenrir';
         }
-        const lines = await writeNarration(job, null, dur, { log, lang: targetLang });
+        let lines = await writeNarration(job, null, dur, { log, lang: targetLang });
         const sceneDir = path.join(jobDir(id), 'scene');
         fs.mkdirSync(sceneDir, { recursive: true });
+        try {
+          const { synthVoice } = await import('../engine/audio/voice.mjs');
+          const workDir = path.join(jobDir(id), 'audio-work');
+          fs.mkdirSync(workDir, { recursive: true });
+          const voiced = await synthVoice(lines, workDir, { engine: 'platform', voice: resolvedSpeaker, log });
+          let cursor = 0.25;
+          lines = voiced.map((v) => {
+            const start = +cursor.toFixed(2);
+            cursor += (Number(v.dur) || 3.0) + 0.22;
+            return { t: start, text: v.text };
+          });
+          const neededDur = Math.ceil(cursor + 0.4);
+          if (neededDur > dur && neededDur <= 90) {
+            dur = neededDur;
+            job = update(id, { durationS: dur });
+            prompt = prompt.replace(/data-duration="[^"]+"/, `data-duration="${dur}"`);
+            log(`auto-adjusted video duration to ${dur}s so all ${lines.length} voiceover lines finish cleanly`);
+          }
+        } catch (synthErr) {
+          log(`pre-synth timing warn: ${synthErr?.message || synthErr}`);
+        }
         const autoSfx = job.audio.sfx !== false
           ? lines.slice(0, Math.min(8, lines.length)).map((l, i) => ({
               t: l.t,
@@ -317,7 +338,7 @@ export async function runJob(id, { force = false } = {}) {
         log(`pre-synced ${lines.length} voiceover beats (${targetLang}, ${resolvedSpeaker}) before scene coding`);
         const beatGuide = lines.map((l, i) => `- Beat ${i + 1} (${l.t}s): "${l.text}"`).join('\n');
         const langRule = targetLang === 'ar'
-          ? `## MANDATORY ON-SCREEN TEXT LANGUAGE: ARABIC\nALL visible text, titles, cards, badges, labels, and captions MUST be in clear, natural ARABIC (with \`dir="rtl"\` and \`font-family: system-ui, sans-serif\`), even if the source text is in English. Translate all template labels (no "FACT"/"TIP"/"PART" in English).`
+          ? `## MANDATORY ON-SCREEN TEXT LANGUAGE: ARABIC\nALL visible text, titles, cards, badges, labels, and captions MUST be in clear, natural ARABIC (with \`dir="rtl"\` and \`font-family: 'Cairo', 'Tajawal', sans-serif\`), even if the source text is in English. Translate all template labels (no "FACT"/"TIP"/"PART" in English).`
           : `## MANDATORY ON-SCREEN TEXT LANGUAGE: ENGLISH\nALL visible text, titles, cards, badges, labels, and captions MUST be in clear, natural ENGLISH (\`dir="ltr"\`), even if the source text is in Arabic.`;
         prompt += `\n\n${langRule}\n\n## MANDATORY VISUAL-TO-VOICE SYNC (${lines.length} BEATS — FULL ${dur}s)\n` +
           `The voiceover is ALREADY locked to these exact timestamps covering the FULL ${dur}s duration. Your HTML/GSAP/Three.js scene MUST:\n` +
@@ -442,7 +463,7 @@ export async function renderJob(id, { quality = 'looks', audio, claimed = false 
         const { writeNarration } = await import('./audio-job.mjs');
         let curSpec = null;
         try { curSpec = loadAudioSpec(sceneDir); } catch {}
-        const dur = Number(job.durationS) || 30;
+        let dur = Number(job.durationS) || 30;
         const minExpectedLines = dur >= 20 ? 5 : 3;
         if (!curSpec?.voice?.lines?.length || curSpec.voice.lines.length < minExpectedLines) {
           const ve = voiceEngine(audioPrefs.voice);

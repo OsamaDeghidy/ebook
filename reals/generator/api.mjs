@@ -25,6 +25,92 @@ Trả lời ĐÚNG 2 khối code, không gì khác:
 function img(file) {
   return { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: fs.readFileSync(file).toString('base64') } };
 }
+
+async function generateDirectorStoryboard(job, sceneDir, call, rewriteModel, log) {
+  try {
+    const lang = screenLang(job);
+    const D = Number(job.durationS) || 15;
+    const audioPath = path.join(sceneDir, 'audio.json');
+    let lockedLines = null;
+    if (fs.existsSync(audioPath)) {
+      try {
+        const spec = JSON.parse(fs.readFileSync(audioPath, 'utf8'));
+        if (Array.isArray(spec?.voice?.lines) && spec.voice.lines.length > 0) {
+          lockedLines = spec.voice.lines;
+        }
+      } catch {}
+    }
+
+    const beatCount = lockedLines ? lockedLines.length : Math.max(3, Math.min(8, Math.round(D / 3.5)));
+    const langLabel = lang === 'ar' ? 'ARABIC (clear, concise, RTL-friendly)' : lang === 'en' ? 'ENGLISH' : 'VIETNAMESE';
+    const beatsSpec = lockedLines
+      ? `LOCKED VOICEOVER BEATS (you MUST keep these exact timestamps and texts as "onScreenText" — do NOT invent different text or timestamps):\n${lockedLines.map((l, i) => {
+          const to = i + 1 < lockedLines.length ? lockedLines[i + 1].t : D;
+          return `- Beat ${i + 1} (${l.t}s -> ${to}s): "${l.text}"`;
+        }).join('\n')}`
+      : `Break this lesson content into ${beatCount} fast-paced visual beats (3-4 seconds each) covering 0s to ${D}s. First 3 seconds MUST be a strong curiosity Hook. ALL "onScreenText" MUST be in ${langLabel} (short 3-8 words).`;
+
+    const directorPrompt = `You are a viral short-form educational video Visual Director.
+Design a rich visual storyboard for this ${D}s video.
+
+Template Style: ${job.templateTitle || job.templateId}
+Lesson Content:
+"""
+${String(job.content || '').slice(0, 2500)}
+"""
+
+${beatsSpec}
+
+Return ONLY valid JSON:
+{
+  "hook": "short 0-3s visual hook concept",
+  "visualTheme": "palette/mood & focal motif",
+  "imagePrompt": "short English prompt for a clean, text-free atmospheric background illustration matching this lesson (no text, no letters, high contrast, modern educational art)",
+  "beats": [
+    { "from": 0, "to": 3, "onScreenText": "...", "visualAction": "specific center-stage diagram/card/counter animation", "svgIdea": "concrete inline SVG illustration to draw", "gsapMotion": "e.g. stagger scale + back.out", "sfxCue": "whoosh/pop/chime" }
+  ]
+}`;
+    const raw = await call(rewriteModel, 'director storyboard', [{ type: 'text', text: directorPrompt }], 3500);
+    const jsonText = block(raw, 'json') || raw.trim();
+    const parsed = JSON.parse(jsonText.replace(/^```json\s*/i, '').replace(/```\s*$/, '').trim());
+    if (parsed && Array.isArray(parsed.beats) && parsed.beats.length > 0) {
+      return parsed;
+    }
+  } catch (e) {
+    log(`api: director storyboard skipped (${e?.message || 'parse'})`);
+  }
+  return null;
+}
+
+async function generateHeroAsset(imagePrompt, sceneDir, log) {
+  const endpoint = process.env.PLATFORM_IMAGE_URL;
+  if (!endpoint || !imagePrompt) return false;
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 14000);
+  try {
+    const resp = await fetch(endpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        prompt: `${imagePrompt}. Clean modern editorial illustration, vertical 9:16 composition, rich dark/atmospheric contrast, NO text, NO words, NO letters, NO watermarks.`,
+      }),
+      signal: ctrl.signal,
+    });
+    if (!resp.ok) return false;
+    const data = await resp.json();
+    if (!data?.ok || !data?.data) return false;
+    const assetsDir = path.join(sceneDir, 'assets');
+    fs.mkdirSync(assetsDir, { recursive: true });
+    fs.writeFileSync(path.join(assetsDir, 'hero.png'), Buffer.from(data.data, 'base64'));
+    log('api: generated AI visual asset ./assets/hero.png');
+    return true;
+  } catch (e) {
+    log(`api: AI visual asset skipped (${e?.name === 'AbortError' ? 'timeout' : e?.message || 'err'})`);
+    return false;
+  } finally {
+    clearTimeout(timer);
+  }
+}
 function block(text, lang) {
   const re = new RegExp('```' + lang + '\\s*\\n([\\s\\S]*?)\\n```', 'i');
   const m = text.match(re);
@@ -80,8 +166,22 @@ export async function runApi(job, dir, prompt, log, saveUsage = () => {}) {
   const writeScene = (html) => {
     fs.mkdirSync(sceneDir, { recursive: true });
     let outHtml = html;
-    if (job.videoLang === 'ar' || /[\u0600-\u06FF]/.test(outHtml)) {
-      const arCss = `<style id="ar-ligature-fix">*{letter-spacing:0!important;word-spacing:normal!important;writing-mode:horizontal-tb!important;text-orientation:mixed!important;}</style>`;
+    const isAr = job.videoLang === 'ar' || /[\u0600-\u06FF]/.test(outHtml);
+    if (!outHtml.includes('lib/fonts/fonts.css')) {
+      const fLink = `<link rel="stylesheet" href="./lib/fonts/fonts.css">`;
+      outHtml = outHtml.includes('</head>') ? outHtml.replace('</head>', `${fLink}\n</head>`) : `${fLink}${outHtml}`;
+    }
+    if (!outHtml.includes('lib/runtime/motion-kit.js')) {
+      const mkScript = `<script src="./lib/runtime/motion-kit.js"></script>`;
+      if (outHtml.includes('lib/runtime/scene.js')) {
+        outHtml = outHtml.replace(/(<script[^>]*lib\/runtime\/scene\.js[^>]*><\/script>)/i, `$1\n${mkScript}`);
+      } else if (outHtml.includes('</head>')) {
+        outHtml = outHtml.replace('</head>', `${mkScript}\n</head>`);
+      }
+    }
+    if (isAr) {
+      outHtml = outHtml.replace(/font-family\s*:\s*system-ui\s*(?:,\s*sans-serif)?/gi, "font-family: 'Cairo', 'Tajawal', sans-serif");
+      const arCss = `<style id="ar-ligature-fix">body,#root,h1,h2,h3,p,span,div{font-family:'Cairo','Tajawal',sans-serif;}*{letter-spacing:0!important;word-spacing:normal!important;writing-mode:horizontal-tb!important;text-orientation:mixed!important;}</style>`;
       if (!outHtml.includes('ar-ligature-fix')) {
         outHtml = outHtml.includes('</head>') ? outHtml.replace('</head>', `${arCss}</head>`) : `${arCss}${outHtml}`;
       }
@@ -92,10 +192,61 @@ export async function runApi(job, dir, prompt, log, saveUsage = () => {}) {
   };
 
   try {
-    // ---- 1. sinh cảnh ----
+    // ---- 0. Creative Director Storyboard + AI Visual Asset (parallel, Flash + Image) ----
+    const rewriteModel = llm.official ? config.rewriteModel() : llm.models.rewrite;
     const genModel = llm.official ? job.model?.id || config.genModel() : llm.models.gen;
+    const storyboard = await generateDirectorStoryboard(job, sceneDir, call, rewriteModel, log);
+    let hasHeroAsset = false;
+    if (storyboard) {
+      fs.writeFileSync(path.join(dir, 'storyboard.json'), JSON.stringify(storyboard, null, 2));
+      hasHeroAsset = await generateHeroAsset(storyboard.imagePrompt, sceneDir, log);
+    }
+
+    // Read locked voiceover lines (if any) so MotionKit.renderKaraoke matches exact spoken ms
+    let lockedVoiceLines = [];
+    try {
+      const ap = path.join(sceneDir, 'audio.json');
+      if (fs.existsSync(ap)) {
+        const sp = JSON.parse(fs.readFileSync(ap, 'utf8'));
+        if (Array.isArray(sp?.voice?.lines)) lockedVoiceLines = sp.voice.lines;
+      }
+    } catch {}
+
+    const directorNote = storyboard ? `
+
+---
+# PRO STUDIO MODE (HEYGEN / VOX / KURZGESAGT QUALITY — MANDATORY)
+Use the selected template ONLY for its **color palette** (accent/background hex colors). **DO NOT** freeze one static drawing (like a single bottle/character) for the whole video!
+You MUST include and use \`<script src="./lib/runtime/motion-kit.js"></script>\` and bundled Arabic font **'Cairo', 'Tajawal'** (from \`./lib/fonts/fonts.css\` — NEVER \`system-ui\`).
+
+## Required Architecture (using \`window.MotionKit\`):
+1. **In \`setup()\`** (once, outside \`render(t)\`):
+   - Call \`MotionKit.mountChrome(root, { title: '2-3 words max', accent: '#22D3EE', accent2: '#8B5CF6', totalActs: 5, rtl: ${job.videoLang === 'ar' ? 'true' : 'false'} })\` (pick accent colors matching the template palette!).
+   - Build a \`.mk-stage\` container holding **5 visually distinct acts** (\`.act-0\` to \`.act-4\`), all \`position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 26px;\`:
+     - **Act 0 (Hook)**: Giant \`.mk-hero-title\` + glowing animated SVG emblem/ring + bold hook badge.
+     - **Act 1 (Concept)**: \`.mk-split\` 2-column glassmorphic comparison cards (\`.mk-card\`) with custom inline SVG icons.
+     - **Act 2 (Data / Physics / Mechanism)**: Animated live counter (\`.mk-stat-num\` via \`MotionKit.countTo\`) + custom animated SVG gauge/diagram moving smoothly with \`t\`.
+     - **Act 3 (Steps / Real-world Example)**: \`.mk-steps\` staggered numbered flow cards (\`.mk-step\` + \`.mk-step-num\`) with animated reveal.
+     - **Act 4 (Takeaway / Punchline)**: Highlighted \`.mk-card.mk-card-accent\` summary card + glowing checkmark/star SVG.
+2. **In \`render(t)\`**:
+   - Call \`MotionKit.updateChrome(t, D, currentActIdx, 5)\`.
+   - Call \`MotionKit.applyAct(actEl, MotionKit.actState(t, from, to))\` for every act so transitions are silky-smooth and the center stage is **NEVER empty** (even at \`t = D\`).
+   - Call \`MotionKit.renderKaraoke(document.getElementById('mk-caption'), t, BEATS, D)\` using the **exact** locked \`BEATS\` array below so every spoken word lights up in sync!
+3. **SAFE ZONE RULE**: Keep all visuals inside \`.mk-stage\` (\`top: 170px\` to \`bottom: 360px\`). NEVER put any card/badge below \`bottom: 360px\`.
+4. **Richness**: Use high-contrast colors, frosted glass cards, crisp custom inline \`<svg>\` illustrations (minimum 220px wide, clean paths, animated \`stroke-dashoffset\`/\`transform\`), bold \`font-weight: 800/900\` headlines (\`font-size >= 38px\`, body \`>= 30px\`).
+
+Hook: ${storyboard.hook || ''}
+Visual Theme: ${storyboard.visualTheme || ''}
+${lockedVoiceLines.length ? `Exact Locked BEATS for \`MotionKit.renderKaraoke\`:\n\`\`\`json\n${JSON.stringify(lockedVoiceLines)}\n\`\`\`` : ''}
+Storyboard Beats (change center-stage layout, SVG diagram, and animation at every beat):
+\`\`\`json
+${JSON.stringify(storyboard.beats, null, 2)}
+\`\`\`
+${hasHeroAsset ? '- **Local AI Visual Asset**: `./assets/hero.png` is saved inside `scene/assets/hero.png`. Layer `<img src="./assets/hero.png" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover;opacity:0.28;z-index:1;">` behind `.mk-stage` (with a dark gradient scrim) so text stays 100% crisp!' : ''}` : '';
+
+    // ---- 1. sinh cảnh ----
     log(`api: sinh cảnh bằng ${genModel}`);
-    const genContent = [...(hasRef ? [img(refSheet)] : []), { type: 'text', text: prompt + API_NOTE }];
+    const genContent = [...(hasRef ? [img(refSheet)] : []), { type: 'text', text: prompt + directorNote + API_NOTE }];
     let text = await call(genModel, 'sinh cảnh', genContent);
     const brief = block(text, 'json');
     if (brief) fs.writeFileSync(path.join(dir, 'brief.json'), brief);
@@ -131,9 +282,9 @@ Cảnh hiện tại (scene/index.html):
 ${html}
 \`\`\`
 ${pv.ok ? '' : 'Preview KHÔNG chạy được, lỗi: ' + pv.errors.join('; ') + '\n'}
-So ẢNH 1 với ẢNH 2 và guidance. Trả lời từng câu §12 "Tự kiểm" (có/không) + soát: ${screenTextCheck(screenLang(job))}, không đè, số liệu đúng brief, không phần tử tràn khung, cùng chất với mẫu.
+So ẢNH 1 với ẢNH 2 và guidance. Trả lời từng câu §12 "Tự kiểm" (có/không) + soát: ${screenTextCheck(screenLang(job))}, không đè, số liệu đúng brief, không phần tử tràn khung, không phần tử nào nằm đè sau thanh phụ đề dưới cùng (bottom < 350px), các khung hình thay đổi bố cục sinh động qua từng cảnh (không đứng yên 1 hình suốt video).
 - Nếu mọi câu đều "có" và không có lỗi rõ: viết danh sách kiểm rồi dòng cuối đúng chữ: KẾT LUẬN: OK
-- Nếu có lỗi: viết danh sách kiểm ngắn, rồi trả TOÀN BỘ index.html đã sửa trong 1 khối \`\`\`html. Giữ nguyên contract AUTHORING (VideoScene.define, ./lib, không gọi mạng).` },
+- Nếu có lỗi: viết danh sách kiểm ngắn, rồi trả TOÀN BỘ index.html đã sửa trong 1 khối \`\`\`html. Giữ nguyên contract AUTHORING (VideoScene.define, ./lib, không gọi mạng, tuyệt đối KHÔNG dùng Math.random() mà dùng VideoScene.rng(seed)).` },
       ];
       const r = await call(reviewModel, `duyệt vòng ${round}`, content);
       const fixed = block(r, 'html');

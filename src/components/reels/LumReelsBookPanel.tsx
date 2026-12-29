@@ -390,6 +390,7 @@ export const LumReelsBookPanel: React.FC<LumReelsBookPanelProps> = ({
       if (list.length > 0) {
         setSelectedIdeaIds([list[0].id]);
         setContent(`${list[0].title}\n\n${list[0].hook}\n${list[0].script}`);
+        if (list[0].recommendedDurationS) setDurationS(Number(list[0].recommendedDurationS));
         setStatusMsg(isAr ? `تم استخراج ${list.length} أفكار وأسئلة من الدرس! اختر ما تريد توليده.` : `Extracted ${list.length} ideas & questions!`);
       } else {
         setStatusMsg(isAr ? 'لم يتم استخراج أفكار.' : 'No ideas extracted.');
@@ -558,35 +559,53 @@ export const LumReelsBookPanel: React.FC<LumReelsBookPanelProps> = ({
 
   return (
     <div className="space-y-6" dir={dir}>
-      {/* HEADER BAR */}
-      <div className="bg-white border border-[#DDD6FE] rounded-3xl p-4 sm:p-5 shadow-xs flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
-        <div className="flex items-center gap-3">
-          <div className="w-11 h-11 rounded-2xl bg-gradient-to-br from-[#7C3AED] to-[#0891B2] flex items-center justify-center text-white shadow-md shrink-0">
-            <Film className="w-5 h-5" />
-          </div>
-          <div>
-            <div className="flex items-center gap-2 flex-wrap">
-              <h3 className="font-black text-[#1E1B4B] text-base">
-                {isAr ? 'استوديو ريلز الكتاب' : 'Book Reels Studio'}
-              </h3>
-              <span className="text-[11px] font-black px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 whitespace-nowrap">
-                {templates.length} {isAr ? 'ستايل' : 'Styles'}
-              </span>
+      {/* PRO STUDIO HEADER BAR */}
+      <div className="bg-gradient-to-br from-[#0F172A] via-[#1E1B4B] to-[#0E7490] rounded-3xl p-5 sm:p-6 shadow-xl text-white space-y-4">
+        <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+          <div className="flex items-center gap-3.5">
+            <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-[#A855F7] to-[#22D3EE] flex items-center justify-center text-white shadow-lg shadow-cyan-500/20 shrink-0">
+              <Film className="w-6 h-6" />
             </div>
-            <p className="text-xs text-slate-500 font-medium mt-0.5 line-clamp-1">
-              {bookTitle} — <span className="text-[#7C3AED] font-bold">{chapterTitle}</span>
-            </p>
+            <div>
+              <div className="flex items-center gap-2 flex-wrap">
+                <h3 className="font-black text-white text-lg">
+                  {isAr ? 'استوديو ريلز الكتاب الاحترافي' : 'Pro Book Reels Studio'}
+                </h3>
+                <span className="text-[10px] font-black px-2.5 py-0.5 rounded-full bg-cyan-400/20 text-cyan-200 border border-cyan-300/30 whitespace-nowrap">
+                  PRO ENGINE
+                </span>
+                <span className="text-[10px] font-black px-2.5 py-0.5 rounded-full bg-emerald-400/20 text-emerald-200 border border-emerald-300/30 whitespace-nowrap">
+                  {templates.length} {isAr ? 'ستايل' : 'Styles'}
+                </span>
+              </div>
+              <p className="text-xs text-slate-300 font-medium mt-0.5 line-clamp-1">
+                {bookTitle} — <span className="text-cyan-300 font-bold">{chapterTitle}</span>
+              </p>
+            </div>
           </div>
-        </div>
 
-        <div className="flex items-center gap-2 shrink-0">
           <button
             onClick={loadInitialData}
-            className="px-3.5 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs rounded-xl flex items-center gap-1.5 cursor-pointer"
+            className="px-4 py-2 bg-white/10 hover:bg-white/20 border border-white/15 text-white font-bold text-xs rounded-xl flex items-center gap-1.5 cursor-pointer transition shrink-0"
           >
             <RefreshCw className="w-3.5 h-3.5" />
             <span>{isAr ? 'تحديث' : 'Refresh'}</span>
           </button>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2 pt-1 border-t border-white/10">
+          <span className="text-[11px] font-bold px-2.5 py-1 rounded-full bg-white/10 text-slate-100">
+            ✨ {isAr ? '5 مشاهد متغيرة تلقائياً' : '5 Dynamic Acts'}
+          </span>
+          <span className="text-[11px] font-bold px-2.5 py-1 rounded-full bg-white/10 text-slate-100">
+            🎤 {isAr ? 'كابشن كاريوكي كلمة بكلمة' : 'Word-by-Word Karaoke Captions'}
+          </span>
+          <span className="text-[11px] font-bold px-2.5 py-1 rounded-full bg-white/10 text-slate-100">
+            🔤 {isAr ? 'خط Cairo & Tajawal مدمج' : 'Bundled Cairo & Tajawal'}
+          </span>
+          <span className="text-[11px] font-bold px-2.5 py-1 rounded-full bg-white/10 text-slate-100">
+            ⏱️ {isAr ? 'ضبط مدة تلقائي بدون قص' : 'Zero-Cutoff Auto Duration'}
+          </span>
         </div>
       </div>
 
@@ -598,12 +617,16 @@ export const LumReelsBookPanel: React.FC<LumReelsBookPanelProps> = ({
       )}
 
       {statusMsg && (
-        <div className="p-3.5 bg-gradient-to-r from-indigo-50 to-cyan-50 border border-indigo-200 rounded-2xl flex items-center justify-between text-xs font-black text-indigo-900">
+        <div className="p-3.5 bg-gradient-to-r from-[#FAF5FF] via-indigo-50 to-cyan-50 border border-[#DDD6FE] rounded-2xl flex items-center justify-between text-xs font-black text-[#1E1B4B] shadow-xs">
           <div className="flex items-center gap-2">
-            <Sparkles className="w-4 h-4 text-[#7C3AED]" />
-            <span>{statusMsg}</span>
+            <Sparkles className="w-4 h-4 text-[#7C3AED] shrink-0" />
+            <span>
+              {/[àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ]/i.test(statusMsg)
+                ? (isAr ? 'جاري معالجة وتجهيز الريل...' : 'Processing Reel...')
+                : statusMsg}
+            </span>
           </div>
-          {(isGenerating || hasRunningJobs) && <RefreshCw className="w-4 h-4 animate-spin text-[#7C3AED]" />}
+          {(isGenerating || hasRunningJobs) && <RefreshCw className="w-4 h-4 animate-spin text-[#7C3AED] shrink-0" />}
         </div>
       )}
 
@@ -637,8 +660,8 @@ export const LumReelsBookPanel: React.FC<LumReelsBookPanelProps> = ({
             </div>
 
             {ideas.length > 0 && (
-              <div className="space-y-2.5 pt-1">
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-[240px] overflow-y-auto pe-1">
+              <div className="space-y-3 pt-1">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                   {ideas.map((item) => {
                     const checked = selectedIdeaIds.includes(item.id);
                     return (
@@ -651,31 +674,32 @@ export const LumReelsBookPanel: React.FC<LumReelsBookPanelProps> = ({
                               : [...prev, item.id]
                           );
                           setContent(`${item.title}\n\n${item.hook}\n${item.script}`);
+                          if (item.recommendedDurationS) setDurationS(Number(item.recommendedDurationS));
                         }}
-                        className={`p-3 rounded-2xl border cursor-pointer transition space-y-1 ${
+                        className={`p-3.5 rounded-2xl border cursor-pointer transition-all space-y-1.5 ${
                           checked
-                            ? 'border-[#7C3AED] bg-white ring-2 ring-[#7C3AED]/20'
-                            : 'border-slate-200 bg-white/70 hover:border-[#7C3AED]/40'
+                            ? 'border-[#7C3AED] bg-white ring-2 ring-[#7C3AED]/20 shadow-xs'
+                            : 'border-slate-200 bg-white/80 hover:border-[#7C3AED]/40 hover:bg-white'
                         }`}
                       >
                         <div className="flex items-center justify-between gap-2">
-                          <span className={`text-[10px] font-black px-2 py-0.5 rounded-full ${
+                          <span className={`text-[10px] font-black px-2.5 py-0.5 rounded-full ${
                             item.type === 'question' ? 'bg-amber-100 text-amber-800' : 'bg-indigo-100 text-indigo-800'
                           }`}>
                             {item.type === 'question' ? (isAr ? '❓ سؤال' : '❓ Question') : (isAr ? '💡 فكرة' : '💡 Idea')}
                           </span>
                           <div className="flex items-center gap-1.5">
-                            <span className="text-[10px] font-bold text-slate-500">~{item.recommendedDurationS}s</span>
+                            <span className="text-[10px] font-bold text-slate-500 bg-slate-100 px-2 py-0.5 rounded-full">~{item.recommendedDurationS}s</span>
                             <input
                               type="checkbox"
                               checked={checked}
                               onChange={() => {}}
-                              className="accent-[#7C3AED]"
+                              className="accent-[#7C3AED] w-3.5 h-3.5"
                             />
                           </div>
                         </div>
                         <div className="text-xs font-black text-slate-900 line-clamp-1">{item.title}</div>
-                        <div className="text-[11px] text-slate-600 line-clamp-2">{item.hook}</div>
+                        <div className="text-[11px] text-slate-600 line-clamp-2 leading-relaxed">{item.hook}</div>
                       </div>
                     );
                   })}
@@ -824,10 +848,26 @@ export const LumReelsBookPanel: React.FC<LumReelsBookPanelProps> = ({
 
           {/* CONTENT & AUDIO CONTROLS */}
           <div className="bg-white border border-[#DDD6FE] rounded-3xl p-4 sm:p-5 shadow-xs space-y-4">
-            <div className="flex items-center justify-between gap-2">
-              <label className="text-xs font-black text-[#1E1B4B]">
-                {isAr ? 'محتوى الفصل / السكربت:' : 'Chapter Content / Script:'}
-              </label>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 flex-wrap">
+                <label className="text-xs font-black text-[#1E1B4B]">
+                  {isAr ? 'محتوى الفكرة / السكربت:' : 'Reel Idea / Script:'}
+                </label>
+                {(() => {
+                  const wc = content.trim().split(/\s+/).filter(Boolean).length;
+                  const est = Math.max(8, Math.round(wc / 2.2));
+                  const tooLong = wc > 95;
+                  return (
+                    <span className={`text-[10px] font-black px-2.5 py-0.5 rounded-full ${
+                      tooLong ? 'bg-amber-100 text-amber-800' : 'bg-emerald-100 text-emerald-800'
+                    }`}>
+                      {tooLong
+                        ? (isAr ? `⚠️ ${wc} كلمة (~${est}ث) — قسّم الدرس لأفكار أعلاه` : `⚠️ ${wc} words (~${est}s) — extract ideas above`)
+                        : (isAr ? `✅ ${wc} كلمة (~${est}ث) — يكتمل بالكامل` : `✅ ${wc} words (~${est}s)`)}
+                    </span>
+                  );
+                })()}
+              </div>
               <button
                 type="button"
                 onClick={handleRewrite}
@@ -843,8 +883,8 @@ export const LumReelsBookPanel: React.FC<LumReelsBookPanelProps> = ({
               value={content}
               onChange={(e) => setContent(e.target.value)}
               rows={5}
-              className="w-full p-3 bg-slate-50 border border-slate-200 rounded-2xl text-xs font-medium text-slate-800 outline-none focus:ring-2 focus:ring-[#7C3AED]"
-              placeholder={isAr ? 'اكتب محتوى الريل أو استخدم نص الفصل...' : 'Enter reel content...'}
+              className="w-full p-3.5 bg-slate-50 border border-slate-200 rounded-2xl text-xs font-medium text-slate-800 leading-relaxed outline-none focus:ring-2 focus:ring-[#7C3AED] focus:bg-white transition"
+              placeholder={isAr ? 'اكتب فكرة الريل أو اضغط "استخراج أفكار وأسئلة الدرس" أعلاه...' : 'Enter reel idea or extract ideas above...'}
             />
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">

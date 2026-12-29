@@ -86,11 +86,24 @@
   function lerp(a, b, k) { return a + (b - a) * k; }
   var ease = {
     linear: function (k) { return k; },
-    outCubic: function (k) { return 1 - Math.pow(1 - k, 3); },
+    inQuad: function (k) { return k * k; },
+    outQuad: function (k) { return 1 - (1 - k) * (1 - k); },
+    inOutQuad: function (k) { return k < 0.5 ? 2 * k * k : 1 - Math.pow(-2 * k + 2, 2) / 2; },
     inCubic: function (k) { return k * k * k; },
+    outCubic: function (k) { return 1 - Math.pow(1 - k, 3); },
     inOutCubic: function (k) { return k < 0.5 ? 4 * k * k * k : 1 - Math.pow(-2 * k + 2, 3) / 2; },
-    outBack: function (k) { var c1 = 1.70158, c3 = c1 + 1; return 1 + c3 * Math.pow(k - 1, 3) + c1 * Math.pow(k - 1, 2); },
+    inSine: function (k) { return 1 - Math.cos((k * Math.PI) / 2); },
+    outSine: function (k) { return Math.sin((k * Math.PI) / 2); },
+    inOutSine: function (k) { return -(Math.cos(Math.PI * k) - 1) / 2; },
+    inExpo: function (k) { return k === 0 ? 0 : Math.pow(2, 10 * k - 10); },
     outExpo: function (k) { return k === 1 ? 1 : 1 - Math.pow(2, -10 * k); },
+    inOutExpo: function (k) { return k === 0 ? 0 : k === 1 ? 1 : k < 0.5 ? Math.pow(2, 20 * k - 10) / 2 : (2 - Math.pow(2, -20 * k + 10)) / 2; },
+    inBack: function (k) { var c1 = 1.70158, c3 = c1 + 1; return c3 * k * k * k - c1 * k * k; },
+    outBack: function (k) { var c1 = 1.70158, c3 = c1 + 1; return 1 + c3 * Math.pow(k - 1, 3) + c1 * Math.pow(k - 1, 2); },
+    inOutBack: function (k) { var c1 = 1.70158, c2 = c1 * 1.525; return k < 0.5 ? (Math.pow(2 * k, 2) * ((c2 + 1) * 2 * k - c2)) / 2 : (Math.pow(2 * k - 2, 2) * ((c2 + 1) * (k * 2 - 2) + c2) + 2) / 2; },
+    in: function (k) { return k * k * k; },
+    out: function (k) { return 1 - Math.pow(1 - k, 3); },
+    inOut: function (k) { return k < 0.5 ? 4 * k * k * k : 1 - Math.pow(-2 * k + 2, 3) / 2; },
   };
   function fmtNum(n, sep) {
     sep = sep == null ? '.' : sep;
